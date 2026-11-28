@@ -403,6 +403,18 @@ delimiters); the bonus is a finite number in `[0, 1]`. A malformed value is an
 error (the run aborts, no write). `mergeSettings` writes the per-role keys as
 `roles.<name>.providerPriority` (comma-joined) and `roles.<name>.providerBonus`.
 
+**The explorer's unmerged Export (issue #137).** The explorer's Export writes
+the lock file as today; when the merge-providers toggle is off, it also writes
+the per-path **role selectors and chains** into the active scope's `config.yml`
+through the updater's own `writePatch`/`patchConfig` path
+(`ExplorerOpts.getConfigPath`; the lock dir is `dirname(configPath)`, so a
+project scope locks its own dir). The role selectors are written because the
+chain key is the route-pinned selector minus its level
+(`openrouter/<id>@<slug>`) and omp looks the chain up by the role's selector
+minus its level — chains alone would be orphaned. A chain-write conflict, lock
+or refusal is reported as `ok: false`, never as success. Merged Export stays
+lock-file-only.
+
 **Preserve, never revert (issue #137).** The explorer's merge-providers toggle
 is session-only; the headless updater has no toggle. When a role's decision is
 **kept** (`kept-eligible` / `kept-margin` — the reason, not `from === to`: `from`

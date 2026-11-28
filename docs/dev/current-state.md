@@ -21,6 +21,25 @@ provider-priority numbers are the 2026-11-27 measurement (spec #116) and the
 provider-pin numbers the 2026-10-11 measurement (spec #71; see the top bullet).
 Neither is re-derived on read.
 
+- Provider-aware ranking (2026-11-28, issues #135–#137): the explorer gains a
+  **merge-providers toggle** (session-only, beside `hide key-blocked`; unchecked,
+  one row per serving path — each OpenRouter route slug and each prioritized
+  provider offer — with its own price, throughput, `q` and `value`, and the
+  Preview and an unmerged Export follow it, writing the per-path selectors and
+  chains into the scope's `config.yml` through the updater's own patch path), a
+  **provider price delta** in the rank cell and the explain panel (`Δ−0.012`, the
+  honest value difference vs the OpenRouter blend — the math is unchanged), and a
+  **thinking gate** that skips a prioritized provider whose own catalog row would
+  run the role strictly below the model's OpenRouter level (an empty
+  `thinking: []` clamps to `off`, so a provider with no advertised levels is
+  skipped for every thinking role and kept for `off` roles); a non-OpenRouter
+  selector whose effective level is `off` and whose row does not advertise `off`
+  is written **bare** (no `:off`), and the headless updater **preserves** a kept
+  role's existing chain rather than reverting it. The default install's ranking
+  is **byte-identical** — no provider priority means the gate is inert and the
+  report is unchanged (456 models, 151 with OpenRouter throughput, 150 priced;
+  eligible 143, vision 81, designer 98).
+
 - Thinking pin (2026-11-28, spec #128): every role now carries a concrete
   thinking level — `auto` is removed from the role vocabulary (it is a meta
   level omp decides per turn, so it cannot be pinned). The shipped `auto` roles
@@ -954,8 +973,8 @@ Neither is re-derived on read.
   0.663, margin 0.039 > `switchMargin`), because the incumbent has no Design
   Arena data and takes the neutral fill while MiMo carries a measured 0.97.
   The other nine roles are untouched (only `designer` weights `website`).
-- 456 llm-stats models; OpenRouter matched 152/456 (throughput), 151 priced (the
-  2026-11-27 snapshot; the daily cache moved, not the code — the #34–#40 axes
+- 456 llm-stats models; OpenRouter matched 151/456 (throughput), 150 priced (the
+  2026-11-28 snapshot; the daily cache moved, not the code — the #34–#40 axes
   and flags leave every ranking byte-identical until a flag is turned on).
 - Eligible per role: 143 (vision 81, designer 98, image-input filter — the
   OpenRouter row's own `input` gates the image roles as well as each
@@ -963,16 +982,16 @@ Neither is re-derived on read.
 - Value-ranking leaders (this report's suggested `modelRoles`: the first
   catalog-resolvable model per role at thinking-adjusted prices; the raw ranking
   leader may differ when it has no OpenRouter catalog row): `default`
-  `openrouter/moonshotai/kimi-k3.1-pro:auto`,
-  `smol` `openrouter/deepseek/deepseek-v4.1-flash-1017:off`, `slow`
+  `openrouter/moonshotai/kimi-k3.1-pro:low`,
+  `smol` `openrouter/reflection/beam-1.0-501b-a23b:off`, `slow`
   `openrouter/moonshotai/kimi-k3.1-pro:high`, `vision`
-  `openrouter/moonshotai/kimi-k3.1-pro:auto`, `plan`
-  `openrouter/deepseek/deepseek-v4.1-flash-1017:auto`, `commit`
-  `openrouter/deepseek/deepseek-v4.1-flash-1017:off`, `tiny`
+  `openrouter/moonshotai/kimi-k3.1-pro:low`, `plan`
+  `openrouter/deepseek/deepseek-v4.1-flash-1017:low`, `commit`
+  `openrouter/reflection/beam-1.0-501b-a23b:off`, `tiny`
   `openrouter/reflection/beam-1.0-501b-a23b:off`, `task`
-  `openrouter/deepseek/deepseek-v4.1-flash-1017:auto`, `advisor`
-  `openrouter/deepseek/deepseek-v4.1-flash-1017:auto`, `designer`
-  `openrouter/deepseek/deepseek-v4.1-flash-1017:auto`.
+  `openrouter/deepseek/deepseek-v4.1-flash-1017:low`, `advisor`
+  `openrouter/reflection/beam-1.0-501b-a23b:medium`, `designer`
+  `openrouter/deepseek/deepseek-v4.1-flash-1017:low`.
 - Thinking-adjusted pricing landed (2026-09-27): the suffix table moved into
   `DEFAULT_ROLES` as a per-role `thinking` field, and the price axis scales by
   the level's factor for thinking-capable models — `slow` (`:max`, ×7.86)

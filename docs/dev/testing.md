@@ -226,7 +226,10 @@ passing.
     `config.yml` and agents dir, and the user scope's preview harvests the
     session cwd's project agent pins and reads its `config.yml`/state from the
     agent dir (not the ledger dir); `POST /api/export` writes a global key and a
-    role key in one lock file; an out-of-range `switchMargin` is refused with
+    role key in one lock file, and — unmerged — also writes the per-path role
+    selectors and chains into the scope's `config.yml` (a merged Export leaves
+    it untouched; a chain-write failure is reported as a partial success); an
+    out-of-range `switchMargin` is refused with
     `switchMargin: must be a number in [0, 1]` and no write; `startExplorer`
     serves the preview from the scope's lock file and `config.yml` and writes
     nothing.
@@ -457,9 +460,13 @@ passing.
     effective provider, blended OpenRouter price, model-level `q`), so a change
     to the merged path fails. `rankPathRows` carries `path`, `routeSlug` and
     `mergedValue`. The explorer toggle (`POST /api/merge`, the SPA checkbox, the
-    per-path table/explain, the bounded view) is covered in the Explorer seam
-    (23) and the SPA seam (39). The updater's preserve rule (a kept role's
-    existing chain is not rewritten) is covered in the chain-pruning seam (6).
+    per-path table/explain, the bounded view) and the unmerged Export's chain
+    write (the per-path selectors and chains into the scope's `config.yml`, a
+    merged Export leaving it untouched, a custom role's chain preserved, a
+    chain-write failure reported as a partial success) are covered in the
+    Explorer seam (23) and the SPA seam (39). The updater's preserve rule (a kept
+    role's existing chain is not rewritten) is covered in the chain-pruning seam
+    (6).
 
 ## Live checks
 
