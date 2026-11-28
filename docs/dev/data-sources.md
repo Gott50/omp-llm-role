@@ -468,8 +468,12 @@ catalog has a row for that provider whose ranking id matches the model's id
 through the same variant chain as OpenRouter (exact → newest dated → bare →
 alias), provider-scoped; the row's model id is the provider's catalog id (the
 selector's model part). The provider's `auto` pseudo-model and any id that
-already carries the provider prefix are excluded from the join. The join and the
-offer map live in `src/provider-priority.ts` (scoring.md, *Provider priority*).
+already carries the provider prefix are excluded from the join. Each offer keeps
+the row's own `input` modalities alongside its id, price and thinking list, so a
+role that requires image input can refuse a provider serving a text-only build
+(the row's modalities, not the model's, are authoritative per provider). The join
+and the offer map live in `src/provider-priority.ts` (scoring.md, *Provider
+priority*).
 
 **The daily refresh.** For each prioritized non-OpenRouter provider (the global
 `providerPriority` plus every role's override), the updater's daily run

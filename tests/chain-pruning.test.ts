@@ -173,7 +173,7 @@ test("fallback chain prefers candidates priced at or below the chosen model", as
 // ---------------------------------------------------------------------------
 
 /** A ranked candidate on `provider` with an offer map. */
-function chainCandidate(id: string, provider: string, offers: Record<string, { catalogId: string; price: number | null; thinking: string[] }>): Candidate {
+function chainCandidate(id: string, provider: string, offers: Record<string, { catalogId: string; price: number | null; thinking: string[]; input: string[] }>): Candidate {
   const model = makeModel(id, 0, 1, 100);
   model.providerOffers = offers;
   const ranked: Ranked = {
@@ -194,7 +194,7 @@ function planOf(key: string, candidates: Candidate[], def: Record<string, unknow
 }
 
 test("openrouter/* is a chain value, not a key: the prune set is unchanged", () => {
-  const chosen = chainCandidate("model-a", "flocta", { flocta: { catalogId: "org/model-a", price: 1, thinking: [] } });
+  const chosen = chainCandidate("model-a", "flocta", { flocta: { catalogId: "org/model-a", price: 1, thinking: [], input: ["text"] } });
   const plan = planOf("flocta/org/model-a", [chosen], { providerPriority: ["flocta"] });
   const rowById = new Map(makeCatalog(["model-a"]).map((c) => [c.id, c]));
   const { chainUpserts, chainPrunes } = buildChains({
@@ -213,7 +213,7 @@ test("openrouter/* is a chain value, not a key: the prune set is unchanged", () 
 });
 
 test("a differing OpenRouter id is enumerated, not wildcarded", () => {
-  const chosen = chainCandidate("model-a", "flocta", { flocta: { catalogId: "org/model-a-1017", price: 1, thinking: [] } });
+  const chosen = chainCandidate("model-a", "flocta", { flocta: { catalogId: "org/model-a-1017", price: 1, thinking: [], input: ["text"] } });
   const plan = planOf("flocta/org/model-a-1017", [chosen], { providerPriority: ["flocta"] });
   const rowById = new Map(makeCatalog(["model-a"]).map((c) => [c.id, c]));
   const { chainUpserts } = buildChains({ plans: [{ role: "default", plan }], settings: DEFAULT_SETTINGS, rowById, keepKeys: [], writtenKeys: [], tier: "billed" });
@@ -221,16 +221,35 @@ test("a differing OpenRouter id is enumerated, not wildcarded", () => {
 });
 
 test("the chosen model's other offering providers lead the chain", () => {
-  const chosen = chainCandidate("model-a", "openrouter", { flocta: { catalogId: "org/model-a", price: 1, thinking: [] } });
+  const chosen = chainCandidate("model-a", "openrouter", { flocta: { catalogId: "org/model-a", price: 1, thinking: [], input: ["text"] } });
   const plan = planOf("openrouter/org/model-a", [chosen], { providerPriority: ["flocta"] });
   const rowById = new Map(makeCatalog(["model-a"]).map((c) => [c.id, c]));
   const { chainUpserts } = buildChains({ plans: [{ role: "default", plan }], settings: DEFAULT_SETTINGS, rowById, keepKeys: [], writtenKeys: [], tier: "billed" });
   assert.deepEqual(chainUpserts["openrouter/org/model-a"], ["flocta/org/model-a"]);
 });
 
+test("an image role's chain skips a text-only provider row", () => {
+  const offers = {
+    flocta: { catalogId: "org/model-a", price: 1, thinking: [], input: ["text"] },
+    other: { catalogId: "org/model-a", price: 2, thinking: [], input: ["text", "image"] },
+  };
+  const rowById = new Map(makeCatalog(["model-a"]).map((c) => [c.id, c]));
+  const chain = (def: Record<string, unknown>): string[] => {
+    const chosen = chainCandidate("model-a", "openrouter", offers);
+    const plan = planOf("openrouter/org/model-a", [chosen], { providerPriority: ["flocta", "other"], ...def });
+    return buildChains({ plans: [{ role: "vision", plan }], settings: DEFAULT_SETTINGS, rowById, keepKeys: [], writtenKeys: [], tier: "billed" }).chainUpserts[
+      "openrouter/org/model-a"
+    ];
+  };
+  // The text-only provider is not a failover target for a role that needs images.
+  assert.deepEqual(chain({ filters: { image: true } }), ["other/org/model-a"]);
+  // Without the requirement both providers are chained, in priority order.
+  assert.deepEqual(chain({}), ["flocta/org/model-a", "other/org/model-a"]);
+});
+
 test("a fallback candidate is chained on its effective provider with its own thinking level", () => {
   const chosen = chainCandidate("model-a", "openrouter", {});
-  const fallback = chainCandidate("model-b", "flocta", { flocta: { catalogId: "org/model-b", price: 2, thinking: ["high"] } });
+  const fallback = chainCandidate("model-b", "flocta", { flocta: { catalogId: "org/model-b", price: 2, thinking: ["high"], input: ["text"] } });
   const plan = planOf("openrouter/org/model-a", [chosen, fallback], { providerPriority: ["flocta"], thinking: "high" }, "high");
   const rowById = new Map(makeCatalog(["model-a", "model-b"], ["high"]).map((c) => [c.id, c]));
   const { chainUpserts } = buildChains({ plans: [{ role: "default", plan }], settings: DEFAULT_SETTINGS, rowById, keepKeys: [], writtenKeys: [], tier: "billed" });

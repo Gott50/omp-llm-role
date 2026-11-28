@@ -41,6 +41,20 @@ Entry and version-bump policy: [`docs/dev/releasing.md`](docs/dev/releasing.md).
 
 ### Fixed
 
+- **A role that requires images no longer routes to a text-only provider** —
+  the `filters.image` gate read only the model's own `multimodal` flag, which
+  says nothing about the provider that serves it. The same model id can be
+  image-capable on OpenRouter and text-only on a prioritized provider (flocta's
+  `deepseek/deepseek-v4.1-flash` is: its own row is `input: ["text"]`, and its
+  gateway answers `model_cannot_process_images`), so a `vision` role with that
+  provider prioritized ranked — and would have written a selector for — a build
+  that cannot see. Each provider offer now carries its catalog row's input
+  modalities, and the role's required capabilities narrow its provider order
+  (`providerOrderForRole`) before the effective provider, price basis and chain
+  failovers are chosen, so the model falls back to the next capable provider (or
+  is unranked when none is capable). The bonus keeps the full order's positions.
+  (spec #116 follow-up)
+
 - **The model display shows a direct provider again** — the status-line model
   segment suffixed the live model's name only from an OpenRouter/vercel compat
   routing pin, so a model served by a **direct** omp provider (a non-aggregator

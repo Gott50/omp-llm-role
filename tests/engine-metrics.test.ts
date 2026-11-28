@@ -133,7 +133,7 @@ const PROVIDER_ROLE: RoleDef = {
 
 test("rankRole: a provider offer prices the model on the offer and labels the source", () => {
   const base = makeModel("m", 40, 5, 100); // OpenRouter blend price 5
-  const offered = { ...base, providerOffers: { flocta: { catalogId: "m", price: 2, thinking: [] } } };
+  const offered = { ...base, providerOffers: { flocta: { catalogId: "m", price: 2, thinking: [], input: ["text"] } } };
   const [r] = rankRole(PROVIDER_ROLE, [offered]);
   assert.equal(r.provider, "flocta");
   assert.equal(r.providerBonus, 0.05);
@@ -152,12 +152,60 @@ test("rankRole: a provider offer prices the model on the offer and labels the so
 });
 
 test("rankRole: a provider with no own price uses the OpenRouter blend as a labelled proxy", () => {
-  const m = { ...makeModel("m", 40, 5, 100), providerOffers: { flocta: { catalogId: "m", price: null, thinking: [] } } };
+  const m = { ...makeModel("m", 40, 5, 100), providerOffers: { flocta: { catalogId: "m", price: null, thinking: [], input: ["text"] } } };
   const [r] = rankRole(PROVIDER_ROLE, [m]);
   assert.equal(r.provider, "flocta");
   assert.equal(r.providerBonus, 0.05);
   assert.equal(r.priceSource, "openrouter-proxy");
   assert.equal(r.priceEff, 5); // the OpenRouter blend
+});
+
+// The role requires image input; the provider offer's OWN row decides whether
+// it can serve the role (a text-only build of the same model cannot).
+const IMAGE_ROLE: RoleDef = { ...PROVIDER_ROLE, filters: { image: true } };
+
+test("rankRole: a role that requires image input skips a text-only provider row", () => {
+  const offered = {
+    ...makeModel("m", 40, 5, 100),
+    multimodal: true,
+    providerOffers: { flocta: { catalogId: "m", price: 2, thinking: [], input: ["text"] } },
+  };
+  const [r] = rankRole(IMAGE_ROLE, [offered]);
+  assert.equal(r.provider, "openrouter");
+  assert.equal(r.providerBonus, 0);
+  assert.equal(r.priceSource, "openrouter");
+  assert.equal(r.priceEff, 5); // the OpenRouter blend, not the text-only offer
+  // The same offer is the route for a role that does not require images.
+  const [same] = rankRole(PROVIDER_ROLE, [offered]);
+  assert.equal(same.provider, "flocta");
+  assert.equal(same.priceEff, 2);
+});
+
+test("rankRole: a role that requires image input keeps an image-capable offer", () => {
+  const offered = {
+    ...makeModel("m", 40, 5, 100),
+    multimodal: true,
+    providerOffers: { flocta: { catalogId: "m", price: 2, thinking: [], input: ["text", "image"] } },
+  };
+  const [r] = rankRole(IMAGE_ROLE, [offered]);
+  assert.equal(r.provider, "flocta");
+  assert.equal(r.priceSource, "reference");
+  assert.equal(r.priceEff, 2);
+  assert.equal(r.providerBonus, 0.05);
+});
+
+test("rankRole: a skipped provider does not hand its bonus slot to the next one", () => {
+  const offered = {
+    ...makeModel("m", 40, 5, 100),
+    multimodal: true,
+    providerOffers: {
+      flocta: { catalogId: "m", price: 2, thinking: [], input: ["text"] },
+      other: { catalogId: "m", price: 3, thinking: [], input: ["text", "image"] },
+    },
+  };
+  const [r] = rankRole({ ...IMAGE_ROLE, providerPriority: ["flocta", "other"], providerBonus: 0.3 }, [offered]);
+  assert.equal(r.provider, "other");
+  assert.equal(r.providerBonus, 0.15); // the second priority slot, not the first
 });
 
 test("rankRole: a model offered by no listed provider stays on OpenRouter with no bonus", () => {

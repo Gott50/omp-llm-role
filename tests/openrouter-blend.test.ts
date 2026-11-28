@@ -173,7 +173,7 @@ test("a find-only route carries its input price into the blend", () => {
 // --- provider priority: the OpenRouter path is unchanged on an empty list (#116) ---
 
 test("rankRole: an empty priority list ignores provider offers and keeps the OpenRouter blend", () => {
-  const m = { ...makeModel("m", 40, 5, 100), providerOffers: { flocta: { catalogId: "m", price: 2, thinking: [] } } };
+  const m = { ...makeModel("m", 40, 5, 100), providerOffers: { flocta: { catalogId: "m", price: 2, thinking: [], input: ["text"] } } };
   const def: RoleDef = { description: "", weights: { general: 0.5, price: 0.5 }, required: ["general", "price"] };
   const [r] = rankRole(def, [m]);
   assert.equal(r.provider, "openrouter");

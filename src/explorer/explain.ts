@@ -16,7 +16,7 @@ import { assessFocusMetric, type FocusMetricAssessment } from "../agent-create.t
 import { type KeyAvailability } from "../availability.ts";
 import { cachedSourceInfo, sourceForMetric, type SourceDeclaration } from "../benchmark-sources.ts";
 import { autoPinApplies, BENCHMARK_CHANCE, blendOutputPrice, blendRoutePool, CAPABILITY_FILL, cardinalMetric, effectiveThinkingLevel, endpointFilteredModel, paretoFrontier, pinnedRoute, rankRole, roleLambda, roleMetricValue, roleRoute, routeEffectivePrice, routeInputPrice, routeOutputPrice, routePassesEndpointFilters, thinkingAdjustedPrice, type BarSelection, type Model, type OpenRouterEndpointRecord, type Ranked, type RoleDef, type SuffixLevel } from "../engine.ts";
-import { effectiveProvider, priceBasisFor, providerOrder, type PriceSource } from "../provider-priority.ts";
+import { effectiveProvider, priceBasisFor, providerOrder, providerOrderForRole, requiredCapabilities, type PriceSource } from "../provider-priority.ts";
 import { KNOWN_METRICS } from "../settings.ts";
 import { type TokenProfile } from "../usage-ledger.ts";
 
@@ -444,8 +444,11 @@ export function explainModel(def: RoleDef, models: Model[], modelId: string, rol
   // basis, its thinking levels, and the route. A non-OpenRouter provider IS the
   // route, so it carries no pin and no soft best-route basis.
   const order = providerOrder(def.providerPriority ?? []);
-  const provider = effectiveProvider(eff, order);
-  const basis = priceBasisFor(eff, order, eff.price);
+  // The role's required input modalities narrow the order (mirrors rankRole): a
+  // provider whose own row cannot serve them is not this role's provider.
+  const roleOrder = providerOrderForRole(eff, order, requiredCapabilities(def.filters));
+  const provider = effectiveProvider(eff, roleOrder);
+  const basis = priceBasisFor(eff, roleOrder, eff.price);
   const levels = provider === "openrouter" ? eff.thinkingLevels : eff.providerOffers?.[provider]?.thinking;
   // Soft best-route preference (mirrors rankRole): with no hard pin, a role that
   // prefers a bound route is priced on the model's best route by the role's own

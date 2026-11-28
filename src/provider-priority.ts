@@ -26,8 +26,12 @@ import { DATED_RE, rankingIdOf } from "./ranking-id.ts";
 
 /** One provider's offer of a model: the provider's catalog id (the selector's
  * model part), the 3:1 in:out blend of the catalog cost when non-zero (else
- * null = available, no own price), and that provider's thinking-level list. */
-export type ProviderOffer = { catalogId: string; price: number | null; thinking: string[] };
+ * null = available, no own price), that provider's thinking-level list, and the
+ * input modalities its own catalog row accepts (`["text", "image"]`, ...). The
+ * modalities are the provider's, not the model's: the same model can be
+ * image-capable on OpenRouter and text-only on a provider that serves a
+ * text-only build. */
+export type ProviderOffer = { catalogId: string; price: number | null; thinking: string[]; input: string[] };
 
 /**
  * Where a ranked model's price basis came from.
@@ -185,9 +189,39 @@ export function providerOffersFor(
     if (provider === OPENROUTER) continue;
     const row = providerRowFor(model.id, provider, catalog);
     if (!row) continue;
-    offers[provider] = { catalogId: row.id, price: blendPrice(row.cost), thinking: row.thinking };
+    offers[provider] = { catalogId: row.id, price: blendPrice(row.cost), thinking: row.thinking, input: row.input };
   }
   return offers;
+}
+
+/** The input modalities a role's filters require of the provider that serves
+ * it. Today the only capability filter is `image`; the list form keeps the door
+ * open for a second one without a boolean-per-capability ladder. */
+export function requiredCapabilities(filters: { image?: boolean } | undefined): string[] {
+  return filters?.image === true ? ["image"] : [];
+}
+
+/**
+ * The role's provider order, narrowed to providers that can serve the
+ * capabilities the role requires: an offer whose catalog row does not accept
+ * every required input modality is dropped, so a role that requires image input
+ * never routes to (or is priced on) a provider serving a text-only build of the
+ * model. `openrouter` stays in the order unconditionally — it is the gateway,
+ * and the model's own `multimodal` flag is its capability gate. A provider with
+ * no offer is not narrowed by this function (`effectiveProvider` skips it
+ * anyway). An empty `required` returns the order unchanged.
+ *
+ * The bonus is deliberately NOT computed from this list: `providerBonusFor`
+ * takes the role's full order, so a dropped provider's slot does not hand its
+ * share of the bonus to the next one.
+ */
+export function providerOrderForRole(model: Model, order: readonly string[], required: readonly string[]): string[] {
+  if (required.length === 0) return [...order];
+  return order.filter((provider) => {
+    if (provider === OPENROUTER) return true;
+    const offer = model.providerOffers?.[provider];
+    return offer === undefined || required.every((capability) => offer.input.includes(capability));
+  });
 }
 
 /**

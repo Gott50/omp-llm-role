@@ -27,8 +27,19 @@ test("enrich attaches a provider offer with the 3:1 price and the row's thinking
   const m = makeModel("deepseek-v4.1-flash", 50, 1, 100);
   enrichCatalogData([m], [entry("flocta", "deepseek-v4.1-flash", { input: 1, output: 3 }, ["low", "high"])]);
   assert.deepEqual(m.providerOffers, {
-    flocta: { catalogId: "deepseek-v4.1-flash", price: 1.5, thinking: ["low", "high"] },
+    flocta: { catalogId: "deepseek-v4.1-flash", price: 1.5, thinking: ["low", "high"], input: ["text"] },
   });
+});
+
+test("an offer carries its own row's input modalities, not the model's", () => {
+  const m = makeModel("deepseek-v4.1-flash-1017", 50, 1, 100);
+  enrichCatalogData([m], [
+    { ...entry("flocta", "deepseek-v4.1-flash"), input: ["text"] },
+    { ...entry("openrouter", "deepseek/deepseek-v4.1-flash-1017"), input: ["text", "image"] },
+  ]);
+  assert.deepEqual(m.providerOffers?.flocta.input, ["text"]);
+  // OpenRouter is the gateway, never an offer row.
+  assert.equal(m.providerOffers?.openrouter, undefined);
 });
 
 test("a zero or absent catalog cost yields a null offer price", () => {

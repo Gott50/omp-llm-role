@@ -11,6 +11,8 @@ import {
   providerOf,
   providerOffersFor,
   providerOrder,
+  providerOrderForRole,
+  requiredCapabilities,
 } from "../src/provider-priority.ts";
 import { makeModel } from "./helpers.ts";
 import { rankingIdOf } from "../src/ranking-id.ts";
@@ -102,7 +104,7 @@ test("a single provider's offer carries its catalog id, price and thinking", () 
   const catalog = [entry("flocta", "deepseek/deepseek-v4.1-flash", { input: 1, output: 3 }, ["high"])];
   const offers = providerOffersFor(m, catalog, providerOrder(["flocta"]));
   assert.deepEqual(offers, {
-    flocta: { catalogId: "deepseek/deepseek-v4.1-flash", price: 1.5, thinking: ["high"] },
+    flocta: { catalogId: "deepseek/deepseek-v4.1-flash", price: 1.5, thinking: ["high"], input: ["text"] },
   });
 });
 
@@ -215,8 +217,8 @@ test("empty priority list makes every model's effective provider openrouter", ()
 test("the first listed provider that offers the model wins", () => {
   const m = model("deepseek-v4.1-flash", 1.5);
   m.providerOffers = {
-    flocta: { catalogId: "deepseek/deepseek-v4.1-flash", price: 1.5, thinking: [] },
-    other: { catalogId: "deepseek/deepseek-v4.1-flash", price: 2, thinking: [] },
+    flocta: { catalogId: "deepseek/deepseek-v4.1-flash", price: 1.5, thinking: [], input: ["text"] },
+    other: { catalogId: "deepseek/deepseek-v4.1-flash", price: 2, thinking: [], input: ["text"] },
   };
   assert.equal(effectiveProvider(m, providerOrder(["flocta", "other"])), "flocta");
   assert.equal(effectiveProvider(m, providerOrder(["other", "flocta"])), "other");
@@ -227,9 +229,51 @@ test("a model offered by none falls back to openrouter", () => {
   assert.equal(effectiveProvider(m, providerOrder(["flocta", "other"])), "openrouter");
 });
 
+// ---------------------------------------------------------------------------
+// requiredCapabilities / providerOrderForRole (the capability gate)
+// ---------------------------------------------------------------------------
+
+test("requiredCapabilities maps the role's image filter to a modality list", () => {
+  assert.deepEqual(requiredCapabilities(undefined), []);
+  assert.deepEqual(requiredCapabilities({}), []);
+  assert.deepEqual(requiredCapabilities({ image: false }), []);
+  assert.deepEqual(requiredCapabilities({ image: true }), ["image"]);
+});
+
+test("providerOrderForRole drops a provider whose own row cannot take the required input", () => {
+  const m = model("deepseek-v4.1-flash-1017", 1.5);
+  m.providerOffers = {
+    flocta: { catalogId: "deepseek/deepseek-v4.1-flash", price: 2, thinking: [], input: ["text"] },
+    other: { catalogId: "deepseek/deepseek-v4.1-flash-1017", price: 3, thinking: [], input: ["text", "image"] },
+  };
+  const order = providerOrder(["flocta", "other"]);
+  assert.deepEqual(providerOrderForRole(m, order, ["image"]), ["other", "openrouter"]);
+  // No requirement: the order is untouched.
+  assert.deepEqual(providerOrderForRole(m, order, []), order);
+});
+
+test("providerOrderForRole keeps the gateway and a provider with no offer", () => {
+  const m = model("deepseek-v4.1-flash-1017", 1.5);
+  m.providerOffers = { flocta: { catalogId: "deepseek/deepseek-v4.1-flash", price: 2, thinking: [], input: ["text"] } };
+  // openrouter is the gateway (the model's own multimodal flag gates it); an
+  // unoffered provider is skipped by effectiveProvider, not by this gate.
+  assert.deepEqual(providerOrderForRole(m, providerOrder(["flocta", "absent"]), ["image"]), ["absent", "openrouter"]);
+});
+
+test("providerOrderForRole narrows the effective provider to the capable one", () => {
+  const m = model("deepseek-v4.1-flash-1017", 1.5);
+  m.providerOffers = {
+    flocta: { catalogId: "deepseek/deepseek-v4.1-flash", price: 2, thinking: [], input: ["text"] },
+    other: { catalogId: "deepseek/deepseek-v4.1-flash-1017", price: 3, thinking: [], input: ["text", "image"] },
+  };
+  const order = providerOrder(["flocta", "other"]);
+  assert.equal(effectiveProvider(m, providerOrderForRole(m, order, ["image"])), "other");
+  assert.equal(effectiveProvider(m, order), "flocta");
+});
+
 test("an explicit openrouter position is honored over a later provider", () => {
   const m = model("deepseek-v4.1-flash", 1.5);
-  m.providerOffers = { other: { catalogId: "deepseek/deepseek-v4.1-flash", price: 2, thinking: [] } };
+  m.providerOffers = { other: { catalogId: "deepseek/deepseek-v4.1-flash", price: 2, thinking: [], input: ["text"] } };
   assert.equal(effectiveProvider(m, providerOrder(["flocta", "openrouter", "other"])), "openrouter");
 });
 
@@ -252,8 +296,8 @@ test("openrouter and unlisted providers get no bonus", () => {
 test("a model offered by several providers gets its highest-priority bonus", () => {
   const m = model("deepseek-v4.1-flash", 1.5);
   m.providerOffers = {
-    flocta: { catalogId: "deepseek/deepseek-v4.1-flash", price: 1.5, thinking: [] },
-    other: { catalogId: "deepseek/deepseek-v4.1-flash", price: 2, thinking: [] },
+    flocta: { catalogId: "deepseek/deepseek-v4.1-flash", price: 1.5, thinking: [], input: ["text"] },
+    other: { catalogId: "deepseek/deepseek-v4.1-flash", price: 2, thinking: [], input: ["text"] },
   };
   const order = providerOrder(["flocta", "other"]);
   assert.equal(providerBonusFor(effectiveProvider(m, order), order, 0.3), 0.3);
@@ -270,13 +314,13 @@ test("empty priority list prices on the OpenRouter blend", () => {
 
 test("a provider with a known price is a reference price", () => {
   const m = model("deepseek-v4.1-flash", 1.5);
-  m.providerOffers = { flocta: { catalogId: "deepseek/deepseek-v4.1-flash", price: 2, thinking: [] } };
+  m.providerOffers = { flocta: { catalogId: "deepseek/deepseek-v4.1-flash", price: 2, thinking: [], input: ["text"] } };
   assert.deepEqual(priceBasisFor(m, providerOrder(["flocta"]), 1.5), { price: 2, source: "reference" });
 });
 
 test("a provider with an unknown price uses the OpenRouter blend as a proxy", () => {
   const m = model("deepseek-v4.1-flash", 1.5);
-  m.providerOffers = { flocta: { catalogId: "deepseek/deepseek-v4.1-flash", price: null, thinking: [] } };
+  m.providerOffers = { flocta: { catalogId: "deepseek/deepseek-v4.1-flash", price: null, thinking: [], input: ["text"] } };
   assert.deepEqual(priceBasisFor(m, providerOrder(["flocta"]), 1.5), { price: 1.5, source: "openrouter-proxy" });
 });
 
@@ -292,8 +336,8 @@ test("a model with no provider offer prices on the OpenRouter blend", () => {
 test("the chain lists the model's other providers in priority order", () => {
   const m = model("deepseek-v4.1-flash", 1.5);
   m.providerOffers = {
-    flocta: { catalogId: "deepseek/deepseek-v4.1-flash", price: 1.5, thinking: [] },
-    other: { catalogId: "deepseek/deepseek-v4.1-flash", price: 2, thinking: [] },
+    flocta: { catalogId: "deepseek/deepseek-v4.1-flash", price: 1.5, thinking: [], input: ["text"] },
+    other: { catalogId: "deepseek/deepseek-v4.1-flash", price: 2, thinking: [], input: ["text"] },
   };
   const order = providerOrder(["flocta", "other"]);
   assert.deepEqual(chainProviderOrder(m, order, "flocta"), ["other", "openrouter"]);
@@ -303,15 +347,15 @@ test("the chain lists the model's other providers in priority order", () => {
 test("openrouter is omitted from the chain when the model has no OpenRouter price", () => {
   const m = model("deepseek-v4.1-flash", null);
   m.providerOffers = {
-    flocta: { catalogId: "deepseek/deepseek-v4.1-flash", price: 1.5, thinking: [] },
-    other: { catalogId: "deepseek/deepseek-v4.1-flash", price: 2, thinking: [] },
+    flocta: { catalogId: "deepseek/deepseek-v4.1-flash", price: 1.5, thinking: [], input: ["text"] },
+    other: { catalogId: "deepseek/deepseek-v4.1-flash", price: 2, thinking: [], input: ["text"] },
   };
   assert.deepEqual(chainProviderOrder(m, providerOrder(["flocta", "other"]), "flocta"), ["other"]);
 });
 
 test("a model with only the chosen provider still chains to openrouter", () => {
   const m = model("deepseek-v4.1-flash", 1.5);
-  m.providerOffers = { flocta: { catalogId: "deepseek/deepseek-v4.1-flash", price: 1.5, thinking: [] } };
+  m.providerOffers = { flocta: { catalogId: "deepseek/deepseek-v4.1-flash", price: 1.5, thinking: [], input: ["text"] } };
   assert.deepEqual(chainProviderOrder(m, providerOrder(["flocta"]), "flocta"), ["openrouter"]);
 });
 

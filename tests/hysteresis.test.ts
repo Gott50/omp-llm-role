@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { parse as parseYaml } from "yaml";
 import { rankRole, type Ranked } from "../src/engine.ts";
 import type { CatalogEntry } from "../src/availability.ts";
-import { decide, incumbentOnProvider, ladderInputs } from "../src/selection.ts";
+import { decide, incumbentCandidate, incumbentOnProvider, ladderInputs } from "../src/selection.ts";
 import { DEFAULT_ROLES, DEFAULT_SETTINGS } from "../src/settings.ts";
 import { runUpdater } from "../src/updater.ts";
 import { fakeDeps, makeCatalog, makeModel, runInTempDir, setupAgentDir } from "./helpers.ts";
@@ -517,9 +517,9 @@ function providerRow(provider: string, id: string): CatalogEntry {
 test("incumbentOnProvider applies the role's real index bonus, not the forced index-0 bonus", () => {
   const model = makeModel("model-a", 90, 1, 100);
   model.providerOffers = {
-    flocta: { catalogId: "org/model-a", price: 1, thinking: [] },
-    other: { catalogId: "org/model-a", price: 1, thinking: [] },
-    third: { catalogId: "org/model-a", price: 1, thinking: [] },
+    flocta: { catalogId: "org/model-a", price: 1, thinking: [], input: ["text"] },
+    other: { catalogId: "org/model-a", price: 1, thinking: [], input: ["text"] },
+    third: { catalogId: "org/model-a", price: 1, thinking: [], input: ["text"] },
   };
   const catalog = [...makeCatalog(["model-a"]), providerRow("flocta", "model-a"), providerRow("other", "model-a"), providerRow("third", "model-a")];
   const def = { ...DEFAULT_ROLES.default, providerPriority: ["flocta", "other"], providerBonus: 0.1 };
@@ -532,4 +532,41 @@ test("incumbentOnProvider applies the role's real index bonus, not the forced in
   const unlisted = incumbentOnProvider(model, def, "third", catalog, "billed");
   assert.ok(unlisted);
   assert.equal(unlisted.ranked.providerBonus, 0);
+});
+
+test("incumbentOnProvider has no incumbent on a provider whose row cannot serve the role", () => {
+  const model = { ...makeModel("model-a", 90, 1, 100), multimodal: true };
+  model.providerOffers = { flocta: { catalogId: "org/model-a", price: 1, thinking: [], input: ["text"] } };
+  const catalog = [...makeCatalog(["model-a"]), providerRow("flocta", "model-a")];
+  const def = { ...DEFAULT_ROLES.default, providerPriority: ["flocta"], providerBonus: 0.1 };
+  // No image requirement: the flocta selector is the incumbent on its provider.
+  const kept = incumbentOnProvider(model, def, "flocta", catalog, "billed");
+  assert.ok(kept);
+  assert.equal(kept.ranked.provider, "flocta");
+  // With the image requirement the forced re-rank narrows to openrouter (the
+  // flocta row is text-only), so there is no flocta incumbent to keep.
+  assert.equal(incumbentOnProvider(model, { ...def, filters: { image: true } }, "flocta", catalog, "billed"), null);
+});
+
+test("an image role switches off a text-only provider instead of keeping it", () => {
+  const model = { ...makeModel("model-a", 90, 1, 100), multimodal: true };
+  model.providerOffers = { flocta: { catalogId: "org/model-a", price: 1, thinking: [], input: ["text"] } };
+  const catalog = [...makeCatalog(["model-a"]), providerRow("flocta", "model-a")];
+  const def = {
+    description: "",
+    weights: { general: 0.5, price: 0.5 },
+    required: ["general", "price"],
+    filters: { image: true },
+    providerPriority: ["flocta"],
+    providerBonus: 0.05,
+  };
+  const usable = rankRole(def, [model]).map((r) => ({ ranked: r, catalogId: "org/model-a" }));
+  assert.equal(usable.length, 1);
+  const currentEntry = incumbentCandidate({ currentSelector: "flocta/org/model-a", currentId: "model-a", usable, def, catalog, tier: "billed", clean: () => true });
+  // No clean incumbent -> the ladder adopts the challenger (a normal switch),
+  // so the flocta selector cannot survive as `kept-eligible`.
+  assert.equal(currentEntry, null);
+  const d = decide({ currentSelector: "flocta/org/model-a", currentEntry, challenger: usable[0], switched: () => false, costEscape: () => false });
+  assert.equal(d.reason, "adopted");
+  assert.equal(d.chosen.ranked.provider, "openrouter");
 });

@@ -74,7 +74,7 @@ test("two roles on the same model share one level-free chain", async () => {
 /** A candidate on `provider` whose offer advertises `thinking`. */
 function providerCandidate(id: string, provider: string, thinking: string[]): { ranked: Ranked; catalogId: string } {
   const model = makeModel(id, 0, 1, 100);
-  model.providerOffers = { [provider]: { catalogId: `org/${id}`, price: 1, thinking } };
+  model.providerOffers = { [provider]: { catalogId: `org/${id}`, price: 1, thinking, input: ["text"] } };
   return {
     ranked: { model, value: 1, q: 1, priceEff: 1, parts: {}, provider, providerBonus: 0.05, priceSource: "reference" },
     catalogId: `org/${id}`,

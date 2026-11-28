@@ -295,10 +295,28 @@ in `rankRole`, the selection in `src/selection.ts`.
   through the same variant chain as OpenRouter (exact → newest dated → bare →
   alias), provider-scoped; the provider's `auto` pseudo-model and any
   already-prefixed id are excluded. `providerOffersFor` attaches
-  `providerOffers[provider] = { catalogId, price, thinking }`, where `price` is
-  the 3:1 in:out blend of the row's catalog cost when non-zero, else `null`
-  (available, no own price). OpenRouter is never in the map — the model's own
-  price and throughput are the OpenRouter blend.
+  `providerOffers[provider] = { catalogId, price, thinking, input }`, where
+  `price` is the 3:1 in:out blend of the row's catalog cost when non-zero, else
+  `null` (available, no own price) and `input` is that row's own input
+  modalities. OpenRouter is never in the map — the model's own price and
+  throughput are the OpenRouter blend.
+- **The capability gate.** A role's required input modalities (`requiredCapabilities`:
+  `filters.image` → `["image"]`) narrow its provider order before the effective
+  provider is chosen (`providerOrderForRole`): an offer whose own catalog row
+  does not accept every required modality is dropped, so a role that requires
+  image input is never served (or priced) by a provider running a text-only
+  build of the model — the same model id can be image-capable on OpenRouter and
+  text-only on a provider. The model stays ranked and falls back to the next
+  capable provider (usually `openrouter`, whose gate is the model's own
+  `multimodal` flag); when no provider is capable and the model has no
+  OpenRouter price, the missing price makes it ineligible. The bonus keeps the
+  **full** order's positions (`providerBonusFor` takes the unfiltered order), so
+  a skipped provider never hands its slot to the next one, and the chain's
+  cross-provider entries use the same narrowed order. The write path obeys it
+  too: `incumbentOnProvider` returns null when the forced re-rank does not land
+  on the provider the current selector names, so a role whose incumbent sits on
+  a now-incapable provider **switches** (`adopted`) instead of keeping the
+  selector as `kept-eligible`.
 - **The effective provider.** `effectiveProvider` is the first provider in the
   order that offers the model, else `openrouter`. A model offered by no listed
   provider stays in the OpenRouter pool and is selectable as today.
@@ -494,7 +512,9 @@ A model ranks for a role only when:
   `required ⊆ weights`);
 - it has a billed price (`m.price != null`; a pinned role uses its matching
   route's price — see *Route-aware pricing*);
-- `filters.image` (if set) is satisfied (`m.multimodal`);
+- `filters.image` (if set) is satisfied: the model is multimodal (`m.multimodal`)
+  **and** the provider that would serve it accepts image input (the capability
+  gate above — a text-only provider row is not a route for the role);
 - the role's **endpoint filters** (if any) are satisfied (below);
 - for a **pinned** role, the model has a route matching `providerPin`
   (`pinnedRoute != null`) — a route-less model is ineligible.

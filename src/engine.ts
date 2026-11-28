@@ -26,7 +26,16 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { applyBenchmarkScores, loadBenchmarkScores, loadDeclaredSources, normalizeDesignId, parseWritingEvidence, sourceForMetric } from "./benchmark-sources.ts";
-import { effectiveProvider, priceBasisFor, providerBonusFor, providerOrder, type PriceSource, type ProviderOffer } from "./provider-priority.ts";
+import {
+  effectiveProvider,
+  priceBasisFor,
+  providerBonusFor,
+  providerOrder,
+  providerOrderForRole,
+  requiredCapabilities,
+  type PriceSource,
+  type ProviderOffer,
+} from "./provider-priority.ts";
 
 const DEFAULT_URL = "https://llm-stats.com/leaderboards/llm-leaderboard";
 // Caches resolve against the repo root (this module lives in <repo>/src), never
@@ -1344,6 +1353,9 @@ export function rankRole(def: RoleDef, models: Model[]): Ranked[] {
   // and a zero bonus leave every row byte-identical to the pre-#116 ranking.
   const order = providerOrder(def.providerPriority ?? []);
   const bonus = def.providerBonus ?? 0;
+  // The input modalities the role requires of its serving provider (issue #116
+  // follow-up: an offer is only a route when its OWN catalog row can take them).
+  const required = requiredCapabilities(def.filters);
   const ranked: Ranked[] = [];
   for (const m of models) {
     if (def.filters?.image && !m.multimodal) continue;
@@ -1365,9 +1377,14 @@ export function rankRole(def: RoleDef, models: Model[]): Ranked[] {
     // provider's offer price when non-null (a `reference` price), else the
     // OpenRouter blend as a labelled `openrouter-proxy`; the gateway itself is
     // `openrouter`. The OpenRouter price is the endpoint-filtered blend (`em.price`),
-    // so an empty priority list keeps today's priceEff exactly.
-    const provider = effectiveProvider(em, order);
-    const basis = priceBasisFor(em, order, em.price);
+    // so an empty priority list keeps today's priceEff exactly. The role's
+    // required capabilities narrow the order first: a provider whose own row
+    // cannot take them is not a route for this role, so the model is served (and
+    // priced) on the next capable provider instead. The bonus keeps the full
+    // order's positions — a skipped provider does not hand over its share.
+    const roleOrder = providerOrderForRole(em, order, required);
+    const provider = effectiveProvider(em, roleOrder);
+    const basis = priceBasisFor(em, roleOrder, em.price);
     const providerBonus = providerBonusFor(provider, order, bonus);
     // The thinking-level gate is provider-scoped: a non-OpenRouter provider's
     // selector takes its level from that provider's catalog row, never another's.

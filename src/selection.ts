@@ -13,7 +13,7 @@
 
 import { autoPinApplies, barSelection, computeRankings, effectiveThinkingLevel, endpointFilterDrops, pickOrder, providerPinDrops, rankedRoutes, rankRole, type Model, type Ranked, type RankData, type RoleDef, type SelectionMode } from "./engine.ts";
 import { currentRankingId, resolveProviderVariant, resolveVariant, splitThinkingSuffix, type CatalogEntry, type KeyAvailability, type Tier } from "./availability.ts";
-import { chainProviderOrder, providerBonusFor, providerOf, providerOrder } from "./provider-priority.ts";
+import { chainProviderOrder, providerBonusFor, providerOf, providerOrder, providerOrderForRole, requiredCapabilities } from "./provider-priority.ts";
 import { roleUniverse, type ResolvedSettings } from "./settings.ts";
 import type { AgentPin } from "./agent-pins.ts";
 
@@ -167,6 +167,11 @@ export function cheapestOrder(usable: readonly Candidate[], floor: number): Cand
 export function incumbentOnProvider(model: Model, def: RoleDef, provider: string, catalog: readonly CatalogEntry[], tier: "billed" | "free"): Candidate | null {
   const ranked = rankRole({ ...def, providerPriority: [provider] }, [model])[0];
   if (ranked === undefined) return null;
+  // The role's capability gate can narrow the forced re-rank away from
+  // `provider` (a role that requires image input never routes to a text-only
+  // provider row). There is then no incumbent on that provider: keeping the
+  // current selector would bypass the gate, so the role switches instead.
+  if ((ranked.provider ?? "openrouter") !== provider) return null;
   const catalogId = resolveProviderVariant(model.id, provider, catalog, tier);
   if (catalogId === null) return null;
   // The forced re-rank prices the model on `provider`, but its bonus must be the
@@ -414,7 +419,10 @@ export function buildChains(input: {
       const after = plan.candidates.slice(plan.chosenIdx + 1);
       const chosen = plan.candidates[plan.chosenIdx];
       const chosenProvider = chosen.ranked.provider ?? "openrouter";
-      const order = providerOrder(plan.def.providerPriority ?? []);
+      // The chain's cross-provider entries obey the same capability gate as the
+      // ranking: a provider whose own row cannot take the role's required input
+      // modalities is not a failover target for it.
+      const order = providerOrderForRole(chosen.ranked.model, providerOrder(plan.def.providerPriority ?? []), requiredCapabilities(plan.def.filters));
       const cheaper = after.filter((p) => p.ranked.priceEff <= chosen.ranked.priceEff && p.ranked.q >= chosen.ranked.q * input.settings.fallbackQualityFloor);
       const pricier = after.filter((p) => p.ranked.priceEff > chosen.ranked.priceEff);
       const chainPool = [...cheaper, ...pricier].slice(0, input.settings.fallbackChainDepth);
