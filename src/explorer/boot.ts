@@ -231,6 +231,9 @@ export async function startExplorer(opts: ExplorerBootOpts): Promise<ExplorerHan
         providerPriority: poolProviderPriority(settings.resolved.providerPriority, roles),
       };
     },
+    // The scope's `config.yml` — the file an unmerged Export writes the per-path
+    // chains into (issue #137), the same file the updater patches.
+    getConfigPath: (scope) => join(scopeDir(scope, userAgentDir), "config.yml"),
     // The ledger follows the plugin's state location: a project scope keeps its
     // usage in its own `<root>/.omp`, so its per-task column never mixes with
     // the user-level profile.

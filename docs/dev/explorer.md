@@ -159,13 +159,17 @@ Endpoints:
   model name and, above ~2000 rows, keeps the top 5 paths per model with a
   `showing N of M` note. The merged view (`rankRole`) is unchanged — one row per
   model, effective provider, blended OpenRouter price, model-level `q`.
-  **Preview follows the toggle:** `POST /api/preview` passes the session's
-  `mergeProviders` to `previewSelection`, so unmerged builds per-path primaries
-  (the top path's own selector, its `@<slug>` being the path) and per-path
-  chains (every other path as a failover, in rank order). Export writes the same
-  role defs either way — the toggle is a view, and the per-path chains reach
-  `config.yml` through the updater, which preserves them (writes-and-state.md,
-  *Preserve, never revert*).
+  **Preview and Export follow the toggle:** `POST /api/preview` passes the
+  session's `mergeProviders` to `previewSelection`, so unmerged builds per-path
+  primaries (the top path's own selector, its `@<slug>` being the path) and
+  per-path chains (the next `fallbackChainDepth` other paths as failovers, in
+  rank order). `POST /api/export` writes the lock file as today, and — when
+  unmerged — also writes those per-path chains into the active scope's
+  `config.yml` through the updater's own `writePatch`/`patchConfig` path
+  (`ExplorerOpts.getConfigPath`). The response carries `chains: {status}`; a
+  chain-write conflict, lock or refusal is reported as `ok: false`, never as
+  success. Merged Export stays lock-file-only. The updater then preserves a kept
+  role's chain (writes-and-state.md, *Preserve, never revert*).
 - **The thinking gate (issue #135).** The explain view carries `providerSkips`,
   one line per non-OpenRouter provider the thinking gate skipped
   (`provider skipped: flocta would run off instead of medium (catalog advertises

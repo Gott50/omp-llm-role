@@ -2199,6 +2199,9 @@ async function onExport() {
       const parts = [];
       if (res.roles.length) parts.push(res.roles.length + " role(s)");
       if (hadSettings) parts.push("settings");
+      // An unmerged Export also writes the per-path chains to config.yml; the
+      // server reports that outcome (issue #137).
+      if (res.chains) parts.push("chains " + res.chains.status);
       state.exportMessage = "wrote " + (parts.join(" + ") || "nothing") + " to " + (res.lockPath || state.lockPath) + (res.backupPath ? " — backup: " + res.backupPath : "");
       for (const role of res.roles) state.effective[role] = structuredClone(state.defs[role]);
       // The settings half is committed too: the authored baseline becomes the

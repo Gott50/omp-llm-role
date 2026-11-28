@@ -29,7 +29,7 @@
 
 import { readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { extname, resolve, sep } from "node:path";
+import { dirname, extname, resolve, sep } from "node:path";
 import type { AgentPin } from "../agent-pins.ts";
 import { filterCatalog, pruneRoutesToAllowed, type KeyAvailability } from "../availability.ts";
 import { loadDeclaredSources } from "../benchmark-sources.ts";
@@ -37,7 +37,9 @@ import { barSelection, pinnedRoute, SUFFIX_LEVELS, rankRole, roleLambda, thinkin
 import { expandFeatures, FEATURES } from "../features.ts";
 import { isRecord } from "../guards.ts";
 import { applyGlobalSettings, validateRole, writeRoleSettings } from "../role-settings.ts";
-import { previewSelection } from "../selection.ts";
+import { previewSelection, type SelectionPreview } from "../selection.ts";
+import { writePatch } from "../updater.ts";
+import type { ConfigPatch } from "../config-edit.ts";
 import { KNOWN_METRICS, resolveSettings, type UniverseEntry } from "../settings.ts";
 import { resolveTokenProfile, type TokenProfile, type UsageRow } from "../usage-ledger.ts";
 import { explainModel, focusAssessments, metricMetaFor, rankPathRows, rankRows, weightableMetrics } from "./explain.ts";
@@ -102,6 +104,13 @@ export type ExplorerOpts = {
    * whitelist and priority can never leak into another scope's view.
    */
   getPoolInputs(scope: Scope): PoolInputs;
+  /**
+   * The scope's `config.yml` path — the file an unmerged Export writes the
+   * per-path fallback chains into (issue #137), reusing the updater's patch +
+   * atomic-write path. Optional: a host that omits it cannot write chains, and
+   * an unmerged Export reports that.
+   */
+  getConfigPath?(scope: Scope): string;
   /**
    * The recorded usage rows the per-task price resolves its token profile from,
    * for the request's active scope — a project scope reads its own
@@ -438,14 +447,11 @@ async function handleExplain(req: IncomingMessage, res: ServerResponse, opts: Ex
   });
 }
 
-async function handlePreview(req: IncomingMessage, res: ServerResponse, opts: ExplorerOpts, session: ExplorerSession): Promise<void> {
-  const body = await readJson(req);
-  if (!isRecord(body) || !isRecord(body.roles)) throw new HttpError(400, "expected { settings: object, roles: object }");
-  const editedSettings = body.settings;
-  if (editedSettings !== undefined && !isRecord(editedSettings)) throw new HttpError(400, "expected { settings: object, roles: object }");
-  const scope = activeScope(opts, session);
+/** The preview the updater would write for the edited settings/roles, on the
+ * updater's own pre-walk dataset (regardless of the table's pool toggle). Shared
+ * by `/api/preview` and the unmerged Export's chain write (issue #137). */
+function buildPreview(opts: ExplorerOpts, session: ExplorerSession, scope: Scope, editedSettings: Record<string, unknown> | undefined, editedRoles: Record<string, RoleDef>): { preview: SelectionPreview; errors: string[] } {
   const state = opts.getState(scope);
-  const editedRoles = body.roles as unknown as Record<string, RoleDef>;
   // The preview's dataset is the updater's own pre-walk set, regardless of the
   // table's pool toggle (user story 33): the raw fetch with the
   // allowed-providers prune, never `poolRank` (which respects the toggle) and
@@ -472,6 +478,16 @@ async function handlePreview(req: IncomingMessage, res: ServerResponse, opts: Ex
     // builds per-path primaries and per-path chains.
     mergeProviders: session.mergeProviders,
   });
+  return { preview, errors };
+}
+
+async function handlePreview(req: IncomingMessage, res: ServerResponse, opts: ExplorerOpts, session: ExplorerSession): Promise<void> {
+  const body = await readJson(req);
+  if (!isRecord(body) || !isRecord(body.roles)) throw new HttpError(400, "expected { settings: object, roles: object }");
+  const editedSettings = body.settings;
+  if (editedSettings !== undefined && !isRecord(editedSettings)) throw new HttpError(400, "expected { settings: object, roles: object }");
+  const scope = activeScope(opts, session);
+  const { preview, errors } = buildPreview(opts, session, scope, editedSettings, body.roles as unknown as Record<string, RoleDef>);
   // Read-only: no lock write, no config.yml write.
   sendJson(res, 200, { preview, errors });
 }
@@ -499,7 +515,29 @@ async function handleExport(req: IncomingMessage, res: ServerResponse, opts: Exp
   // leaves the global half of the lock file untouched (the pre-#109 behaviour).
   const result = writeRoleSettings(scope.lockPath, dirty, editedSettings === undefined ? undefined : { settings: editedSettings });
   if (!result.ok) return sendJson(res, 200, { ok: false, errors: result.errors });
-  sendJson(res, 200, { ok: true, backupPath: result.backupPath, roles: result.roles, lockPath: scope.lockPath });
+  // Unmerged Export also writes the per-path fallback chains into the scope's
+  // config.yml (issue #137), reusing the updater's patch + atomic-write path.
+  // Merged Export stays lock-file-only.
+  let chains: { status: string } | null = null;
+  if (!session.mergeProviders) {
+    const configPath = opts.getConfigPath?.(scope);
+    if (configPath === undefined) {
+      return sendJson(res, 200, { ok: false, errors: ["unmerged export: no config path for this scope"], backupPath: result.backupPath, roles: result.roles, lockPath: scope.lockPath, chains: null });
+    }
+    const { preview } = buildPreview(opts, session, scope, editedSettings, dirty);
+    const patch: ConfigPatch = { roleSelectors: {}, roleRemovals: [], chainUpserts: preview.chains, chainPrunes: preview.chainPrunes, agentDisableAdds: [], agentDisableRemoves: [] };
+    let status: string;
+    try {
+      status = writePatch(configPath, dirname(configPath), patch).status;
+    } catch (err) {
+      return sendJson(res, 200, { ok: false, errors: [`chain write refused: ${err instanceof Error ? err.message : String(err)}`], backupPath: result.backupPath, roles: result.roles, lockPath: scope.lockPath, chains: { status: "refused" } });
+    }
+    chains = { status };
+    if (status === "conflict" || status === "locked") {
+      return sendJson(res, 200, { ok: false, errors: [`chain write ${status}`], backupPath: result.backupPath, roles: result.roles, lockPath: scope.lockPath, chains });
+    }
+  }
+  sendJson(res, 200, { ok: true, backupPath: result.backupPath, roles: result.roles, lockPath: scope.lockPath, chains });
 }
 
 async function handle(req: IncomingMessage, res: ServerResponse, opts: ExplorerOpts, session: ExplorerSession): Promise<void> {

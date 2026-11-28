@@ -162,7 +162,7 @@ const CONFLICT_ABORT = `omp-llm-role: config.yml kept changing underneath (${CON
  * retries. `before` is the pre-write text when a write landed. `patchConfig`
  * throws ConfigEditError (caller aborts) on a structural surprise.
  */
-function writePatch(configPath: string, dir: string, patch: ConfigPatch): { status: "written" | "noop" | "conflict" | "locked"; before: string | null } {
+export function writePatch(configPath: string, dir: string, patch: ConfigPatch): { status: "written" | "noop" | "conflict" | "locked"; before: string | null } {
   if (!acquireLock(dir)) return { status: "locked", before: null };
   try {
     for (let attempt = 0; attempt < CONFLICT_RETRIES; attempt++) {

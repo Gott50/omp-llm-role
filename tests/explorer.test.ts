@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -2177,6 +2177,58 @@ test("POST /api/merge switches the merge-providers toggle and the rank rows foll
     assert.ok((unmerged.body.rows as Array<{ path: string | null }>).every((r) => r.path !== null));
     const bad = await postJson(handle.url, "/api/merge", { merge: "yes" });
     assert.equal(bad.status, 400);
+  } finally {
+    await handle.close();
+  }
+});
+
+test("an unmerged Export writes the per-path chain to config.yml; a merged Export leaves it untouched (issue #137)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "explorer-export-chains-"));
+  const lockPath = join(dir, "omp-plugins.lock.json");
+  const configPath = join(dir, "config.yml");
+  writeFileSync(lockPath, JSON.stringify({ plugins: { "omp-llm-role": { enabled: true } }, settings: {} }, null, 2));
+  const m = makeModel("alpha", 80, 1, 100);
+  m.routes = ["r1", "r2"].map((slug) => ({
+    id: `alpha-${slug}`,
+    providerSlug: slug,
+    serviceTier: null,
+    status: 0,
+    free: false,
+    variant: "standard",
+    price: 1,
+    weightPrice: 1,
+    cacheReadPrice: null,
+    tput: 100,
+    latency: null,
+    contextLength: null,
+    maxCompletionTokens: null,
+    supportsTools: null,
+  }));
+  const rank = { models: [m], fetchedAt: "2026-09-22T00:00:00.000Z", source: "test", orMatched: 1, orPriced: 1 };
+  const handle = await bootServer(
+    userScopeOpts(lockPath, () => ({ rank, roles: DEFAULT_ROLES, universe: {}, defaults: DEFAULT_ROLES, availability: NO_AVAILABILITY, features: {}, selection: NO_SELECTION }), {
+      getConfigPath: () => configPath,
+      getPoolInputs: () => ({ catalog: makeCatalog(["alpha"]), tier: "billed", allowed: null, availability: NO_AVAILABILITY, providerPriority: [] }),
+    }),
+  );
+  try {
+    // Merged Export: lock only, config.yml untouched.
+    const merged = await postJson(handle.url, "/api/export", { roles: { tiny: TINY } });
+    assert.equal(merged.body.ok, true);
+    assert.equal(merged.body.chains, null);
+    assert.equal(existsSync(configPath), false);
+    // Unmerged Export: the per-path chain lands in config.yml.
+    await postJson(handle.url, "/api/merge", { merge: false });
+    const unmerged = await postJson(handle.url, "/api/export", { roles: { tiny: TINY } });
+    assert.equal(unmerged.body.ok, true);
+    const chains = unmerged.body.chains;
+    assert.ok(chains !== null && typeof chains === "object" && "status" in chains);
+    assert.equal(chains.status, "written");
+    const doc = parseYaml(readFileSync(configPath, "utf8")) as { retry: { fallbackChains: Record<string, string[]> } };
+    const keys = Object.keys(doc.retry.fallbackChains);
+    assert.equal(keys.length, 1);
+    assert.match(keys[0], /^openrouter\/org\/alpha@r[12]$/);
+    assert.equal(doc.retry.fallbackChains[keys[0]].length, 1);
   } finally {
     await handle.close();
   }
