@@ -785,7 +785,16 @@ export function previewSelection(input: {
     // chosen path's own selector (its `@<slug>` is the path, not an auto-pin).
     const parts =
       !mergeProviders && chosen.selector !== undefined
-        ? { selector: chosen.selector, key: chosen.selector.replace(/:[a-z]+$/, ""), pin: "", suffix: def.thinking, pinnedSlug: chosen.routeSlug ?? undefined, autoPin: false }
+        ? (() => {
+            // The chain key is the selector minus its trailing `:level` — the
+            // same level-length slice the merged path uses, so a `:free` model
+            // id is never mistaken for a level (issue #137).
+            const levels = chosen.ranked.provider === "openrouter" ? chosen.ranked.model.thinkingLevels : chosen.ranked.model.providerOffers?.[chosen.ranked.provider]?.thinking;
+            const level = def.thinking === undefined ? undefined : effectiveThinkingLevel(def.thinking, levels, chosen.ranked.model.thinking);
+            const suffix = level === undefined ? "" : `:${level}`;
+            const key = suffix !== "" && chosen.selector.endsWith(suffix) ? chosen.selector.slice(0, -suffix.length) : chosen.selector;
+            return { selector: chosen.selector, key, pin: "", suffix: def.thinking, pinnedSlug: chosen.routeSlug ?? undefined, autoPin: false };
+          })()
         : selectorFor({ chosen, def, rowById, autoPin: hasAutoRoutes, autoSlug: hasAutoRoutes ? autoRoutes[0].providerSlug : undefined });
     decisions.push({
       role,
@@ -810,9 +819,13 @@ export function previewSelection(input: {
 
     if (settings.writeFallbackChains) {
       if (!mergeProviders) {
-        // Per-path chain (issue #137): the chosen path is the primary; every
-        // other path is a failover, in rank order.
-        const values = candidates.filter((c) => c.selector !== undefined && c.selector !== chosen.selector).map((c) => c.selector as string);
+        // Per-path chain (issue #137): the chosen path is the primary; the next
+        // `fallbackChainDepth` other paths are the failovers, in rank order —
+        // the same depth the merged path uses, so the chain stays bounded.
+        const values = candidates
+          .filter((c) => c.selector !== undefined && c.selector !== chosen.selector)
+          .map((c) => c.selector as string)
+          .slice(0, settings.fallbackChainDepth);
         pathChains[parts.key] = [...new Set(values)].filter((v) => v !== parts.key);
       } else {
         // The chain's fallback models come from the role's whole ranked candidate

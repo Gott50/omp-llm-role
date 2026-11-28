@@ -495,6 +495,14 @@ test("the unmerged preview builds per-path primaries and per-path chains (issue 
   assert.equal(merged.decisions[0].to, "openrouter/org/model-a:off");
 });
 
+test("the unmerged chain is bounded by fallbackChainDepth (issue #137)", () => {
+  const models = [routed("model-a", 90, 1, 100, ["r1", "r2", "r3", "r4"])];
+  const catalog = makeCatalog(["model-a"]);
+  const p = preview(onlyDefault({ fallbackChainDepth: 2 }), { models, catalog, mergeProviders: false });
+  const key = p.decisions[0].chainKey;
+  assert.equal(p.chains[key].length, 2);
+});
+
 // Spec #116: the preview and the run share the provider-priority decision, so
 // they cannot drift on the selector or the cross-provider chain.
 test("agreement: the preview matches a real dry run under a provider priority", async () => {

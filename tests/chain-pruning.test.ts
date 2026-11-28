@@ -120,6 +120,20 @@ test("a kept role whose config line is bare still preserves its chain (issue #13
   assert.deepEqual(doc.retry.fallbackChains["openrouter/org/model-a"], ["openrouter/org/model-a@r1", "flocta/org/model-a"]);
 });
 
+test("a kept role's stale chain is rewritten when the thinking pin changes (issue #137)", async () => {
+  // The primary model is unchanged, but the role now pins `high` and the
+  // existing chain entry carries `:medium` — a stale level, so the chain is
+  // rewritten rather than preserved.
+  const config = 'modelRoles:\n  default: openrouter/org/model-a:off\nretry:\n  fallbackChains:\n    openrouter/org/model-a:\n      - "openrouter/org/model-b:medium"\n';
+  const dir = setupAgentDir(config, { lastRunDay: null, managedRoles: [], roleLastSelector: {}, pluginWrittenChainKeys: ["openrouter/org/model-a"], previousModelRoles: null });
+  const optOut = Object.fromEntries(["smol", "slow", "vision", "plan", "commit", "tiny", "task", "advisor", "designer"].map((r) => [r, { weights: null }]));
+  const result = await runInTempDir(dir, () => runUpdater("manual", fakeDeps(MODELS, { roles: { ...optOut, default: { thinking: "high" } } }), { force: true }));
+  assert.equal(result.decisions[0].reason, "kept-eligible");
+  const doc = parseYaml(readFileSync(join(dir, "config.yml"), "utf8")) as { retry: { fallbackChains: Record<string, string[]> } };
+  assert.notDeepEqual(doc.retry.fallbackChains["openrouter/org/model-a"], ["openrouter/org/model-b:medium"]);
+  assert.ok(doc.retry.fallbackChains["openrouter/org/model-a"].every((v) => v.endsWith(":off")));
+});
+
 test("writeFallbackChains: false leaves chains untouched and prunes nothing", async () => {
   const dir = setupAgentDir(CONFIG, STATE);
   const result = await runInTempDir(dir, () => runUpdater("manual", fakeDeps(MODELS, { writeFallbackChains: false }), { force: true }));
