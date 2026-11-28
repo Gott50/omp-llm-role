@@ -975,7 +975,8 @@ Neither is re-derived on read.
   The other nine roles are untouched (only `designer` weights `website`).
 - 456 llm-stats models; OpenRouter matched 151/456 (throughput), 150 priced (the
   2026-11-28 snapshot; the daily cache moved, not the code — the #34–#40 axes
-  and flags leave every ranking byte-identical until a flag is turned on).
+  and flags, and the #135 provider gate with no provider priority set, leave
+  every ranking byte-identical until a flag is turned on).
 - Eligible per role: 143 (vision 81, designer 98, image-input filter — the
   OpenRouter row's own `input` gates the image roles as well as each
   provider offer).

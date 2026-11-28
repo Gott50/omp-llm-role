@@ -349,7 +349,7 @@ path, plus `marketplace update` + `upgrade` to a bumped catalog version), and
 - **Stray registry placeholder.** The registry also carries a `0.0.0-stage`
   version ("Temporary package placeholder for staged publishing", 334 B,
   published 2026-10-03). It is not from this tree and does not affect installs
-  (`latest` is `1.6.0`).
-- **Next release: none owed.** `## [Unreleased]` is empty — the 1.6.0 cut moved
-  its entries under `## [1.6.0] - 2026-10-25`; the number comes from the
-  Unreleased scope, not from the open issues.
+  (`latest` is `1.7.0`).
+- **Next release: one minor owed.** `## [Unreleased]` holds the provider-aware
+  ranking entries (#135–#137); the number comes from the Unreleased scope, not
+  from the open issues.
