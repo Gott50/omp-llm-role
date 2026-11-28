@@ -2187,7 +2187,7 @@ test("POST /api/preview routes a provider-priority pick to the provider's select
     const decision = decisionOf(body, "previewrole");
     // The preview resolves the edited global priority into the role and writes
     // the effective provider's selector — the same `previewSelection` the run uses.
-    assert.equal(decision.to, "flocta/org/model-a:off");
+    assert.equal(decision.to, "flocta/org/model-a");
   } finally {
     await handle.close();
   }
@@ -2290,7 +2290,7 @@ test("the explorer merges the daily provider cache into the session catalog", as
     // No `settings` edit: the preview resolves the scope's committed globals
     // (providerPriority "flocta"), exactly as the run does.
     const previewBody = await postJson(handle.url, "/api/preview", { roles: { previewrole: PREVIEW_ROLE } });
-    assert.equal(decisionOf(previewBody.body, "previewrole").to, "flocta/org/model-a:off");
+    assert.equal(decisionOf(previewBody.body, "previewrole").to, "flocta/org/model-a");
   } finally {
     await handle.close();
   }

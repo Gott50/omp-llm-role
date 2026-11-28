@@ -13,7 +13,7 @@
 
 import { autoPinApplies, barSelection, computeRankings, effectiveThinkingLevel, endpointFilterDrops, pickOrder, providerPinDrops, rankedRoutes, rankRole, type Model, type Ranked, type RankData, type RoleDef, type SelectionMode } from "./engine.ts";
 import { currentRankingId, resolveProviderVariant, resolveVariant, splitThinkingSuffix, type CatalogEntry, type KeyAvailability, type Tier } from "./availability.ts";
-import { chainProviderOrder, providerBonusFor, providerOf, providerOrder, providerOrderForRole, requiredCapabilities } from "./provider-priority.ts";
+import { chainProviderOrder, providerBonusFor, providerLevelSuffix, providerOf, providerOrder, providerOrderForRole, requiredCapabilities } from "./provider-priority.ts";
 import { roleUniverse, type ResolvedSettings } from "./settings.ts";
 import type { AgentPin } from "./agent-pins.ts";
 
@@ -321,8 +321,11 @@ export function selectorFor(input: {
     // provider's list.
     const offer = model.providerOffers?.[provider];
     const level = suffix === undefined ? undefined : effectiveThinkingLevel(suffix, offer?.thinking, model.thinking);
-    const selector = `${provider}/${input.chosen.catalogId}${level === undefined ? "" : `:${level}`}`;
-    const key = level === undefined ? selector : selector.slice(0, -(level.length + 1));
+    // The `:off` trap (issue #135): a provider whose own row does not advertise
+    // `off` gets a bare selector, so omp emits no reasoning parameter.
+    const levelSuffix = level === undefined ? "" : providerLevelSuffix(level, offer?.thinking ?? []);
+    const selector = `${provider}/${input.chosen.catalogId}${levelSuffix}`;
+    const key = levelSuffix === "" ? selector : selector.slice(0, -levelSuffix.length);
     return { selector, key, pin: "", suffix, pinnedSlug: undefined, autoPin: false };
   }
   const pinSlug = input.def.providerPin ?? input.autoSlug;
@@ -422,7 +425,7 @@ export function buildChains(input: {
       // The chain's cross-provider entries obey the same capability gate as the
       // ranking: a provider whose own row cannot take the role's required input
       // modalities is not a failover target for it.
-      const order = providerOrderForRole(chosen.ranked.model, providerOrder(plan.def.providerPriority ?? []), requiredCapabilities(plan.def.filters));
+      const order = providerOrderForRole(chosen.ranked.model, providerOrder(plan.def.providerPriority ?? []), requiredCapabilities(plan.def.filters), plan.def.thinking);
       const cheaper = after.filter((p) => p.ranked.priceEff <= chosen.ranked.priceEff && p.ranked.q >= chosen.ranked.q * input.settings.fallbackQualityFloor);
       const pricier = after.filter((p) => p.ranked.priceEff > chosen.ranked.priceEff);
       const chainPool = [...cheaper, ...pricier].slice(0, input.settings.fallbackChainDepth);
@@ -436,9 +439,11 @@ export function buildChains(input: {
         return `:${effectiveThinkingLevel(suffix, row?.thinking, reasoning)}`;
       };
       // A non-OpenRouter target's level comes from that provider's own catalog
-      // row (`providerOffers[provider].thinking`), never another provider's.
+      // row (`providerOffers[provider].thinking`), never another provider's. The
+      // `:off` trap applies here too: a provider row without `off` gets a bare
+      // value, so omp emits no reasoning parameter.
       const levelForOffer = (thinking: readonly string[], reasoning: boolean): string =>
-        suffix === undefined ? "" : `:${effectiveThinkingLevel(suffix, thinking, reasoning)}`;
+        suffix === undefined ? "" : providerLevelSuffix(effectiveThinkingLevel(suffix, thinking, reasoning), thinking);
       const values: string[] = [];
       // Primary cross-provider entries (issue #116): the chosen model on its
       // other offering providers, in priority order, excluding the chosen

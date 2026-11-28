@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { effectiveThinkingLevel, paretoFrontier, rankRole, SUFFIX_LEVELS, thinkingAdjustedPrice, thinkingPriceFactor, type RoleDef } from "../src/engine.ts";
+import { effectiveThinkingLevel, paretoFrontier, rankRole, SUFFIX_LEVELS, thinkingAdjustedPrice, thinkingPriceFactor, type Model, type RoleDef } from "../src/engine.ts";
 import { enrichCatalogData, type CatalogEntry } from "../src/availability.ts";
+import { explainModel } from "../src/explorer/explain.ts";
 import { deriveSettingsSchema, resolveSettings } from "../src/settings.ts";
 import { makeModel } from "./helpers.ts";
 
@@ -134,6 +135,57 @@ test("effectiveThinkingLevel is order-independent and ignores unknown levels", (
   assert.equal(effectiveThinkingLevel("medium", ["high", "low"], true), "low");
   assert.equal(effectiveThinkingLevel("medium", ["banana", "low"], true), "low");
   assert.equal(effectiveThinkingLevel("medium", ["banana"], true), "off");
+});
+
+// ---------------------------------------------------------------------------
+// The thinking gate (issue #135): a provider that would run the role below the
+// model's OpenRouter level is skipped, so the level is never silently degraded.
+// ---------------------------------------------------------------------------
+
+/** A thinking-capable model whose OpenRouter row advertises `levels`, with a
+ * `flocta` offer that advertises `offerLevels`. */
+function gatedModel(offerLevels: string[]): Model {
+  const m = { ...makeModel("thinker", 90, 4, 50, true), thinkingLevels: ["low", "medium", "high"] };
+  m.providerOffers = { flocta: { catalogId: "org/thinker", price: 1, thinking: offerLevels, input: ["text"] } };
+  return m;
+}
+
+test("the thinking gate skips a provider that would run below the model's OpenRouter level", () => {
+  const m = gatedModel([]);
+  const ranked = rankRole({ ...ROLE, thinking: "medium", providerPriority: ["flocta"] }, [m]);
+  assert.equal(ranked[0].provider, "openrouter");
+  assert.equal(ranked[0].priceSource, "openrouter");
+  assert.ok(Math.abs(ranked[0].priceEff - m.price * thinkingPriceFactor("medium")) < 1e-9);
+});
+
+test("the thinking gate keeps a provider for an off role", () => {
+  const m = gatedModel([]);
+  const ranked = rankRole({ ...ROLE, thinking: "off", providerPriority: ["flocta"] }, [m]);
+  assert.equal(ranked[0].provider, "flocta");
+  assert.equal(ranked[0].priceEff, 1);
+});
+
+test("the thinking gate keeps a provider that advertises the role's level", () => {
+  const m = gatedModel(["low", "medium", "high"]);
+  const ranked = rankRole({ ...ROLE, thinking: "medium", providerPriority: ["flocta"] }, [m]);
+  assert.equal(ranked[0].provider, "flocta");
+  assert.ok(Math.abs(ranked[0].priceEff - 1 * thinkingPriceFactor("medium")) < 1e-9);
+});
+
+test("explainModel reports the skipped provider", () => {
+  const m = gatedModel([]);
+  const ex = explainModel({ ...ROLE, thinking: "medium", providerPriority: ["flocta"] }, [m], "thinker");
+  assert.ok(ex.eligible);
+  assert.deepEqual(ex.providerSkips, [
+    "provider skipped: flocta would run off instead of medium (catalog advertises no thinking levels — fix the provider's models.yml)",
+  ]);
+});
+
+test("explainModel reports no skip when the provider advertises the level", () => {
+  const m = gatedModel(["low", "medium", "high"]);
+  const ex = explainModel({ ...ROLE, thinking: "medium", providerPriority: ["flocta"] }, [m], "thinker");
+  assert.ok(ex.eligible);
+  assert.deepEqual(ex.providerSkips, []);
 });
 
 test("resolveSettings maps a legacy auto to medium and fills an omitted level", () => {

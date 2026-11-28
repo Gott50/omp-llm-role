@@ -359,6 +359,19 @@ another provider's list. An OpenRouter candidate keeps today's form
 `openrouter/<catalog-id>[@<slug>]:<level>`. The chain key is the selector minus
 its trailing `:level`, as today.
 
+**The `:off` trap (issue #135).** The one exception to "the selector always
+carries the level": when a non-OpenRouter provider's effective level is `off`
+and its own catalog row does **not** advertise `off`, the suffix is omitted —
+the selector is **bare** (`<provider>/<catalog-id>`), so omp emits no reasoning
+parameter. A provider whose wire vocabulary has no `off` (flocta rejects
+`reasoning_effort: "off"`) must not be sent one. When the row does advertise
+`off`, `:off` is written. OpenRouter keeps `:off` (it is the reference and
+accepts it). The same rule applies to a non-OpenRouter **chain value**
+(`<provider>/<catalog-id>` with no suffix). The thinking gate (scoring.md,
+*Provider priority*) means this case only arises for an `off` role or a
+non-thinking model — a provider that would clamp below the model's OpenRouter
+level is skipped before the selector is built.
+
 **The chain values.** The primary's cross-provider entries are the chosen model
 on its other offering providers, in priority order, excluding the chosen
 provider:

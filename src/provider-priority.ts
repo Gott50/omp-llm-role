@@ -16,13 +16,15 @@
  * source is `openrouter`.
  *
  * Import note: this module imports **types only** from `availability.ts` and
- * `engine.ts` (the frozen contract, CONTEXT.md §2), plus one runtime leaf
- * module, `ranking-id.ts`, which has no imports of its own — so no cycle forms
- * even though `availability.ts` calls into this module.
+ * `engine.ts` (the frozen contract, CONTEXT.md §2), plus two runtime leaf
+ * modules — `ranking-id.ts` and `thinking.ts` — which have no imports of their
+ * own, so no cycle forms even though `availability.ts` and `engine.ts` call
+ * into this module.
  */
 import type { CatalogEntry } from "./availability.ts";
 import type { Model } from "./engine.ts";
 import { DATED_RE, rankingIdOf } from "./ranking-id.ts";
+import { effectiveThinkingLevel, THINKING_LADDER, type SuffixLevel } from "./thinking.ts";
 
 /** One provider's offer of a model: the provider's catalog id (the selector's
  * model part), the 3:1 in:out blend of the catalog cost when non-zero (else
@@ -216,32 +218,92 @@ export function modelSupportsCapability(model: Model, capability: string): boole
   return model.catalogInput === undefined || model.catalogInput.includes("image");
 }
 
+/** The level the model runs on the OpenRouter arm for a role pinned to `pin` —
+ * the reference the thinking gate compares a provider against. */
+export function openRouterThinkingLevel(model: Model, pin: SuffixLevel): SuffixLevel {
+  return effectiveThinkingLevel(pin, model.thinkingLevels, model.thinking);
+}
+
+/** One provider the thinking gate skipped, with the levels that explain why. */
+export type ProviderThinkingSkip = { provider: string; level: SuffixLevel; orLevel: SuffixLevel; noLevels: boolean };
+
 /**
- * The role's provider order, narrowed to providers that can serve the
- * capabilities the role requires: an offer whose catalog row does not accept
- * every required input modality is dropped, so a role that requires image input
- * never routes to (or is priced on) a provider serving a text-only build of the
- * model. `openrouter` is kept only when the model itself serves the required
- * modalities on the gateway arm (`modelSupportsCapability`: the `multimodal`
- * flag plus the OpenRouter row's own `input` when one exists), so a text-only
- * gateway row cannot pass an image role. A provider with no offer is not
- * narrowed by this function (`effectiveProvider` skips it anyway). An empty
- * `required` returns the order unchanged; an empty RESULT means no provider can
- * serve the role and the caller must drop the model.
+ * The non-OpenRouter providers the thinking gate skips for a role pinned to
+ * `pin`: each offer whose clamped level is **strictly below** the model's
+ * OpenRouter level. Empty for a bare role (`pin === undefined`) — there is no
+ * level to degrade. The capability gate is applied first, so a provider already
+ * dropped for a missing input modality is not reported as a thinking skip.
+ */
+export function thinkingSkipsFor(model: Model, order: readonly string[], required: readonly string[], pin: SuffixLevel | undefined): ProviderThinkingSkip[] {
+  if (pin === undefined) return [];
+  const orLevel = openRouterThinkingLevel(model, pin);
+  const out: ProviderThinkingSkip[] = [];
+  for (const provider of order) {
+    if (provider === OPENROUTER) continue;
+    const offer = model.providerOffers?.[provider];
+    if (offer === undefined) continue;
+    if (!required.every((capability) => offer.input.includes(capability))) continue;
+    const level = effectiveThinkingLevel(pin, offer.thinking, offer.thinking.length > 0);
+    if (THINKING_LADDER.indexOf(level) < THINKING_LADDER.indexOf(orLevel)) {
+      out.push({ provider, level, orLevel, noLevels: offer.thinking.length === 0 });
+    }
+  }
+  return out;
+}
+
+/**
+ * The role's provider order, narrowed to providers that can serve the role:
+ *
+ * 1. **Capability gate.** An offer whose catalog row does not accept every
+ *    required input modality is dropped, so a role that requires image input
+ *    never routes to (or is priced on) a provider serving a text-only build of
+ *    the model. `openrouter` is kept only when the model itself serves the
+ *    required modalities on the gateway arm (`modelSupportsCapability`: the
+ *    `multimodal` flag plus the OpenRouter row's own `input` when one exists),
+ *    so a text-only gateway row cannot pass an image role.
+ * 2. **Thinking gate** (issue #135). A non-OpenRouter provider whose clamped
+ *    level is **strictly below** the model's OpenRouter level is dropped: the
+ *    provider would silently run the role at a lower effort than the model
+ *    itself supports. Equal or higher is kept. `openrouter` is the reference
+ *    level and is never dropped by this gate. A bare role (`pin === undefined`)
+ *    has no level to degrade, so the gate is inert.
+ *
+ * A provider with no offer is not narrowed by this function
+ * (`effectiveProvider` skips it anyway). An empty `required` and no pin returns
+ * the order unchanged; an empty RESULT means no provider can serve the role and
+ * the caller must drop the model.
  *
  * The bonus is deliberately NOT computed from this list: `providerBonusFor`
  * takes the role's full order, so a dropped provider's slot does not hand its
  * share of the bonus to the next one.
  */
-export function providerOrderForRole(model: Model, order: readonly string[], required: readonly string[]): string[] {
-  if (required.length === 0) return [...order];
+export function providerOrderForRole(model: Model, order: readonly string[], required: readonly string[], pin?: SuffixLevel): string[] {
+  if (required.length === 0 && pin === undefined) return [...order];
+  const orLevel = pin === undefined ? undefined : openRouterThinkingLevel(model, pin);
   return order.filter((provider) => {
     if (provider === OPENROUTER) return required.every((capability) => modelSupportsCapability(model, capability));
     // No offer means no route: an unoffered provider cannot serve the role, and
     // keeping it would let effectiveProvider fall through to a dropped gateway arm.
     const offer = model.providerOffers?.[provider];
-    return offer !== undefined && required.every((capability) => offer.input.includes(capability));
+    if (offer === undefined) return false;
+    if (!required.every((capability) => offer.input.includes(capability))) return false;
+    if (orLevel === undefined) return true;
+    const level = effectiveThinkingLevel(pin as SuffixLevel, offer.thinking, offer.thinking.length > 0);
+    return THINKING_LADDER.indexOf(level) >= THINKING_LADDER.indexOf(orLevel);
   });
+}
+
+/**
+ * The selector suffix for a non-OpenRouter provider at `level`. The `:off` trap
+ * (issue #135): a provider whose own catalog row does not advertise `off` must
+ * not be sent `reasoning_effort: "off"` (flocta rejects it), so the suffix is
+ * **bare** — omp emits no reasoning parameter. When the row does advertise
+ * `off`, `:off` is written. Every other level is written verbatim. OpenRouter
+ * keeps `:off` (it is the reference and accepts it).
+ */
+export function providerLevelSuffix(level: SuffixLevel, thinking: readonly string[]): string {
+  if (level === "off" && !thinking.includes("off")) return "";
+  return `:${level}`;
 }
 
 /**

@@ -329,6 +329,32 @@ in `rankRole`, the selection in `src/selection.ts`.
   returns null when the forced re-rank does not land on the provider the current
   selector names, so a role whose incumbent sits on a now-incapable provider
   **switches** (`adopted`) instead of keeping the selector as `kept-eligible`.
+- **The thinking gate (issue #135).** A second gate narrows the same order: a
+  non-OpenRouter provider is skipped when the level it would actually run is
+  **strictly below** the level the model runs on OpenRouter. The provider's
+  level is `effectiveThinkingLevel(role.thinking, offer.thinking, offer.thinking.length > 0)`
+  (the provider's own catalog row, clamped by the floor rule); the reference is
+  `effectiveThinkingLevel(role.thinking, model.thinkingLevels, model.reasoning)`
+  (the model's OpenRouter row). Equal or higher is kept. `openrouter` is the
+  reference and is never dropped by this gate; a bare role (`thinking`
+  undefined) has no level to degrade, so the gate is inert. The gate is
+  **conservative**: an empty `thinking: []` clamps to `off`, which is below any
+  thinking model's level, so a provider with an empty list is skipped for every
+  thinking role and kept for `off` roles. This is the precise form of "never
+  silently lower": a model that tops out at `medium` for a `high` role is not a
+  provider choice and stays priced at its clamped level, but a provider that
+  would clamp *below* the model's own level is refused. The provider is
+  **skipped, not the model** — the model falls to the next capable provider
+  (usually OpenRouter). The bonus keeps the unfiltered order, exactly as the
+  image gate. The explorer's explain panel lists each skipped provider
+  (`provider skipped: <provider> would run <level> instead of <model level>`,
+  plus `(catalog advertises no thinking levels — fix the provider's models.yml)`
+  for an empty list). Measured on the 2026-11-28 cache with
+  `providerPriority: ["flocta"]`: 38/143 eligible models would degrade for the
+  medium/high roles (all worse) and 29/83 (vision) / 34/100 (designer) for the
+  image roles; after the gate, flocta serves only the `off` roles (39 models
+  each) and the one non-thinking model per medium role — 253 would-degrade
+  models become 122 flocta-served, none degraded.
 - **The effective provider.** `effectiveProvider` is the first provider in the
   order that offers the model, else `openrouter`. A model offered by no listed
   provider stays in the OpenRouter pool and is selectable as today.

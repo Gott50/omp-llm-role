@@ -5,14 +5,17 @@ import type { Model } from "../src/engine.ts";
 import {
   chainProviderOrder,
   effectiveProvider,
+  openRouterThinkingLevel,
   priceBasisFor,
   providerBonusFor,
   providerCatalogIdFor,
+  providerLevelSuffix,
   providerOf,
   providerOffersFor,
   providerOrder,
   providerOrderForRole,
   requiredCapabilities,
+  thinkingSkipsFor,
   modelSupportsCapability,
 } from "../src/provider-priority.ts";
 import { makeModel } from "./helpers.ts";
@@ -381,4 +384,77 @@ test("providerOrderForRole drops the gateway arm when the model's OpenRouter row
   // The gateway row says text-only: only the image-capable provider is left.
   assert.deepEqual(providerOrderForRole({ ...m, catalogInput: ["text"] }, order, ["image"]), ["flocta"]);
   assert.deepEqual(providerOrderForRole(m, order, ["image"]), order);
+});
+
+// ---------------------------------------------------------------------------
+// The thinking gate (issue #135): a non-OpenRouter provider whose clamped level
+// is strictly below the model's OpenRouter level is skipped.
+// ---------------------------------------------------------------------------
+
+/** A thinking-capable model whose OpenRouter row advertises `levels`. */
+function thinker(id: string, levels: string[]): Model {
+  return { ...model(id, 1.5), thinking: true, thinkingLevels: levels };
+}
+
+test("providerOrderForRole skips a provider whose clamped level is below the model's OpenRouter level", () => {
+  const m = thinker("m", ["low", "medium", "high"]);
+  m.providerOffers = {
+    flocta: { catalogId: "m", price: 2, thinking: [], input: ["text"] },
+    other: { catalogId: "m", price: 3, thinking: ["low", "medium", "high"], input: ["text"] },
+  };
+  const order = providerOrder(["flocta", "other"]);
+  // flocta clamps to `off` (< medium) -> skipped; other runs `medium` -> kept.
+  assert.deepEqual(providerOrderForRole(m, order, [], "medium"), ["other", "openrouter"]);
+});
+
+test("providerOrderForRole keeps a provider at or above the model's level", () => {
+  const m = thinker("m", ["low", "medium"]);
+  m.providerOffers = {
+    equal: { catalogId: "m", price: 2, thinking: ["medium"], input: ["text"] },
+    higher: { catalogId: "m", price: 3, thinking: ["high"], input: ["text"] },
+  };
+  const order = providerOrder(["equal", "higher"]);
+  assert.deepEqual(providerOrderForRole(m, order, [], "medium"), ["equal", "higher", "openrouter"]);
+});
+
+test("the thinking gate is inert for a bare role", () => {
+  const m = thinker("m", ["high"]);
+  m.providerOffers = { flocta: { catalogId: "m", price: 2, thinking: [], input: ["text"] } };
+  const order = providerOrder(["flocta"]);
+  assert.deepEqual(providerOrderForRole(m, order, []), order);
+});
+
+test("an off role keeps a provider with no thinking levels", () => {
+  const m = thinker("m", ["high"]);
+  m.providerOffers = { flocta: { catalogId: "m", price: 2, thinking: [], input: ["text"] } };
+  const order = providerOrder(["flocta"]);
+  assert.deepEqual(providerOrderForRole(m, order, [], "off"), order);
+});
+
+test("openrouter is never dropped by the thinking gate", () => {
+  const m = thinker("m", ["high"]);
+  m.providerOffers = { flocta: { catalogId: "m", price: 2, thinking: [], input: ["text"] } };
+  assert.deepEqual(providerOrderForRole(m, providerOrder(["flocta"]), [], "high"), ["openrouter"]);
+});
+
+test("openRouterThinkingLevel is the model's own clamp", () => {
+  assert.equal(openRouterThinkingLevel(thinker("m", ["low", "high"]), "medium"), "low");
+  assert.equal(openRouterThinkingLevel({ ...model("m", 1), thinking: false }, "medium"), "off");
+});
+
+test("thinkingSkipsFor reports the skipped provider and its levels", () => {
+  const m = thinker("m", ["low", "medium", "high"]);
+  m.providerOffers = { flocta: { catalogId: "m", price: 2, thinking: [], input: ["text"] } };
+  assert.deepEqual(thinkingSkipsFor(m, providerOrder(["flocta"]), [], "medium"), [
+    { provider: "flocta", level: "off", orLevel: "medium", noLevels: true },
+  ]);
+  // A bare role has no level to degrade.
+  assert.deepEqual(thinkingSkipsFor(m, providerOrder(["flocta"]), [], undefined), []);
+});
+
+test("providerLevelSuffix writes :off only when the row advertises off", () => {
+  assert.equal(providerLevelSuffix("off", []), "");
+  assert.equal(providerLevelSuffix("off", ["low", "high"]), "");
+  assert.equal(providerLevelSuffix("off", ["off", "low"]), ":off");
+  assert.equal(providerLevelSuffix("high", []), ":high");
 });

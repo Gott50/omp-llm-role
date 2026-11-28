@@ -752,7 +752,7 @@ test("provider priority writes the provider's selector and a cross-provider chai
   const result = await runInTempDir(dir, () => runUpdater("manual", providerDeps(providerModels(), dir), { force: true }));
   assert.equal(result.aborted, undefined);
   const config = readConfig(dir);
-  assert.equal(config.modelRoles.default, "flocta/org/model-a:off");
+  assert.equal(config.modelRoles.default, "flocta/org/model-a");
   // The chosen model on OpenRouter first (the wildcard keeps the model id),
   // then the next-best models in value order.
   assert.deepEqual(config.retry.fallbackChains["flocta/org/model-a"], [
@@ -789,7 +789,7 @@ test("a model only in the fresh provider rows is selectable", async () => {
   });
   const result = await runInTempDir(dir, () => runUpdater("manual", deps, { force: true }));
   assert.equal(result.aborted, undefined);
-  assert.equal(readConfig(dir).modelRoles.default, "flocta/org/model-a:off");
+  assert.equal(readConfig(dir).modelRoles.default, "flocta/org/model-a");
 });
 
 test("a failed provider catalog read degrades to the session catalog with a note", async () => {
@@ -860,7 +860,7 @@ test("a provider pre-seed does not mark another role's OpenRouter candidate clea
     },
   });
   const result = await runInTempDir(dir, () => runUpdater("manual", deps, { force: true }));
-  assert.equal(result.decisions.find((d) => d.role === "default")?.to, "flocta/org/model-a:off");
+  assert.equal(result.decisions.find((d) => d.role === "default")?.to, "flocta/org/model-a");
   assert.ok(probed.includes("org/model-a"), `smol's OpenRouter candidate was not probed: ${probed.join(", ")}`);
   const smol = result.decisions.find((d) => d.role === "smol");
   assert.ok(smol);
@@ -907,7 +907,7 @@ test("a provider change is a normal switch subject to the margin (US 29)", async
   );
   assert.equal(switched.aborted, undefined);
   assert.equal(switched.decisions.find((d) => d.role === "default")?.reason, "switched");
-  assert.equal(readConfig(outside).modelRoles.default, "flocta/org/model-a:off");
+  assert.equal(readConfig(outside).modelRoles.default, "flocta/org/model-a");
 });
 
 test("a provider catalog cache write failure does not abort the run", async () => {
@@ -922,6 +922,6 @@ test("a provider catalog cache write failure does not abort the run", async () =
   const result = await runInTempDir(dir, () => runUpdater("manual", deps, { force: true }));
   assert.equal(result.aborted, undefined);
   // The fresh rows are still used for this run.
-  assert.equal(readConfig(dir).modelRoles.default, "flocta/org/model-a:off");
+  assert.equal(readConfig(dir).modelRoles.default, "flocta/org/model-a");
   assert.ok(notified.some((l) => l.includes("provider catalog cache write failed")));
 });

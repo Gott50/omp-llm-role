@@ -1125,6 +1125,8 @@ function renderExplain() {
   // here, so the panel cannot drift from the ranking.
   panel.append(el("p", { class: "cost", "data-tip": TIPS.provider, text: "provider: " + ex.providerLine }));
   panel.append(el("p", { class: "cost", "data-tip": TIPS.providerBonus, text: "provider preference: " + ex.providerPreferenceLine }));
+  // Providers the thinking gate skipped (issue #135): the server owns the lines.
+  for (const line of ex.providerSkips || []) panel.append(el("p", { class: "cost muted", "data-tip": TIPS.provider, text: line }));
 
   // The per-task price breakdown: display-only, so it sits apart from the
   // ranking's cost line. A muted note when no token profile resolved (never a

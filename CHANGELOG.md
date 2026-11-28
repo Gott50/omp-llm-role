@@ -18,6 +18,15 @@ Entry and version-bump policy: [`docs/dev/releasing.md`](docs/dev/releasing.md).
 
 ### Changed
 
+- **A prioritized provider never silently lowers a role's thinking level** — a
+  non-OpenRouter provider whose own catalog row would run the role at a level
+  strictly below the model's OpenRouter level is skipped for that role (the
+  model falls to the next capable provider, usually OpenRouter). An empty
+  `thinking: []` clamps to `off`, so a provider with no advertised levels is
+  skipped for every thinking role and kept for `off` roles. The explorer's
+  explain panel names each skipped provider. A non-OpenRouter selector whose
+  effective level is `off` and whose row does not advertise `off` is written
+  **bare** (no `:off`), so omp emits no reasoning parameter. (issue #135)
 - **Every role is pinned to a concrete thinking level** — `auto` is removed from
   the role vocabulary (it is a meta level omp decides per turn, so it cannot be
   pinned). The shipped `auto` roles (`default`, `vision`, `plan`, `task`,

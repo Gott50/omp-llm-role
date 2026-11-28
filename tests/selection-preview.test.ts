@@ -446,7 +446,7 @@ test("a provider priority resolves the candidate on its effective provider", () 
   const catalog = [...makeCatalog(["model-a", "model-b"]), ...providerCatalog("flocta", ["model-a"])];
   enrichCatalogData(models, catalog);
   const p = preview(onlyDefault({ providerPriority: "flocta" }), { models, catalog });
-  assert.equal(p.decisions[0].to, "flocta/org/model-a:off");
+  assert.equal(p.decisions[0].to, "flocta/org/model-a");
   assert.equal(p.decisions[0].chainKey, "flocta/org/model-a");
   // The chain's primary cross-provider entry is the OpenRouter wildcard (the
   // OpenRouter catalog id equals the chosen provider's), then the fallback.
@@ -473,7 +473,7 @@ test("a non-OpenRouter candidate is not pruned by the OpenRouter keyed set", () 
   enrichCatalogData(models, catalog);
   const p = preview(onlyDefault({ providerPriority: "flocta" }), { models, catalog, availability: availability(["model-a"], ["model-b"]) });
   assert.equal(p.decisions.length, 1);
-  assert.equal(p.decisions[0].to, "flocta/org/model-a:off");
+  assert.equal(p.decisions[0].to, "flocta/org/model-a");
   assert.equal(p.decisions[0].keyBlockedCount, 0);
 });
 
@@ -493,7 +493,7 @@ test("agreement: the preview matches a real dry run under a provider priority", 
     },
   });
   assertAgrees(result, preview);
-  assert.equal(preview.decisions[0].to, "flocta/org/model-a:off");
+  assert.equal(preview.decisions[0].to, "flocta/org/model-a");
   // The chosen model on OpenRouter first (the wildcard keeps the model id),
   // then the next-best models in value order.
   assert.deepEqual(preview.chains["flocta/org/model-a"], [
@@ -547,7 +547,7 @@ test("agreement: a provider bonus promotes a lower-value model and bestValue fol
   // The bonus flips the effective leader: model-b's honest value is lower.
   assert.ok(modelB.value < modelA.value);
   assert.ok(modelB.value + (modelB.providerBonus ?? 0) > modelA.value + (modelA.providerBonus ?? 0));
-  assert.equal(result.decisions[0].to, "flocta/org/model-b:off");
+  assert.equal(result.decisions[0].to, "flocta/org/model-b");
   assert.equal(result.decisions[0].bestValue, modelB.value);
   assert.equal(preview.decisions[0].bestValue, modelB.value);
 });
@@ -570,7 +570,7 @@ test("agreement: a key-blocked OpenRouter incumbent is adopted away from, not ke
   });
   assertAgrees(result, preview);
   assert.equal(result.decisions[0].reason, "adopted");
-  assert.equal(result.decisions[0].to, "flocta/org/x:off");
+  assert.equal(result.decisions[0].to, "flocta/org/x");
   assert.equal(preview.decisions[0].reason, "adopted");
-  assert.equal(preview.decisions[0].to, "flocta/org/x:off");
+  assert.equal(preview.decisions[0].to, "flocta/org/x");
 });

@@ -256,6 +256,18 @@ test("a fallback candidate is chained on its effective provider with its own thi
   assert.deepEqual(chainUpserts["openrouter/org/model-a"], ["flocta/org/model-b:high"]);
 });
 
+test("a non-OpenRouter chain value is bare when the provider row has no off", () => {
+  // The role pins `off`; the fallback's flocta row advertises no thinking
+  // levels, so the value is bare — omp emits no reasoning parameter (the `:off`
+  // trap, issue #135).
+  const chosen = chainCandidate("model-a", "openrouter", {});
+  const fallback = chainCandidate("model-b", "flocta", { flocta: { catalogId: "org/model-b", price: 2, thinking: [], input: ["text"] } });
+  const plan = planOf("openrouter/org/model-a", [chosen, fallback], { providerPriority: ["flocta"], thinking: "off" }, "off");
+  const rowById = new Map(makeCatalog(["model-a", "model-b"]).map((c) => [c.id, c]));
+  const { chainUpserts } = buildChains({ plans: [{ role: "default", plan }], settings: DEFAULT_SETTINGS, rowById, keepKeys: [], writtenKeys: [], tier: "billed" });
+  assert.deepEqual(chainUpserts["openrouter/org/model-a"], ["flocta/org/model-b"]);
+});
+
 test("a single-claim chain carries each target's own effective level", () => {
   // The role pins `high`; the primary's row advertises `high`, the fallback's
   // advertises only `low`, so the fallback value clamps to `low` — never the

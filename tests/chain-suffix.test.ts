@@ -109,9 +109,11 @@ test("a level the provider does not advertise clamps to its own range", () => {
   assert.equal(parts.key, "flocta/org/model-a");
 });
 
-test("a non-thinking offer runs off", () => {
+test("a non-thinking offer writes a bare selector (no :off)", () => {
   // `DEFAULT_ROLES.default.thinking` is `medium`; the offer advertises no
-  // thinking support, so the clamp runs the model at `off`.
+  // thinking support, so the clamp runs the model at `off` — and because the
+  // offer does not advertise `off`, the selector is bare so omp emits no
+  // reasoning parameter (the `:off` trap, issue #135).
   const parts = selectorFor({
     chosen: providerCandidate("model-a", "flocta", []),
     def: DEFAULT_ROLES.default,
@@ -119,7 +121,7 @@ test("a non-thinking offer runs off", () => {
     autoPin: false,
     autoSlug: undefined,
   });
-  assert.equal(parts.selector, "flocta/org/model-a:off");
+  assert.equal(parts.selector, "flocta/org/model-a");
   assert.equal(parts.key, "flocta/org/model-a");
 });
 

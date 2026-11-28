@@ -16,7 +16,7 @@ import { assessFocusMetric, type FocusMetricAssessment } from "../agent-create.t
 import { type KeyAvailability } from "../availability.ts";
 import { cachedSourceInfo, sourceForMetric, type SourceDeclaration } from "../benchmark-sources.ts";
 import { autoPinApplies, BENCHMARK_CHANCE, blendOutputPrice, blendRoutePool, CAPABILITY_FILL, cardinalMetric, effectiveThinkingLevel, endpointFilteredModel, paretoFrontier, pinnedRoute, rankRole, roleLambda, roleMetricValue, roleRoute, routeEffectivePrice, routeInputPrice, routeOutputPrice, routePassesEndpointFilters, thinkingAdjustedPrice, type BarSelection, type Model, type OpenRouterEndpointRecord, type Ranked, type RoleDef, type SuffixLevel } from "../engine.ts";
-import { effectiveProvider, priceBasisFor, providerOrder, providerOrderForRole, requiredCapabilities, type PriceSource } from "../provider-priority.ts";
+import { effectiveProvider, priceBasisFor, providerOrder, providerOrderForRole, requiredCapabilities, thinkingSkipsFor, type PriceSource } from "../provider-priority.ts";
 import { KNOWN_METRICS } from "../settings.ts";
 import { type TokenProfile } from "../usage-ledger.ts";
 
@@ -409,6 +409,11 @@ export type Explanation =
       providerLine: string;
       /** the provider-preference line, e.g. `+0.05 (selection only, not in value)`. */
       providerPreferenceLine: string;
+      /** one line per non-OpenRouter provider the thinking gate skipped (issue
+       * #135), e.g. `provider skipped: flocta would run off instead of medium
+       * (catalog advertises no thinking levels — fix the provider's models.yml)`.
+       * Empty when no provider was skipped. */
+      providerSkips: string[];
       role: { name: string; lambda: number; derivedLambda: number; wPrice: number; qW: number; thinking: SuffixLevel | undefined; effectiveThinking: SuffixLevel | undefined; cacheHitRate: number };
       contributions: Contribution[];
       cost: { priceEff: number; billedPrice: number; lambda: number; penalty: number; q: number; value: number };
@@ -446,7 +451,10 @@ export function explainModel(def: RoleDef, models: Model[], modelId: string, rol
   const order = providerOrder(def.providerPriority ?? []);
   // The role's required input modalities narrow the order (mirrors rankRole): a
   // provider whose own row cannot serve them is not this role's provider.
-  const roleOrder = providerOrderForRole(eff, order, requiredCapabilities(def.filters));
+  const roleOrder = providerOrderForRole(eff, order, requiredCapabilities(def.filters), def.thinking);
+  // The providers the thinking gate skipped (issue #135): each would run the
+  // role at a level strictly below the model's OpenRouter level.
+  const thinkingSkips = thinkingSkipsFor(eff, order, requiredCapabilities(def.filters), def.thinking);
   const provider = effectiveProvider(eff, roleOrder);
   const basis = priceBasisFor(eff, roleOrder, eff.price);
   const levels = provider === "openrouter" ? eff.thinkingLevels : eff.providerOffers?.[provider]?.thinking;
@@ -585,6 +593,9 @@ export function explainModel(def: RoleDef, models: Model[], modelId: string, rol
     providerBonus: self.providerBonus,
     providerLine: `${self.provider} (${PRICE_SOURCE_LABEL[self.priceSource]})`,
     providerPreferenceLine: `${self.providerBonus > 0 ? "+" : ""}${self.providerBonus} (selection only, not in value)`,
+    providerSkips: thinkingSkips.map(
+      (s) => `provider skipped: ${s.provider} would run ${s.level} instead of ${s.orLevel}${s.noLevels ? " (catalog advertises no thinking levels — fix the provider's models.yml)" : ""}`,
+    ),
     role: { name: roleName, lambda, derivedLambda, wPrice, qW, thinking: def.thinking, effectiveThinking: def.thinking === undefined ? undefined : effectiveThinkingLevel(def.thinking, levels, model.thinking), cacheHitRate },
     contributions,
     cost: { priceEff: self.priceEff, billedPrice: route !== null ? routeEffectivePrice(route, cacheHitRate) ?? basis.price : basis.price, lambda, penalty: lambda * self.priceEff, q: self.q, value: self.value },
