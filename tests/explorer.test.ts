@@ -2244,8 +2244,13 @@ test("an unmerged Export preserves a custom role's chain and records the state (
   const configPath = join(dir, "config.yml");
   writeFileSync(lockPath, JSON.stringify({ plugins: { "omp-llm-role": { enabled: true } }, settings: {} }, null, 2));
   writeFileSync(configPath, 'modelRoles:\n  custom: "openrouter/org/custom-model:off"\nretry:\n  fallbackChains:\n    openrouter/org/custom-model:\n      - "openrouter/org/other:off"\n');
-  const custom = makeModel("custom-model", 90, 1, 100);
-  const alpha = makeModel("alpha", 80, 1, 100);
+  // `custom-model` is cheap and slow; `alpha` is pricey and fast. The
+  // general/price `customDef` picks `custom-model`, while the general-heavy
+  // `default` and the price/throughput `tiny` pick `alpha` — so no other role
+  // writes the custom role's chain key, and the presence assertion fails if the
+  // custom role is dropped from the preview.
+  const custom = makeModel("custom-model", 80, 0.5, 10);
+  const alpha = makeModel("alpha", 90, 5, 300);
   const rank = { models: [custom, alpha], fetchedAt: "2026-09-22T00:00:00.000Z", source: "test", orMatched: 2, orPriced: 2 };
   const customDef = { description: "", weights: { general: 0.5, price: 0.5 }, required: ["general", "price"] };
   const handle = await bootServer(
