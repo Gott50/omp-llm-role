@@ -99,6 +99,7 @@ Endpoints:
 | `GET /api/bootstrap` | — | `bootstrapPayload(opts, activeScope)` |
 | `POST /api/scope` | `{scope}` | switch the active scope, then the bootstrap payload (404 unknown id, 409 non-present) |
 | `POST /api/pool` | `{mode}` | switch the ranked pool (`"raw"` \| `"as-written"`), then the bootstrap payload (400 on any other mode) |
+| `POST /api/merge` | `{merge}` | switch the merge-providers toggle (`true` = one row per model, `false` = one row per serving path), then the bootstrap payload (400 on a non-boolean) |
 | `POST /api/rank` | `{role, def, settings?}` | `{eligible, lambda, derivedLambda, selection, rows, errors}` — each row carries the display-only `perTask`, the `excludedByBar` flag, and the provider fields (`provider`, `priceSource`, `providerBonus`, `providerDelta`) |
 | `POST /api/explain` | `{role, def, modelId, settings?}` | `explainModel(...)` spread + `leaderFlip` + `thinkingLevels` + `errors` — the explanation carries `provider`, `priceSource`, `providerBonus`, `providerLine`, `providerPreferenceLine`, `providerDelta` and `providerSkips` |
 | `POST /api/preview` | `{settings?, roles}` | `{preview, errors}` — the `SelectionPreview` the updater would write (read-only, probe-optimistic) |
@@ -142,6 +143,22 @@ Endpoints:
   `provider delta: flocta reference 0.525 vs OpenRouter 0.225 → value −0.012`.
   Both are `null` when the effective provider is `openrouter` or either price is
   missing, so the gateway rows are byte-identical to before.
+- **The merge-providers toggle (issue #137).** A session-only checkbox beside
+  `hide key-blocked` (default on = today's one-row-per-model view; no lock-file
+  setting). The server holds it as session state (like the pool mode) and
+  `POST /api/merge` switches it. Unchecked, `POST /api/rank` returns
+  `rankPathRows` — one row per (model, serving path): each gate-passing
+  OpenRouter route slug (`openrouter@<slug>`) and each non-OpenRouter provider
+  offer in the role's narrowed order. `q` is recomputed per path from that
+  path's throughput (the route's p50, or the OpenRouter blend for a provider
+  path / a route with no p50), so the same model on two paths can have different
+  `q` and `value`; there is **no dedup**. The sort is `value` desc, then
+  `priceEff` asc, then model id asc, then path id asc. Each row carries `path`,
+  `routeSlug` and `mergedValue` (the merged row's value for the same model, for
+  the explain panel's delta). The SPA shows the path as a sub-label under the
+  model name and, above ~2000 rows, keeps the top 5 paths per model with a
+  `showing N of M` note. The merged view (`rankRole`) is unchanged — one row per
+  model, effective provider, blended OpenRouter price, model-level `q`.
 - **The thinking gate (issue #135).** The explain view carries `providerSkips`,
   one line per non-OpenRouter provider the thinking gate skipped
   (`provider skipped: flocta would run off instead of medium (catalog advertises

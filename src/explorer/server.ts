@@ -40,7 +40,7 @@ import { applyGlobalSettings, validateRole, writeRoleSettings } from "../role-se
 import { previewSelection } from "../selection.ts";
 import { KNOWN_METRICS, resolveSettings, type UniverseEntry } from "../settings.ts";
 import { resolveTokenProfile, type TokenProfile, type UsageRow } from "../usage-ledger.ts";
-import { explainModel, focusAssessments, metricMetaFor, rankRows, weightableMetrics } from "./explain.ts";
+import { explainModel, focusAssessments, metricMetaFor, rankPathRows, rankRows, weightableMetrics } from "./explain.ts";
 import { leaderFlip, thinkingLevelEffect } from "./levers.ts";
 import { asWrittenPool, type PoolInputs, type PoolMode } from "./pool.ts";
 import type { Scope, ScopeGlobalSettings, ScopeSelection } from "./scopes.ts";
@@ -121,7 +121,7 @@ export type ExplorerOpts = {
 /** Per-server mutable state: the active scope id (null = the default scope) and
  * the ranked pool. Both are session state, so a scope switch and a refresh keep
  * them (the pool inputs themselves are re-derived per call). */
-type ExplorerSession = { activeScopeId: string | null; poolMode: PoolMode };
+type ExplorerSession = { activeScopeId: string | null; poolMode: PoolMode; mergeProviders: boolean };
 
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -303,6 +303,9 @@ function bootstrapPayload(opts: ExplorerOpts, session: ExplorerSession, scope: S
     orPriced: rank.orPriced,
     // The ranked pool the counts above describe; the SPA's header toggle reads it.
     poolMode: session.poolMode,
+    // The merge-providers toggle (issue #137): true = one row per model (today),
+    // false = one row per serving path. Session state, no lock-file setting.
+    mergeProviders: session.mergeProviders,
     // The user-set token profile the per-task column falls back to (null = unset).
     tokenProfile: opts.tokenProfile ?? null,
     availability: {
@@ -335,6 +338,15 @@ async function handlePool(req: IncomingMessage, res: ServerResponse, opts: Explo
     throw new HttpError(400, 'expected { mode: "raw" | "as-written" }');
   }
   session.poolMode = body.mode;
+  sendJson(res, 200, bootstrapPayload(opts, session, activeScope(opts, session)));
+}
+
+/** Switch the merge-providers toggle (issue #137): true = one row per model
+ * (today), false = one row per serving path. Session state only. */
+async function handleMerge(req: IncomingMessage, res: ServerResponse, opts: ExplorerOpts, session: ExplorerSession): Promise<void> {
+  const body = await readJson(req);
+  if (!isRecord(body) || typeof body.merge !== "boolean") throw new HttpError(400, "expected { merge: boolean }");
+  session.mergeProviders = body.merge;
   sendJson(res, 200, bootstrapPayload(opts, session, activeScope(opts, session)));
 }
 
@@ -374,7 +386,12 @@ async function handleRank(req: IncomingMessage, res: ServerResponse, opts: Explo
   // uses. In `value` mode there is no bar, so report the max-`q` model rather
   // than the value leader: the anchor is a quality statement, not a price one.
   const anchor = bar?.anchor ?? ranked.reduce<Ranked | undefined>((best, r) => (best === undefined || r.q > best.q ? r : best), undefined);
-  const rows = rankRows(def, rank.models, baseline, state.availability, resolveTokenProfile(role, opts.getUsageRows?.(scope) ?? [], opts.tokenProfile ?? null), bar);
+  const profile = resolveTokenProfile(role, opts.getUsageRows?.(scope) ?? [], opts.tokenProfile ?? null);
+  // The merge-providers toggle (issue #137): merged = one row per model (today);
+  // unmerged = one row per (model, serving path).
+  const rows = session.mergeProviders
+    ? rankRows(def, rank.models, baseline, state.availability, profile, bar)
+    : rankPathRows(def, rank.models, baseline, state.availability, profile, bar);
   sendJson(res, 200, {
     eligible: rows.length,
     lambda: roleLambda(def),
@@ -500,6 +517,10 @@ async function handle(req: IncomingMessage, res: ServerResponse, opts: ExplorerO
       if (method !== "POST") return sendText(res, 405, "method not allowed");
       return handlePool(req, res, opts, session);
     }
+    if (path === "/api/merge") {
+      if (method !== "POST") return sendText(res, 405, "method not allowed");
+      return handleMerge(req, res, opts, session);
+    }
     if (path === "/api/rank") {
       if (method !== "POST") return sendText(res, 405, "method not allowed");
       return handleRank(req, res, opts, session);
@@ -531,7 +552,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, opts: ExplorerO
 export function createExplorerServer(opts: ExplorerOpts): Server {
   // `raw` is the historical behaviour, so a fresh server ranks exactly what it
   // ranked before the pool toggle existed.
-  const session: ExplorerSession = { activeScopeId: null, poolMode: "raw" };
+  const session: ExplorerSession = { activeScopeId: null, poolMode: "raw", mergeProviders: true };
   return createServer((req, res) => {
     handle(req, res, opts, session).catch((err: unknown) => {
       if (res.headersSent) {

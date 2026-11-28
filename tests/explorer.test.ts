@@ -2146,6 +2146,42 @@ test("rankRows and explainModel: the provider price delta vs the OpenRouter blen
   assert.equal(orEx.providerDelta, null);
 });
 
+test("POST /api/merge switches the merge-providers toggle and the rank rows follow (issue #137)", async () => {
+  const m = makeModel("alpha", 80, 1, 100);
+  m.routes = ["r1", "r2"].map((slug) => ({
+    id: `alpha-${slug}`,
+    providerSlug: slug,
+    serviceTier: null,
+    status: 0,
+    free: false,
+    variant: "standard",
+    price: 1,
+    weightPrice: 1,
+    cacheReadPrice: null,
+    tput: 100,
+    latency: null,
+    contextLength: null,
+    maxCompletionTokens: null,
+    supportsTools: null,
+  }));
+  const rank = { models: [m], fetchedAt: "2026-09-22T00:00:00.000Z", source: "test", orMatched: 1, orPriced: 1 };
+  const handle = await bootWithState(() => ({ rank, roles: DEFAULT_ROLES, universe: {}, defaults: DEFAULT_ROLES, availability: NO_AVAILABILITY, features: {}, selection: NO_SELECTION }));
+  try {
+    const merged = await postJson(handle.url, "/api/rank", { role: "tiny", def: TINY });
+    assert.equal((merged.body.rows as unknown[]).length, 1);
+    assert.equal((merged.body.rows as Array<{ path: string | null }>)[0].path, null);
+    const off = await postJson(handle.url, "/api/merge", { merge: false });
+    assert.equal(off.body.mergeProviders, false);
+    const unmerged = await postJson(handle.url, "/api/rank", { role: "tiny", def: TINY });
+    assert.equal((unmerged.body.rows as unknown[]).length, 2);
+    assert.ok((unmerged.body.rows as Array<{ path: string | null }>).every((r) => r.path !== null));
+    const bad = await postJson(handle.url, "/api/merge", { merge: "yes" });
+    assert.equal(bad.status, 400);
+  } finally {
+    await handle.close();
+  }
+});
+
 test("explainModel: a model with no OpenRouter price but a provider price is eligible", () => {
   const model = makeModel("alpha", 80, 5, 100);
   model.price = null;

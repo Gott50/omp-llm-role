@@ -15,7 +15,7 @@
 import { assessFocusMetric, type FocusMetricAssessment } from "../agent-create.ts";
 import { type KeyAvailability } from "../availability.ts";
 import { cachedSourceInfo, sourceForMetric, type SourceDeclaration } from "../benchmark-sources.ts";
-import { autoPinApplies, BENCHMARK_CHANCE, blendOutputPrice, blendRoutePool, CAPABILITY_FILL, cardinalMetric, effectiveThinkingLevel, endpointFilteredModel, paretoFrontier, pinnedRoute, rankRole, roleLambda, roleMetricValue, roleRoute, routeEffectivePrice, routeInputPrice, routeOutputPrice, routePassesEndpointFilters, thinkingAdjustedPrice, type BarSelection, type Model, type OpenRouterEndpointRecord, type Ranked, type RoleDef, type SuffixLevel } from "../engine.ts";
+import { autoPinApplies, BENCHMARK_CHANCE, blendOutputPrice, blendRoutePool, CAPABILITY_FILL, cardinalMetric, effectiveThinkingLevel, endpointFilteredModel, paretoFrontier, pinnedRoute, rankPaths, rankRole, roleLambda, roleMetricValue, roleRoute, routeEffectivePrice, routeInputPrice, routeOutputPrice, routePassesEndpointFilters, thinkingAdjustedPrice, type BarSelection, type Model, type OpenRouterEndpointRecord, type Ranked, type RoleDef, type SuffixLevel } from "../engine.ts";
 import { effectiveProvider, priceBasisFor, providerOrder, providerOrderForRole, requiredCapabilities, thinkingSkipsFor, type PriceSource } from "../provider-priority.ts";
 import { KNOWN_METRICS } from "../settings.ts";
 import { type TokenProfile } from "../usage-ledger.ts";
@@ -217,6 +217,14 @@ export function perTaskPrice(model: Model, def: RoleDef, profile: TokenProfile):
 
 export type RankRow = {
   id: string;
+  /** the serving path (`openrouter@<slug>` or a provider id) for an unmerged
+   * row, or null for a merged row (one row per model). */
+  path: string | null;
+  /** the OpenRouter route slug for an unmerged route row, else null. */
+  routeSlug: string | null;
+  /** the merged row's value for the same model (the unmerged row's delta vs the
+   * merged view), or null for a merged row. */
+  mergedValue: number | null;
   name: string;
   org: string;
   price: number | null;
@@ -311,6 +319,9 @@ export function rankRows(def: RoleDef, models: Model[], baseline: Ranked[], avai
     const b = baselineRank.get(r.model.id) ?? null;
     return {
       id: r.model.id,
+      path: null,
+      routeSlug: null,
+      mergedValue: null,
       name: r.model.name,
       org: r.model.org,
       price: r.model.price,
@@ -341,6 +352,61 @@ export function rankRows(def: RoleDef, models: Model[], baseline: Ranked[], avai
       priceSource: r.priceSource,
       providerBonus: r.providerBonus,
       providerDelta: providerValueDelta(r.model, def, r.priceEff, r.provider),
+    };
+  });
+}
+
+/** The unmerged ranking: one row per (model, serving path), with the same
+ * annotations `rankRows` adds. `q` is recomputed per path (the engine's
+ * `rankPaths`), so the same model on two paths can have different `q` and
+ * `value`. The frontier is computed over the path rows (a path is dominated
+ * when another path is both cheaper and at least as good). */
+export function rankPathRows(def: RoleDef, models: Model[], baseline: Ranked[], availability?: KeyAvailability, profile?: TokenProfile | null, bar?: BarSelection | null): RankRow[] {
+  const paths = rankPaths(def, models);
+  const baselineRank = new Map<string, number>();
+  const baselineValue = new Map<string, number>();
+  baseline.forEach((r, i) => {
+    baselineRank.set(r.model.id, i + 1);
+    baselineValue.set(r.model.id, r.value);
+  });
+  const weightedNonPrice = Object.keys(def.weights).filter((k) => k !== "price");
+  const good = bar == null ? null : new Set(bar.good.map((g) => g.model.id));
+  const frontier = new Set<string>();
+  for (const a of paths) {
+    const dominated = paths.some((b) => b !== a && b.priceEff <= a.priceEff && b.q >= a.q && (b.priceEff < a.priceEff || b.q > a.q));
+    if (!dominated) frontier.add(`${a.model.id}\u0000${a.path}`);
+  }
+  return paths.map((p, i) => {
+    const rank = i + 1;
+    const b = baselineRank.get(p.model.id) ?? null;
+    return {
+      id: p.model.id,
+      path: p.path,
+      routeSlug: p.routeSlug,
+      mergedValue: baselineValue.get(p.model.id) ?? null,
+      name: p.model.name,
+      org: p.model.org,
+      price: p.model.price,
+      priceEff: p.priceEff,
+      throughput: p.throughput,
+      context: p.model.context,
+      multimodal: p.model.multimodal,
+      value: p.value,
+      q: p.q,
+      parts: p.parts,
+      missing: weightedNonPrice.filter((k) => p.model.metrics[k] == null),
+      key: keyVerdict(availability, p.model.id),
+      frontier: frontier.has(`${p.model.id}\u0000${p.path}`),
+      rank,
+      baselineRank: b,
+      delta: b == null ? null : b - rank,
+      perTask: profile == null || p.provider !== "openrouter" ? null : perTaskPrice(p.model, def, profile)?.total ?? null,
+      excludedByBar: good !== null && !good.has(p.model.id),
+      provider: p.provider,
+      thinking: p.thinking,
+      priceSource: p.priceSource,
+      providerBonus: p.providerBonus,
+      providerDelta: providerValueDelta(p.model, def, p.priceEff, p.provider),
     };
   });
 }

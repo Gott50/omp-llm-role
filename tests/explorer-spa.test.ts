@@ -48,6 +48,24 @@ test("the explain panel shows the provider price delta (issue #136)", () => {
   assert.match(app, /text: "provider delta: " \+ ex\.provider \+ " " \+ ex\.priceSource \+ " " \+ fmt\(d\.providerPrice, 3\) \+ " vs OpenRouter " \+ fmt\(d\.openRouterPrice, 3\) \+ " → value " \+ fmtDelta\(d\.valueDelta\)/);
 });
 
+test("the merge-providers checkbox is beside hide-key-blocked and session-only (issue #137)", () => {
+  const html = readFileSync(join(process.cwd(), "web", "index.html"), "utf8");
+  assert.match(html, /<input id="hide-blocked" type="checkbox"> hide key-blocked/);
+  assert.match(html, /<input id="merge-providers" type="checkbox" checked> merge providers/);
+  assert.match(app, /api\("\/api\/merge", \{ merge: e\.target\.checked \}\)/);
+  assert.match(app, /state\.mergeProviders = data\.mergeProviders !== false/);
+});
+
+test("an unmerged row shows its path as a sub-label and the bounded view notes truncation (issue #137)", () => {
+  assert.match(app, /el\("span", \{ class: "path-sub", text: r\.path \}\)/);
+  assert.match(app, /const BOUND = 2000;/);
+  assert.match(app, /showing " \+ rows\.length \+ " of " \+ state\.rows\.length \+ " rows \(top " \+ PER_MODEL \+ " paths per model\)/);
+  // The per-path explain line names the path, price basis, throughput source, q
+  // and the delta vs the merged row.
+  assert.match(app, /"path: " \+ selRow\.path \+ " · " \+ selRow\.priceSource \+ " · throughput "/);
+  assert.match(app, /" · Δ vs merged " \+ fmtDelta\(selRow\.value - selRow\.mergedValue\)/);
+});
+
 test("the provider tooltip explains the preference term in the active mode", () => {
   // The mode comes from the rank payload's selection block, not a client guess.
   assert.match(app, /const mode = state\.selection\?\.mode/);

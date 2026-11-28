@@ -1433,6 +1433,116 @@ export function barSelection(pool: Ranked[], qualityFloor: number): BarSelection
 }
 
 // ---------------------------------------------------------------------------
+// Per-serving-path candidates (issue #137)
+// ---------------------------------------------------------------------------
+
+/** One serving path of a model for a role: an OpenRouter route (by slug) or a
+ * non-OpenRouter provider offer. */
+export type ServingPath = {
+  /** `openrouter@<slug>` for a route, the provider id for a provider offer. */
+  id: string;
+  provider: string;
+  /** the OpenRouter route slug, or null for a provider path */
+  routeSlug: string | null;
+  /** the route record (OpenRouter path) or null */
+  route: OpenRouterEndpointRecord | null;
+  /** the provider offer (provider path) or null */
+  offer: ProviderOffer | null;
+};
+
+/** The serving paths of a model for a role: each gate-passing OpenRouter route
+ * (when OpenRouter is in the role's narrowed order) plus each non-OpenRouter
+ * provider offer in the narrowed order. The narrowed order applies the image
+ * gate and the thinking gate, so a provider that cannot serve the role is not a
+ * path. A model with no gate-passing route keeps one blend path (`openrouter`),
+ * so the OpenRouter arm is never silently dropped. */
+export function servingPathsFor(model: Model, def: RoleDef): ServingPath[] {
+  const order = providerOrder(def.providerPriority ?? []);
+  const roleOrder = providerOrderForRole(model, order, requiredCapabilities(def.filters), def.thinking);
+  const paths: ServingPath[] = [];
+  for (const provider of roleOrder) {
+    if (provider === "openrouter") {
+      const routes = rankedRoutes(model, def);
+      if (routes.length === 0) paths.push({ id: "openrouter", provider: "openrouter", routeSlug: null, route: null, offer: null });
+      for (const route of routes) paths.push({ id: `openrouter@${route.providerSlug}`, provider: "openrouter", routeSlug: route.providerSlug, route, offer: null });
+    } else {
+      const offer = model.providerOffers?.[provider];
+      if (offer) paths.push({ id: provider, provider, routeSlug: null, route: null, offer });
+    }
+  }
+  return paths;
+}
+
+/** One (model, serving path) candidate row: the unmerged view. `q` is recomputed
+ * per path from that path's throughput (the route's p50, or the OpenRouter blend
+ * for a provider path / a route with no p50), so the same model on two paths can
+ * have different `q` and `value`. */
+export type PathRow = {
+  model: Model;
+  /** `openrouter@<slug>` or the provider id. */
+  path: string;
+  provider: string;
+  routeSlug: string | null;
+  value: number;
+  q: number;
+  priceEff: number;
+  /** the path's throughput: the route's p50, or the OpenRouter blend for a
+   * provider path / a route with no p50. */
+  throughput: number | null;
+  parts: Record<string, number>;
+  providerBonus: number;
+  priceSource: PriceSource;
+  thinking: SuffixLevel;
+};
+
+/** The per-path ranking: every eligible model expanded into its serving paths,
+ * sorted `value` desc, then `priceEff` asc, then model id asc, then path id asc
+ * (a total order, stable across duplicate model names). The merged ranking
+ * (`rankRole`) is unchanged — this is the unmerged view only. */
+export function rankPaths(def: RoleDef, models: Model[]): PathRow[] {
+  const merged = rankRole(def, models);
+  const order = providerOrder(def.providerPriority ?? []);
+  const bonus = def.providerBonus ?? 0;
+  const cacheHitRate = def.cacheHitRate ?? 0;
+  const lambda = roleLambda(def);
+  const qW = 1 - (def.weights.price ?? 0);
+  const out: PathRow[] = [];
+  for (const r of merged) {
+    const em = r.model;
+    for (const path of servingPathsFor(em, def)) {
+      const levels = path.provider === "openrouter" ? em.thinkingLevels : path.offer?.thinking;
+      // A provider path prices on its own offer (the OpenRouter blend as a
+      // labelled proxy when the offer has no price); an OpenRouter path prices
+      // on the route (or the blend for the no-route fallback).
+      const basisPrice = path.provider === "openrouter" ? em.price : (path.offer?.price ?? em.price);
+      const rv = roleValueOnRoute(em, def, path.route, cacheHitRate, lambda, qW, basisPrice, levels);
+      if (rv === null) continue;
+      out.push({
+        model: em,
+        path: path.id,
+        provider: path.provider,
+        routeSlug: path.routeSlug,
+        value: rv.value,
+        q: rv.q,
+        priceEff: rv.priceEff,
+        throughput: roleMetricValue(em, "throughput", path.route, cacheHitRate),
+        parts: rv.parts,
+        providerBonus: providerBonusFor(path.provider, order, bonus),
+        priceSource: path.provider === "openrouter" ? "openrouter" : path.offer?.price != null ? "reference" : "openrouter-proxy",
+        thinking: def.thinking === undefined ? "off" : effectiveThinkingLevel(def.thinking, levels, em.thinking),
+      });
+    }
+  }
+  out.sort((a, b) => {
+    if (a.value !== b.value) return b.value - a.value;
+    if (a.priceEff !== b.priceEff) return a.priceEff - b.priceEff;
+    if (a.model.id !== b.model.id) return a.model.id < b.model.id ? -1 : 1;
+    return a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
+  });
+  return out;
+}
+
+// ---------------------------------------------------------------------------
 // Daily caches
 // ---------------------------------------------------------------------------
 

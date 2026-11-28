@@ -10,6 +10,12 @@ Entry and version-bump policy: [`docs/dev/releasing.md`](docs/dev/releasing.md).
 
 ### Added
 
+- **The explorer's merge-providers toggle** — a session-only checkbox beside
+  `hide key-blocked` (default on = today's one-row-per-model view). Unchecked,
+  every serving path — each OpenRouter route slug and each prioritized provider
+  offer — is its own row with its own price, throughput, q and value; duplicate
+  model names are allowed and the path is shown under the name. Above ~2000 rows
+  the table keeps the top 5 paths per model and notes the truncation. (issue #137)
 - **The explorer explains the provider price delta** — a non-OpenRouter
   effective provider's rank table cell carries the honest value delta vs the
   OpenRouter blend (`Δ−0.012`), and the explain panel shows the two prices and
