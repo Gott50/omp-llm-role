@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { parse as parseYaml } from "yaml";
 import { enrichCatalogData, type CatalogEntry, type KeyAvailability, type ProbeVerdict } from "../src/availability.ts";
 import { writeProviderCatalogCache } from "../src/provider-catalog.ts";
-import { cardinalMetric, rankedRoutes, rankRole, SUFFIX_LEVELS, thinkingPriceFactor, type Model, type OpenRouterEndpointRecord, type RankData, type RoleDef } from "../src/engine.ts";
+import { cardinalMetric, rankedRoutes, rankRole, roleLambda, SUFFIX_LEVELS, thinkingPriceFactor, type Model, type OpenRouterEndpointRecord, type RankData, type RoleDef } from "../src/engine.ts";
 import { startExplorer } from "../src/explorer/boot.ts";
 import { explainModel, inverseCardinal, METRIC_META, perTaskPrice, rankRows } from "../src/explorer/explain.ts";
 import { createExplorerServer, type ExplorerOpts } from "../src/explorer/server.ts";
@@ -2123,6 +2123,27 @@ test("explainModel: the eligible branch prices on the provider basis and carries
   assert.equal(ex.providerPreferenceLine, "+0.05 (selection only, not in value)");
   // The value decomposition stays honest: the bonus is never folded into value.
   assert.ok(Math.abs(ex.value - (ex.q - ex.cost.penalty)) < 1e-12);
+});
+
+test("rankRows and explainModel: the provider price delta vs the OpenRouter blend (issue #136)", () => {
+  // OpenRouter price 5, flocta offer blend (3·1 + 5)/4 = 2. The provider is
+  // cheaper, so the honest value delta is positive: −λ·(2 − 5).
+  const models = [makeModel("alpha", 80, 5, 100)];
+  const catalog = [...makeCatalog(["alpha"]), ...providerCatalog("flocta", ["alpha"], { input: 1, output: 5 })];
+  enrichCatalogData(models, catalog);
+  const def: RoleDef = { ...PROVIDER_ROLE, providerPriority: ["flocta"], providerBonus: 0.05 };
+  const lambda = roleLambda(def);
+  const rows = rankRows(def, models, []);
+  assert.ok(Math.abs((rows[0].providerDelta as number) - -lambda * (2 - 5)) < 1e-12);
+  const ex = explainModel(def, models, "alpha");
+  if (!ex.eligible) throw new Error(`unexpected ineligible: ${ex.reasons.join(", ")}`);
+  assert.deepEqual(ex.providerDelta, { providerPrice: 2, openRouterPrice: 5, valueDelta: -lambda * (2 - 5) });
+  // The gateway itself has no delta.
+  const orRows = rankRows(PROVIDER_ROLE, models, []);
+  assert.equal(orRows[0].providerDelta, null);
+  const orEx = explainModel(PROVIDER_ROLE, models, "alpha");
+  if (!orEx.eligible) throw new Error("unexpected ineligible");
+  assert.equal(orEx.providerDelta, null);
 });
 
 test("explainModel: a model with no OpenRouter price but a provider price is eligible", () => {

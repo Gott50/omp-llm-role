@@ -99,8 +99,8 @@ Endpoints:
 | `GET /api/bootstrap` | — | `bootstrapPayload(opts, activeScope)` |
 | `POST /api/scope` | `{scope}` | switch the active scope, then the bootstrap payload (404 unknown id, 409 non-present) |
 | `POST /api/pool` | `{mode}` | switch the ranked pool (`"raw"` \| `"as-written"`), then the bootstrap payload (400 on any other mode) |
-| `POST /api/rank` | `{role, def, settings?}` | `{eligible, lambda, derivedLambda, selection, rows, errors}` — each row carries the display-only `perTask`, the `excludedByBar` flag, and the provider fields (`provider`, `priceSource`, `providerBonus`) |
-| `POST /api/explain` | `{role, def, modelId, settings?}` | `explainModel(...)` spread + `leaderFlip` + `thinkingLevels` + `errors` — the explanation carries `provider`, `priceSource`, `providerBonus`, `providerLine` and `providerPreferenceLine` |
+| `POST /api/rank` | `{role, def, settings?}` | `{eligible, lambda, derivedLambda, selection, rows, errors}` — each row carries the display-only `perTask`, the `excludedByBar` flag, and the provider fields (`provider`, `priceSource`, `providerBonus`, `providerDelta`) |
+| `POST /api/explain` | `{role, def, modelId, settings?}` | `explainModel(...)` spread + `leaderFlip` + `thinkingLevels` + `errors` — the explanation carries `provider`, `priceSource`, `providerBonus`, `providerLine`, `providerPreferenceLine`, `providerDelta` and `providerSkips` |
 | `POST /api/preview` | `{settings?, roles}` | `{preview, errors}` — the `SelectionPreview` the updater would write (read-only, probe-optimistic) |
 | `POST /api/export` | `{roles, settings?}` | `{ok:true, backupPath, roles, lockPath}` or `{ok:false, errors}` |
 | `POST /api/refresh` | — | `await opts.refresh()` (re-ranks and re-derives the availability overlay) then the bootstrap payload |
@@ -132,6 +132,22 @@ Endpoints:
   narrow `selection`/`qualityFloor` block below). The as-written pool keeps a
   model that only a prioritized provider offers (the provider gate is the
   catalog membership, not the OpenRouter tier gate).
+- **The provider price delta (issue #136).** The honest `value = q − λ·priceEff`
+  is unchanged; the explorer only **explains** the rank the provider basis
+  produces. Each rank row carries `providerDelta` — `−λ·(priceEff −
+  openRouterPriceEff)`, the value the model would have on the OpenRouter blend
+  minus its value on the effective provider — and the provider cell renders it
+  compactly (`flocta·ref Δ−0.012`). The explain view carries the structured
+  `providerDelta` (`{providerPrice, openRouterPrice, valueDelta}`) and renders
+  `provider delta: flocta reference 0.525 vs OpenRouter 0.225 → value −0.012`.
+  Both are `null` when the effective provider is `openrouter` or either price is
+  missing, so the gateway rows are byte-identical to before.
+- **The thinking gate (issue #135).** The explain view carries `providerSkips`,
+  one line per non-OpenRouter provider the thinking gate skipped
+  (`provider skipped: flocta would run off instead of medium (catalog advertises
+  no thinking levels — fix the provider's models.yml)`). Empty when no provider
+  was skipped. The rank table's `thinking` column already shows the effective
+  (clamped) level of the provider that actually serves the row.
 
 - `bootstrapPayload` ships `roles` (resolved), `defaults` (`DEFAULT_ROLES`),
   `universe` (kind/enabled/locked + effective def per known role), `metrics`

@@ -31,7 +31,21 @@ test("the rank table's provider cell renders the preference term when non-zero",
   // A decayed bonus (0.05/3) is trimmed to 3 decimals, not a 17-digit float.
   assert.match(app, /function fmtBonus\(value\) \{\s*\n\s*return Number\(value\.toFixed\(3\)\);/);
   assert.match(app, /const bonus = row\.providerBonus > 0 \? " \+" \+ fmtBonus\(row\.providerBonus\) : ""/);
-  assert.match(app, /return row\.provider \+ mark \+ bonus/);
+  assert.match(app, /return row\.provider \+ mark \+ bonus \+ delta/);
+});
+
+test("the rank table's provider cell carries the honest value delta (issue #136)", () => {
+  // The compact delta is appended only when the effective provider is not the
+  // gateway and both prices exist (the server sends null otherwise).
+  assert.match(app, /const delta = row\.providerDelta != null \? " Δ" \+ fmtDelta\(row\.providerDelta\) : ""/);
+  assert.match(app, /function fmtDelta\(value\) \{\s*\n\s*return \(value >= 0 \? "\+" : "−"\) \+ Math\.abs\(value\)\.toFixed\(3\);/);
+  // The tooltip explains the delta and that the math is unchanged.
+  assert.match(app, /the honest value delta of this provider's price basis vs the OpenRouter blend \(value = q − λ·priceEff; the math is unchanged\)/);
+});
+
+test("the explain panel shows the provider price delta (issue #136)", () => {
+  assert.match(app, /if \(ex\.providerDelta\) \{/);
+  assert.match(app, /text: "provider delta: " \+ ex\.provider \+ " " \+ ex\.priceSource \+ " " \+ fmt\(d\.providerPrice, 3\) \+ " vs OpenRouter " \+ fmt\(d\.openRouterPrice, 3\) \+ " → value " \+ fmtDelta\(d\.valueDelta\)/);
 });
 
 test("the provider tooltip explains the preference term in the active mode", () => {

@@ -10,6 +10,12 @@ Entry and version-bump policy: [`docs/dev/releasing.md`](docs/dev/releasing.md).
 
 ### Added
 
+- **The explorer explains the provider price delta** — a non-OpenRouter
+  effective provider's rank table cell carries the honest value delta vs the
+  OpenRouter blend (`Δ−0.012`), and the explain panel shows the two prices and
+  the delta (`provider delta: flocta reference 0.525 vs OpenRouter 0.225 → value
+  −0.012`). The math is unchanged (`value = q − λ·priceEff`); the delta only
+  explains the rank. (issue #136)
 - **The explorer shows the effective thinking level** — the model table gains a
   `thinking` column carrying the level each row is actually priced at (the
   role's pin clamped to the model's advertised range), and the explain panel

@@ -862,13 +862,20 @@ function fmtBonus(value) {
   return Number(value.toFixed(3));
 }
 
+/** A signed value delta, trimmed to 3 decimals: `+0.012` / `−0.012`. */
+function fmtDelta(value) {
+  return (value >= 0 ? "+" : "−") + Math.abs(value).toFixed(3);
+}
+
 /** The provider cell's text: the effective provider, the price-source marker,
- * and the soft preference term when non-zero (spec #116). A zero bonus renders
- * exactly as before. */
+ * the soft preference term when non-zero (spec #116), and the honest value
+ * delta vs the OpenRouter blend when the effective provider is not the gateway
+ * (issue #136). A zero bonus and a gateway provider render exactly as before. */
 function providerCellText(row) {
   const mark = PRICE_SOURCE_MARK[row.priceSource] || "";
   const bonus = row.providerBonus > 0 ? " +" + fmtBonus(row.providerBonus) : "";
-  return row.provider + mark + bonus;
+  const delta = row.providerDelta != null ? " Δ" + fmtDelta(row.providerDelta) : "";
+  return row.provider + mark + bonus + delta;
 }
 
 /** The provider column's tooltip: the effective provider, what the price basis
@@ -888,6 +895,9 @@ function providerTip(row) {
       ? "the provider preference is a price-fraction discount on the bar-clearing order"
       : "the provider preference is a value-unit nudge applied in the selection comparison only (never in the honest value)";
     text += " · +" + fmtBonus(row.providerBonus) + " — " + term;
+  }
+  if (row.providerDelta != null) {
+    text += " · Δ" + fmtDelta(row.providerDelta) + " — the honest value delta of this provider's price basis vs the OpenRouter blend (value = q − λ·priceEff; the math is unchanged)";
   }
   return text;
 }
@@ -1125,6 +1135,18 @@ function renderExplain() {
   // here, so the panel cannot drift from the ranking.
   panel.append(el("p", { class: "cost", "data-tip": TIPS.provider, text: "provider: " + ex.providerLine }));
   panel.append(el("p", { class: "cost", "data-tip": TIPS.providerBonus, text: "provider preference: " + ex.providerPreferenceLine }));
+  // The honest value delta of the provider's price basis vs the OpenRouter blend
+  // (issue #136): the server owns the numbers, the client only formats them.
+  if (ex.providerDelta) {
+    const d = ex.providerDelta;
+    panel.append(
+      el("p", {
+        class: "cost",
+        "data-tip": TIPS.provider,
+        text: "provider delta: " + ex.provider + " " + ex.priceSource + " " + fmt(d.providerPrice, 3) + " vs OpenRouter " + fmt(d.openRouterPrice, 3) + " → value " + fmtDelta(d.valueDelta),
+      }),
+    );
+  }
   // Providers the thinking gate skipped (issue #135): the server owns the lines.
   for (const line of ex.providerSkips || []) panel.append(el("p", { class: "cost muted", "data-tip": TIPS.provider, text: line }));
 

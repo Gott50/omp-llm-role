@@ -260,7 +260,24 @@ export type RankRow = {
   /** the soft provider preference for this row's effective provider (0 when the
    * provider is not listed or is `openrouter`). Never folded into `value`. */
   providerBonus: number;
+  /** the honest value delta of the effective provider's price basis vs the
+   * OpenRouter blend (`−λ·(priceEff − openRouterPriceEff)`), or null when the
+   * effective provider is `openrouter` or either price is missing. The table's
+   * provider cell renders it compactly. */
+  providerDelta: number | null;
 };
+
+/** The honest value delta of a non-OpenRouter provider's price basis vs the
+ * OpenRouter blend: `−λ·(priceEff − openRouterPriceEff)`, where the OpenRouter
+ * reference is the model's own blend at the role's thinking level. Null when the
+ * effective provider is `openrouter` or either price is missing. The math is
+ * unchanged — this only explains the rank the honest `value` already reflects. */
+export function providerValueDelta(model: Model, def: RoleDef, priceEff: number, provider: string): number | null {
+  if (provider === "openrouter") return null;
+  if (model.price == null) return null;
+  const orPrice = thinkingAdjustedPrice(model, def, model.price);
+  return -roleLambda(def) * (priceEff - orPrice);
+}
 
 /** The availability overlay verdict for one model id: `"usable"` when the keyed
  * catalog allows it, `"blocked"` when the public catalog has it but the keyed
@@ -323,6 +340,7 @@ export function rankRows(def: RoleDef, models: Model[], baseline: Ranked[], avai
           : effectiveThinkingLevel(def.thinking, r.provider === "openrouter" ? r.model.thinkingLevels : r.model.providerOffers?.[r.provider]?.thinking, r.model.thinking),
       priceSource: r.priceSource,
       providerBonus: r.providerBonus,
+      providerDelta: providerValueDelta(r.model, def, r.priceEff, r.provider),
     };
   });
 }
@@ -414,6 +432,11 @@ export type Explanation =
        * (catalog advertises no thinking levels — fix the provider's models.yml)`.
        * Empty when no provider was skipped. */
       providerSkips: string[];
+      /** the honest value delta of the effective provider's price basis vs the
+       * OpenRouter blend (issue #136): the two thinking-adjusted prices and
+       * `valueDelta = −λ·(providerPrice − openRouterPrice)`. Null when the
+       * effective provider is `openrouter` or either price is missing. */
+      providerDelta: { providerPrice: number; openRouterPrice: number; valueDelta: number } | null;
       role: { name: string; lambda: number; derivedLambda: number; wPrice: number; qW: number; thinking: SuffixLevel | undefined; effectiveThinking: SuffixLevel | undefined; cacheHitRate: number };
       contributions: Contribution[];
       cost: { priceEff: number; billedPrice: number; lambda: number; penalty: number; q: number; value: number };
@@ -576,6 +599,15 @@ export function explainModel(def: RoleDef, models: Model[], modelId: string, rol
     .slice(0, 3)
     .map((r) => ({ id: r.model.id, name: r.model.name, priceEff: r.priceEff, q: r.q }));
 
+  // The honest value delta of the effective provider's price basis vs the
+  // OpenRouter blend (issue #136). Null for the gateway itself or a missing
+  // price; the math is unchanged, this only explains the rank.
+  const orPrice = eff.price == null ? null : thinkingAdjustedPrice(eff, def, eff.price);
+  const providerDelta =
+    self.provider !== "openrouter" && orPrice != null
+      ? { providerPrice: self.priceEff, openRouterPrice: orPrice, valueDelta: -lambda * (self.priceEff - orPrice) }
+      : null;
+
   return {
     eligible: true,
     model: { id: model.id, name: model.name, org: model.org },
@@ -596,6 +628,7 @@ export function explainModel(def: RoleDef, models: Model[], modelId: string, rol
     providerSkips: thinkingSkips.map(
       (s) => `provider skipped: ${s.provider} would run ${s.level} instead of ${s.orLevel}${s.noLevels ? " (catalog advertises no thinking levels — fix the provider's models.yml)" : ""}`,
     ),
+    providerDelta,
     role: { name: roleName, lambda, derivedLambda, wPrice, qW, thinking: def.thinking, effectiveThinking: def.thinking === undefined ? undefined : effectiveThinkingLevel(def.thinking, levels, model.thinking), cacheHitRate },
     contributions,
     cost: { priceEff: self.priceEff, billedPrice: route !== null ? routeEffectivePrice(route, cacheHitRate) ?? basis.price : basis.price, lambda, penalty: lambda * self.priceEff, q: self.q, value: self.value },
