@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { rankPaths, rankRole, roleLambda, type Model, type OpenRouterEndpointRecord, type RoleDef } from "../src/engine.ts";
+import { rankPaths, rankRole, roleLambda, thinkingPriceFactor, type Model, type OpenRouterEndpointRecord, type RoleDef } from "../src/engine.ts";
 import { enrichCatalogData, type CatalogEntry } from "../src/availability.ts";
 import { rankPathRows } from "../src/explorer/explain.ts";
 import { makeModel } from "./helpers.ts";
@@ -114,6 +114,22 @@ test("merged mode is byte-identical: a golden fixture of the merged rows", () =>
   });
   // The unmerged view expands the same models into more rows.
   assert.ok(rankPaths(DEF, models).length > merged.length);
+});
+
+test("merged mode with a provider priority pins the thinking gate's merged effect", () => {
+  // flocta offers model-a with no thinking levels; the role pins `medium`, so
+  // the thinking gate skips flocta and the merged row stays on OpenRouter at
+  // the model's own level.
+  const m = { ...makeModel("a", 90, 1, 100), thinking: true, thinkingLevels: ["low", "medium", "high"] };
+  m.providerOffers = { flocta: { catalogId: "org/a", price: 0.5, thinking: [], input: ["text"] } };
+  const def: RoleDef = { ...DEF, thinking: "medium", providerPriority: ["flocta"] };
+  const merged = rankRole(def, [m]);
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].provider, "openrouter");
+  assert.equal(merged[0].priceSource, "openrouter");
+  assert.ok(Math.abs(merged[0].priceEff - 1 * thinkingPriceFactor("medium")) < 1e-12);
+  // The unmerged view keeps the OpenRouter path and drops the flocta path.
+  assert.deepEqual(rankPaths(def, [m]).map((p) => p.path), ["openrouter"]);
 });
 
 test("rankPathRows carries the path and the merged value delta", () => {
