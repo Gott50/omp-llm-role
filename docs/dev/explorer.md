@@ -159,6 +159,13 @@ Endpoints:
   model name and, above ~2000 rows, keeps the top 5 paths per model with a
   `showing N of M` note. The merged view (`rankRole`) is unchanged — one row per
   model, effective provider, blended OpenRouter price, model-level `q`.
+  **Preview follows the toggle:** `POST /api/preview` passes the session's
+  `mergeProviders` to `previewSelection`, so unmerged builds per-path primaries
+  (the top path's own selector, its `@<slug>` being the path) and per-path
+  chains (every other path as a failover, in rank order). Export writes the same
+  role defs either way — the toggle is a view, and the per-path chains reach
+  `config.yml` through the updater, which preserves them (writes-and-state.md,
+  *Preserve, never revert*).
 - **The thinking gate (issue #135).** The explain view carries `providerSkips`,
   one line per non-OpenRouter provider the thinking gate skipped
   (`provider skipped: flocta would run off instead of medium (catalog advertises

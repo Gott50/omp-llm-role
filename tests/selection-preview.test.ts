@@ -106,6 +106,7 @@ type PreviewOpts = {
   state?: { managedRoles: readonly string[]; pluginWrittenChainKeys: readonly string[]; managedDisabledAgents: readonly string[] };
   agentPins?: readonly AgentPin[];
   tier?: Tier;
+  mergeProviders?: boolean;
 };
 
 /** `previewSelection` on a fixture, with the scope-side inputs defaulted. */
@@ -125,6 +126,7 @@ function preview(raw: Record<string, unknown>, opts: PreviewOpts = {}): Selectio
     agentPins: opts.agentPins ?? [],
     raw,
     tier: opts.tier,
+    mergeProviders: opts.mergeProviders,
   });
 }
 
@@ -475,6 +477,22 @@ test("a non-OpenRouter candidate is not pruned by the OpenRouter keyed set", () 
   assert.equal(p.decisions.length, 1);
   assert.equal(p.decisions[0].to, "flocta/org/model-a");
   assert.equal(p.decisions[0].keyBlockedCount, 0);
+});
+
+test("the unmerged preview builds per-path primaries and per-path chains (issue #137)", () => {
+  const models = [routed("model-a", 90, 1, 100, ["r1", "r2"])];
+  const catalog = makeCatalog(["model-a"]);
+  const p = preview(onlyDefault(), { models, catalog, mergeProviders: false });
+  assert.equal(p.decisions.length, 1);
+  assert.match(p.decisions[0].to, /^openrouter\/org\/model-a@r[12]:off$/);
+  const key = p.decisions[0].chainKey;
+  assert.ok(p.chains[key], `no chain for ${key}`);
+  assert.equal(p.chains[key].length, 1);
+  assert.match(p.chains[key][0], /^openrouter\/org\/model-a@r[12]:off$/);
+  assert.notEqual(p.chains[key][0], p.decisions[0].to);
+  // The merged view is unchanged: one row per model, no path pin.
+  const merged = preview(onlyDefault(), { models, catalog });
+  assert.equal(merged.decisions[0].to, "openrouter/org/model-a:off");
 });
 
 // Spec #116: the preview and the run share the provider-priority decision, so

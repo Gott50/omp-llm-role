@@ -468,6 +468,9 @@ async function handlePreview(req: IncomingMessage, res: ServerResponse, opts: Ex
     agentPins: inputs.agentPins,
     raw,
     tier: pool.tier,
+    // The preview follows the merge-providers toggle (issue #137): unmerged
+    // builds per-path primaries and per-path chains.
+    mergeProviders: session.mergeProviders,
   });
   // Read-only: no lock write, no config.yml write.
   sendJson(res, 200, { preview, errors });
