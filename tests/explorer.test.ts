@@ -2314,3 +2314,11 @@ test("a stale provider cache leaves the session catalog untouched", async () => 
     await handle.close();
   }
 });
+
+test("explainModel: an image role reports when no provider serving the model takes images", () => {
+  const def = { description: "", weights: { general: 0.5, price: 0.5 }, required: ["general", "price"], filters: { image: true } };
+  const m = { ...makeModel("glm-like", 40, 5, 100), multimodal: true, catalogInput: ["text"] };
+  const ex = explainModel(def as never, [m], "glm-like");
+  assert.equal(ex.eligible, false);
+  assert.ok(ex.eligible === false && ex.reasons.includes("no provider serving this model accepts image input"));
+});

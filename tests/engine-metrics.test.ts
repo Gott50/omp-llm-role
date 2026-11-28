@@ -229,3 +229,31 @@ test("rankRole: an empty priority list is byte-identical to the pre-#116 ranking
   }
   assert.deepEqual(ranked.map((r) => r.model.id), ["b", "a"]); // the honest value order
 });
+
+test("rankRole: an image role drops a model whose every row (gateway included) is text-only", () => {
+  // llm-stats says multimodal, but omp's OpenRouter row for it is text-only and
+  // no provider offers an image-capable build: nothing can take the image.
+  const m = { ...makeModel("glm-like", 40, 5, 100), multimodal: true, catalogInput: ["text"] };
+  assert.deepEqual(rankRole(IMAGE_ROLE, [m]), []);
+  // A text-only role still ranks it.
+  assert.equal(rankRole(PROVIDER_ROLE, [m]).length, 1);
+});
+
+test("rankRole: an image role keeps the model when a provider serves images and the gateway does not", () => {
+  const m = {
+    ...makeModel("glm-like", 40, 5, 100),
+    multimodal: true,
+    catalogInput: ["text"],
+    providerOffers: { flocta: { catalogId: "org/glm-like", price: 2, thinking: [], input: ["text", "image"] } },
+  };
+  const [r] = rankRole(IMAGE_ROLE, [m]);
+  assert.equal(r.provider, "flocta");
+  assert.equal(r.priceEff, 2);
+});
+
+test("rankRole: no OpenRouter row leaves the multimodal flag authoritative", () => {
+  const m = { ...makeModel("no-or-row", 40, 5, 100), multimodal: true };
+  const [r] = rankRole(IMAGE_ROLE, [m]);
+  assert.equal(r.provider, "openrouter");
+  assert.equal(r.priceSource, "openrouter");
+});

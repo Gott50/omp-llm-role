@@ -202,14 +202,32 @@ export function requiredCapabilities(filters: { image?: boolean } | undefined): 
 }
 
 /**
+ * Whether a model itself serves a required input modality on the **OpenRouter**
+ * arm: the llm-stats `multimodal` flag AND, when the omp catalog has an
+ * OpenRouter row for it, that row's own `input` list — omp's view of what the
+ * gateway accepts. A model llm-stats calls multimodal whose OpenRouter row is
+ * text-only cannot be sent an image through the gateway, so the row wins; with
+ * no OpenRouter row the flag is the only signal and is trusted. A capability
+ * with no signal is never assumed (false), so the gate fails closed.
+ */
+export function modelSupportsCapability(model: Model, capability: string): boolean {
+  if (capability !== "image") return false;
+  if (model.multimodal !== true) return false;
+  return model.catalogInput === undefined || model.catalogInput.includes("image");
+}
+
+/**
  * The role's provider order, narrowed to providers that can serve the
  * capabilities the role requires: an offer whose catalog row does not accept
  * every required input modality is dropped, so a role that requires image input
  * never routes to (or is priced on) a provider serving a text-only build of the
- * model. `openrouter` stays in the order unconditionally — it is the gateway,
- * and the model's own `multimodal` flag is its capability gate. A provider with
- * no offer is not narrowed by this function (`effectiveProvider` skips it
- * anyway). An empty `required` returns the order unchanged.
+ * model. `openrouter` is kept only when the model itself serves the required
+ * modalities on the gateway arm (`modelSupportsCapability`: the `multimodal`
+ * flag plus the OpenRouter row's own `input` when one exists), so a text-only
+ * gateway row cannot pass an image role. A provider with no offer is not
+ * narrowed by this function (`effectiveProvider` skips it anyway). An empty
+ * `required` returns the order unchanged; an empty RESULT means no provider can
+ * serve the role and the caller must drop the model.
  *
  * The bonus is deliberately NOT computed from this list: `providerBonusFor`
  * takes the role's full order, so a dropped provider's slot does not hand its
@@ -218,9 +236,11 @@ export function requiredCapabilities(filters: { image?: boolean } | undefined): 
 export function providerOrderForRole(model: Model, order: readonly string[], required: readonly string[]): string[] {
   if (required.length === 0) return [...order];
   return order.filter((provider) => {
-    if (provider === OPENROUTER) return true;
+    if (provider === OPENROUTER) return required.every((capability) => modelSupportsCapability(model, capability));
+    // No offer means no route: an unoffered provider cannot serve the role, and
+    // keeping it would let effectiveProvider fall through to a dropped gateway arm.
     const offer = model.providerOffers?.[provider];
-    return offer === undefined || required.every((capability) => offer.input.includes(capability));
+    return offer !== undefined && required.every((capability) => offer.input.includes(capability));
   });
 }
 

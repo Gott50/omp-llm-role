@@ -13,6 +13,7 @@ import {
   providerOrder,
   providerOrderForRole,
   requiredCapabilities,
+  modelSupportsCapability,
 } from "../src/provider-priority.ts";
 import { makeModel } from "./helpers.ts";
 import { rankingIdOf } from "../src/ranking-id.ts";
@@ -241,7 +242,7 @@ test("requiredCapabilities maps the role's image filter to a modality list", () 
 });
 
 test("providerOrderForRole drops a provider whose own row cannot take the required input", () => {
-  const m = model("deepseek-v4.1-flash-1017", 1.5);
+  const m = { ...model("deepseek-v4.1-flash-1017", 1.5), multimodal: true, catalogInput: ["text", "image"] };
   m.providerOffers = {
     flocta: { catalogId: "deepseek/deepseek-v4.1-flash", price: 2, thinking: [], input: ["text"] },
     other: { catalogId: "deepseek/deepseek-v4.1-flash-1017", price: 3, thinking: [], input: ["text", "image"] },
@@ -252,12 +253,10 @@ test("providerOrderForRole drops a provider whose own row cannot take the requir
   assert.deepEqual(providerOrderForRole(m, order, []), order);
 });
 
-test("providerOrderForRole keeps the gateway and a provider with no offer", () => {
-  const m = model("deepseek-v4.1-flash-1017", 1.5);
-  m.providerOffers = { flocta: { catalogId: "deepseek/deepseek-v4.1-flash", price: 2, thinking: [], input: ["text"] } };
-  // openrouter is the gateway (the model's own multimodal flag gates it); an
-  // unoffered provider is skipped by effectiveProvider, not by this gate.
-  assert.deepEqual(providerOrderForRole(m, providerOrder(["flocta", "absent"]), ["image"]), ["absent", "openrouter"]);
+test("providerOrderForRole drops a provider with no offer and a text-only gateway", () => {
+  const m = model("deepseek-v4.1-flash-1017", 1.5); // multimodal false, no rows
+  // No offer means no route; a text-only model has no gateway arm either.
+  assert.deepEqual(providerOrderForRole(m, providerOrder(["flocta", "absent"]), ["image"]), []);
 });
 
 test("providerOrderForRole narrows the effective provider to the capable one", () => {
@@ -362,4 +361,24 @@ test("a model with only the chosen provider still chains to openrouter", () => {
 test("empty priority list yields an empty chain", () => {
   const m = model("deepseek-v4.1-flash", 1.5);
   assert.deepEqual(chainProviderOrder(m, providerOrder([]), "openrouter"), []);
+});
+
+test("modelSupportsCapability trusts the multimodal flag only without an OpenRouter row", () => {
+  const noRow = { ...model("m", 1), multimodal: true };
+  assert.equal(modelSupportsCapability(noRow, "image"), true);
+  const textRow = { ...noRow, catalogInput: ["text"] };
+  assert.equal(modelSupportsCapability(textRow, "image"), false);
+  const imageRow = { ...noRow, catalogInput: ["text", "image"] };
+  assert.equal(modelSupportsCapability(imageRow, "image"), true);
+  assert.equal(modelSupportsCapability({ ...imageRow, multimodal: false }, "image"), false);
+  assert.equal(modelSupportsCapability(imageRow, "audio"), false);
+});
+
+test("providerOrderForRole drops the gateway arm when the model's OpenRouter row is text-only", () => {
+  const m = { ...model("deepseek-v4.1-flash-1017", 1.5), multimodal: true };
+  m.providerOffers = { flocta: { catalogId: "deepseek/deepseek-v4.1-flash", price: 2, thinking: [], input: ["text", "image"] } };
+  const order = providerOrder(["flocta"]);
+  // The gateway row says text-only: only the image-capable provider is left.
+  assert.deepEqual(providerOrderForRole({ ...m, catalogInput: ["text"] }, order, ["image"]), ["flocta"]);
+  assert.deepEqual(providerOrderForRole(m, order, ["image"]), order);
 });

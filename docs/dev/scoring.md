@@ -302,21 +302,33 @@ in `rankRole`, the selection in `src/selection.ts`.
   throughput are the OpenRouter blend.
 - **The capability gate.** A role's required input modalities (`requiredCapabilities`:
   `filters.image` → `["image"]`) narrow its provider order before the effective
-  provider is chosen (`providerOrderForRole`): an offer whose own catalog row
-  does not accept every required modality is dropped, so a role that requires
-  image input is never served (or priced) by a provider running a text-only
-  build of the model — the same model id can be image-capable on OpenRouter and
-  text-only on a provider. The model stays ranked and falls back to the next
-  capable provider (usually `openrouter`, whose gate is the model's own
-  `multimodal` flag); when no provider is capable and the model has no
-  OpenRouter price, the missing price makes it ineligible. The bonus keeps the
-  **full** order's positions (`providerBonusFor` takes the unfiltered order), so
-  a skipped provider never hands its slot to the next one, and the chain's
-  cross-provider entries use the same narrowed order. The write path obeys it
-  too: `incumbentOnProvider` returns null when the forced re-rank does not land
-  on the provider the current selector names, so a role whose incumbent sits on
-  a now-incapable provider **switches** (`adopted`) instead of keeping the
-  selector as `kept-eligible`.
+  provider is chosen (`providerOrderForRole`). Every arm is gated on its own
+  row:
+
+  - a non-OpenRouter provider stays only when it **offers** the model and the
+    offer's catalog row accepts every required modality (an unoffered provider
+    is not a route — keeping it would let `effectiveProvider` fall through to a
+    dropped gateway arm);
+  - `openrouter` stays only when the model itself serves them on the gateway
+    arm: the llm-stats `multimodal` flag **and**, when the omp catalog has an
+    OpenRouter row for the model (`catalogInput`, set by `enrichCatalogData`),
+    that row's own `input` list. The row wins, so a model llm-stats calls
+    multimodal whose OpenRouter row is text-only cannot be sent an image; with
+    no OpenRouter row the flag is the only signal and is trusted.
+
+  The same model id can be image-capable on OpenRouter and text-only on a
+  provider (flocta's `deepseek/deepseek-v4.1-flash` is `input: ["text"]` and its
+  gateway answers `model_cannot_process_images`), and the reverse. The model
+  stays ranked and falls back to the next capable provider; when the narrowed
+  order is **empty**, no arm can serve the role and the model is not a
+  candidate (the explorer explains it as `no provider serving this model accepts
+  image input`). The bonus keeps the **full** order's positions
+  (`providerBonusFor` takes the unfiltered order), so a skipped provider never
+  hands its slot to the next one, and the chain's cross-provider entries use the
+  same narrowed order. The write path obeys it too: `incumbentOnProvider`
+  returns null when the forced re-rank does not land on the provider the current
+  selector names, so a role whose incumbent sits on a now-incapable provider
+  **switches** (`adopted`) instead of keeping the selector as `kept-eligible`.
 - **The effective provider.** `effectiveProvider` is the first provider in the
   order that offers the model, else `openrouter`. A model offered by no listed
   provider stays in the OpenRouter pool and is selectable as today.

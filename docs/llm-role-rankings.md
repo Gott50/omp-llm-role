@@ -73,7 +73,7 @@ eligible: 143 — λ 0.00263 $/quality-point (thinking :high, clamped per model)
 | 10 | 0.791 | 0.807 | Qwen4-Max                  | Alibaba Cloud / Qwen Team | $5.95 |    65 | 984k |     0.551 |      0.134 |    0.098 |     0.023 |
 
 ## @vision — Image understanding: vision index dominates
-eligible: 83 — λ 0.00682 $/quality-point (thinking :medium, clamped per model)
+eligible: 81 — λ 0.00682 $/quality-point (thinking :medium, clamped per model)
 
 |  # | value |     q | model                      | org                       |   $/M | tok/s |  ctx | vis 54.2% | gen 20.8% | rea 15.6% | code 6.3% | tput 3.1% |
 | -: | ----: | ----: | -------------------------- | ------------------------- | ----: | ----: | ---: | --------: | --------: | --------: | --------: | --------: |
@@ -169,7 +169,7 @@ eligible: 143 — λ 0.01250 $/quality-point (thinking :medium, clamped per mode
 | 10 | 0.738 | 0.774 | Gemini 3.8 Flash           | Google                    | $2.87 |    73 | 1.0M |     0.628 |    0.069 |      0.076 |
 
 ## @designer — Design work: visual/UX judgement on image-capable models
-eligible: 100 — λ 0.01024 $/quality-point (thinking :medium, clamped per model)
+eligible: 98 — λ 0.01024 $/quality-point (thinking :medium, clamped per model)
 
 |  # | value |     q | model                      | org         |   $/M | tok/s |  ctx | gen 31.3% | code 7.2% | vis 21.7% | tput 18.1% | web 21.7% | agon |
 | -: | ----: | ----: | -------------------------- | ----------- | ----: | ----: | ---: | --------: | --------: | --------: | ---------: | --------: | ---: |

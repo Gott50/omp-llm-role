@@ -9,7 +9,10 @@ copying the new numbers here; release prose belongs in
 ranking numbers below are the 2026-11-28 measurement (regenerated for spec #128).
 The pool held at 456 models; the daily caches moved the OpenRouter join —
 throughput 152 → 151 and priced 151 → 150 — and the eligible count 144 → 143 for
-the eight non-vision roles (vision 83 and designer 100 unchanged), not the code.
+the eight non-vision roles (cache drift, not the code). The image roles shrank
+further because of the capability gate (vision 83 → 81, designer 100 → 98): two
+models whose OpenRouter catalog row is text-only no longer count as
+image-capable, whatever the llm-stats `multimodal` flag says.
 Spec #128 pins every role to a concrete thinking level and prices each model at
 the level it will actually run (the pin clamped to the model's advertised
 range), so the **ranking table** moved for the `medium`-pinned roles and the
@@ -954,7 +957,9 @@ Neither is re-derived on read.
 - 456 llm-stats models; OpenRouter matched 152/456 (throughput), 151 priced (the
   2026-11-27 snapshot; the daily cache moved, not the code — the #34–#40 axes
   and flags leave every ranking byte-identical until a flag is turned on).
-- Eligible per role: 144 (vision 83, designer 100, image-input filter).
+- Eligible per role: 143 (vision 81, designer 98, image-input filter — the
+  OpenRouter row's own `input` gates the image roles as well as each
+  provider offer).
 - Value-ranking leaders (this report's suggested `modelRoles`: the first
   catalog-resolvable model per role at thinking-adjusted prices; the raw ranking
   leader may differ when it has no OpenRouter catalog row): `default`

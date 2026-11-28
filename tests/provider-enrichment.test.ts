@@ -95,3 +95,13 @@ test("no non-OpenRouter rows leaves providerOffers undefined and thinkingLevels 
   assert.equal(m.providerOffers, undefined);
   assert.deepEqual(m.thinkingLevels, ["high"]);
 });
+
+test("enrich records the OpenRouter row's input modalities for the image gate", () => {
+  const withRow = makeModel("deepseek-v4.1-flash-1017", 50, 1, 100);
+  enrichCatalogData([withRow], [entry("openrouter", "deepseek/deepseek-v4.1-flash-1017")]);
+  assert.deepEqual(withRow.catalogInput, ["text"]);
+
+  const noRow = makeModel("unlisted", 50, 1, 100);
+  enrichCatalogData([noRow], [entry("openrouter", "some-other-model")]);
+  assert.equal(noRow.catalogInput, undefined);
+});

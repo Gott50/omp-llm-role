@@ -32,6 +32,7 @@ import {
   providerBonusFor,
   providerOrder,
   providerOrderForRole,
+  modelSupportsCapability,
   requiredCapabilities,
   type PriceSource,
   type ProviderOffer,
@@ -145,6 +146,12 @@ export type Model = {
    * by `enrichCatalogData` when the catalog is available. Undefined = no
    * catalog data — the ranking falls back to the `supports_reasoning` flag. */
   thinkingLevels?: string[];
+  /** omp catalog `input[]` of the model's OpenRouter row (omp's own view of what
+   * the gateway accepts), set by `enrichCatalogData`. Undefined = no OpenRouter
+   * row — the `multimodal` flag is then the only modality signal. The image gate
+   * reads it so a model llm-stats calls multimodal whose OpenRouter row is
+   * text-only cannot be routed an image. */
+  catalogInput?: string[];
   /** OpenRouter blended $/M (3:1 in:out, standard route); null until enrichment */
   price: number | null;
   /** output tok/s — OpenRouter p50 only; null when OpenRouter has no data */
@@ -1148,7 +1155,7 @@ export function endpointFilterDrops(def: RoleDef, models: Model[]): string[] {
     .filter(
       (m) =>
         def.required.every((k) => m.metrics[k] != null) &&
-        !(def.filters?.image && !m.multimodal) &&
+        !(def.filters?.image && !modelSupportsCapability(m, "image")) &&
         m.price != null &&
         !modelPassesEndpointFilters(m, def.filters),
     )
@@ -1333,7 +1340,7 @@ export function providerPinDrops(def: RoleDef, models: Model[]): string[] {
     .filter(
       (m) =>
         def.required.every((k) => m.metrics[k] != null) &&
-        !(def.filters?.image && !m.multimodal) &&
+        !(def.filters?.image && !modelSupportsCapability(m, "image")) &&
         m.price != null &&
         modelPassesEndpointFilters(m, def.filters) &&
         pinnedRoute(m, def.providerPin) === null,
@@ -1383,6 +1390,9 @@ export function rankRole(def: RoleDef, models: Model[]): Ranked[] {
     // priced) on the next capable provider instead. The bonus keeps the full
     // order's positions — a skipped provider does not hand over its share.
     const roleOrder = providerOrderForRole(em, order, required);
+    // No provider can serve the role's required capabilities: the model is not a
+    // candidate for it at all (the gateway arm is capability-gated too).
+    if (roleOrder.length === 0) continue;
     const provider = effectiveProvider(em, roleOrder);
     const basis = priceBasisFor(em, roleOrder, em.price);
     const providerBonus = providerBonusFor(provider, order, bonus);

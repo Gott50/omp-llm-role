@@ -219,7 +219,9 @@ test("--all keeps designer even when the lock does not enable it", () => {
   assert.equal("designer" in reportRoles(resolveSettings(lockSettings(lock)).settings, false), DEFAULT_ROLES.designer.enabled !== false);
   // The suggested block covers every ranked role, designer included (its
   // `filters.image` gate needs a multimodal model).
-  const catalog = [...OPENROUTER, entry("openrouter", "org/model-a", ["high"])];
+  // Both modality signals must agree: the image gate reads the model flag AND the
+  // model's OpenRouter row input, and the first row per ranking id wins.
+  const catalog = OPENROUTER.map((c) => (c.id === "org/model-a" ? { ...c, input: ["text", "image"] } : c));
   const multimodal = models().map((m) => ({ ...m, multimodal: true }));
   const yaml = report(lock, multimodal, catalog, true);
   assert.match(yaml, /^ {2}designer: "openrouter\/org\/model-a:off"$/m);

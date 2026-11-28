@@ -53,7 +53,13 @@ Entry and version-bump policy: [`docs/dev/releasing.md`](docs/dev/releasing.md).
   (`providerOrderForRole`) before the effective provider, price basis and chain
   failovers are chosen, so the model falls back to the next capable provider (or
   is unranked when none is capable). The bonus keeps the full order's positions.
-  (spec #116 follow-up)
+  The **OpenRouter arm is gated too**: the model's OpenRouter catalog row's own
+  `input` list (now carried as `catalogInput`) wins over the llm-stats
+  `multimodal` flag, so two models that flag calls multimodal but omp's gateway
+  row calls text-only no longer pass an image role; with no OpenRouter row the
+  flag remains authoritative. An unoffered provider and an empty narrowed order
+  both remove the model from the role's pool, and the explorer says why. (spec
+  #116 follow-up)
 
 - **The model display shows a direct provider again** — the status-line model
   segment suffixed the live model's name only from an OpenRouter/vercel compat

@@ -471,8 +471,10 @@ selector's model part). The provider's `auto` pseudo-model and any id that
 already carries the provider prefix are excluded from the join. Each offer keeps
 the row's own `input` modalities alongside its id, price and thinking list, so a
 role that requires image input can refuse a provider serving a text-only build
-(the row's modalities, not the model's, are authoritative per provider). The join
-and the offer map live in `src/provider-priority.ts` (scoring.md, *Provider
+(the row's modalities, not the model's, are authoritative per provider). The
+OpenRouter row's `input` lands on the model as `catalogInput`, so the image gate
+can refuse a model the gateway itself calls text-only even when llm-stats says
+multimodal. The join and the offer map live in `src/provider-priority.ts` (scoring.md, *Provider
 priority*).
 
 **The daily refresh.** For each prioritized non-OpenRouter provider (the global

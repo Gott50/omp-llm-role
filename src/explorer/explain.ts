@@ -468,6 +468,9 @@ export function explainModel(def: RoleDef, models: Model[], modelId: string, rol
   const missingRequired = def.required.filter((k) => roleMetricValue(eff, k, pinRoute, cacheHitRate, basis.price) == null);
   if (missingRequired.length > 0) reasons.push(`missing required metric(s): ${missingRequired.join(", ")}`);
   if (def.filters?.image && !model.multimodal) reasons.push("role requires image input; model is text-only");
+  // Every provider row is text-only (or the model prevents the gateway arm):
+  // nothing serving this model can take an image, so the role cannot use it.
+  if (def.filters?.image && model.multimodal && roleOrder.length === 0) reasons.push("no provider serving this model accepts image input");
   if (def.providerPin !== undefined && pinRoute === null) reasons.push("no route matches the role's provider pin");
   if (em === null) reasons.push("no standard-tier route satisfies the role's endpoint filters");
   if (basis.price == null) reasons.push("no usable price (no OpenRouter route and no provider price)");

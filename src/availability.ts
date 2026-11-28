@@ -439,15 +439,21 @@ export function resolveProviderVariant(
  * non-OpenRouter provider offers the model. */
 export function enrichCatalogData(models: Model[], catalog: CatalogEntry[]): void {
   const byRankingId = new Map<string, string[]>();
+  const inputByRankingId = new Map<string, string[]>();
   for (const c of catalog) {
     if (c.provider !== "openrouter") continue;
     const rid = rankingIdOf(c.id);
     if (c.thinking.length > 0 && !byRankingId.has(rid)) byRankingId.set(rid, c.thinking);
+    // The same first-row rule for the modality list: the gateway's own view of
+    // what the model accepts, which the image gate reads.
+    if (c.input.length > 0 && !inputByRankingId.has(rid)) inputByRankingId.set(rid, c.input);
   }
   const order = providerOrder(catalog.map((c) => c.provider));
   for (const m of models) {
     const levels = byRankingId.get(m.id);
     if (levels) m.thinkingLevels = levels;
+    const input = inputByRankingId.get(m.id);
+    if (input) m.catalogInput = input;
     const offers = providerOffersFor(m, catalog, order);
     if (Object.keys(offers).length > 0) m.providerOffers = offers;
   }
