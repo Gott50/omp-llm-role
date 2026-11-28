@@ -1075,8 +1075,11 @@ function rowByKey(rowKey) {
 async function loadExplain(rowKey) {
   const row = rowByKey(rowKey);
   const modelId = row ? row.id : rowKey;
+  // A per-path row explains that path (issue #137), not the model's effective
+  // provider.
+  const path = row && row.path ? row.path : null;
   try {
-    state.explain = await api("/api/explain", { role: state.role, def: resolvedDefForRank(state.defs[state.role]), modelId, settings: state.settingsEdited });
+    state.explain = await api("/api/explain", { role: state.role, def: resolvedDefForRank(state.defs[state.role]), modelId, path, settings: state.settingsEdited });
   } catch (err) {
     state.explain = { eligible: false, reasons: [err.message] };
   }
@@ -1096,6 +1099,16 @@ function renderExplain() {
     const ul = el("ul", { class: "reasons" });
     for (const reason of ex.reasons) ul.append(el("li", { text: reason }));
     panel.append(ul);
+    return;
+  }
+  // A per-path explanation (issue #137): the clicked path's own price basis,
+  // throughput source, q and delta vs the merged row.
+  if (ex.path) {
+    panel.append(el("h2", { text: ex.model.name }));
+    panel.append(el("p", { class: "sub", text: ex.model.org + " · path " + ex.path }));
+    panel.append(el("p", { class: "cost", "data-tip": TIPS.provider, text: "provider: " + ex.provider + " (" + ex.priceSource + ")" }));
+    panel.append(el("p", { class: "cost", text: "throughput: " + (ex.throughput === null ? "—" : fmt(ex.throughput, 0)) + " tok/s (" + ex.throughputSource + ")" }));
+    panel.append(el("p", { class: "cost", text: "q " + fmt(ex.q, 3) + " · value " + fmt(ex.value, 3) + (ex.valueDelta != null ? " · Δ vs merged " + fmtDelta(ex.valueDelta) : "") }));
     return;
   }
 
@@ -1191,20 +1204,6 @@ function renderExplain() {
   }
   // Providers the thinking gate skipped (issue #135): the server owns the lines.
   for (const line of ex.providerSkips || []) panel.append(el("p", { class: "cost muted", "data-tip": TIPS.provider, text: line }));
-  // The per-path line (issue #137): the selected unmerged row's path, price
-  // basis, throughput source, q and delta vs the merged row for the same model.
-  const selRow = rowByKey(state.selectedId);
-  if (selRow && selRow.path) {
-    panel.append(
-      el("p", {
-        class: "cost",
-        "data-tip": TIPS.provider,
-        text:
-          "path: " + selRow.path + " · " + selRow.priceSource + " · throughput " + (selRow.throughput === null ? "—" : fmt(selRow.throughput, 0)) + " tok/s · q " + fmt(selRow.q, 3) +
-          (selRow.mergedValue != null ? " · Δ vs merged " + fmtDelta(selRow.value - selRow.mergedValue) : ""),
-      }),
-    );
-  }
 
   // The per-task price breakdown: display-only, so it sits apart from the
   // ranking's cost line. A muted note when no token profile resolved (never a

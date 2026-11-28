@@ -42,7 +42,7 @@ import { writePatch } from "../updater.ts";
 import type { ConfigPatch } from "../config-edit.ts";
 import { KNOWN_METRICS, resolveSettings, type UniverseEntry } from "../settings.ts";
 import { resolveTokenProfile, type TokenProfile, type UsageRow } from "../usage-ledger.ts";
-import { explainModel, focusAssessments, metricMetaFor, rankPathRows, rankRows, weightableMetrics } from "./explain.ts";
+import { explainModel, explainPath, focusAssessments, metricMetaFor, rankPathRows, rankRows, weightableMetrics } from "./explain.ts";
 import { leaderFlip, thinkingLevelEffect } from "./levers.ts";
 import { asWrittenPool, type PoolInputs, type PoolMode } from "./pool.ts";
 import type { Scope, ScopeGlobalSettings, ScopeSelection } from "./scopes.ts";
@@ -402,7 +402,9 @@ async function handleRank(req: IncomingMessage, res: ServerResponse, opts: Explo
     ? rankRows(def, rank.models, baseline, state.availability, profile, bar)
     : rankPathRows(def, rank.models, baseline, state.availability, profile, bar);
   sendJson(res, 200, {
-    eligible: rows.length,
+    // The unmerged view has one row per path; `eligible` counts models, so the
+    // header's model count stays a model count (issue #137).
+    eligible: session.mergeProviders ? rows.length : new Set(rows.map((r) => r.id)).size,
     lambda: roleLambda(def),
     derivedLambda: roleLambda({ ...def, lambda: undefined }),
     selection: {
@@ -435,6 +437,13 @@ async function handleExplain(req: IncomingMessage, res: ServerResponse, opts: Ex
   // resolved, so the preview must apply the scope's global flags first — the
   // edited ones when the caller posted them.
   const def = expandFeatures(authored, editedFeatures(edited, state.features ?? {}));
+  // A per-path row (issue #137) explains that path, not the model's effective
+  // provider: the clicked path's price basis, throughput source and q.
+  const path = typeof body.path === "string" ? body.path : null;
+  if (path !== null) {
+    const explanation = explainPath(def, rank.models, body.modelId, path, state.availability);
+    return sendJson(res, 200, { ...explanation, errors: validateRole(body.role, authored) });
+  }
   const explanation = explainModel(def, rank.models, body.modelId, body.role, state.availability, resolveTokenProfile(body.role, opts.getUsageRows?.(scope) ?? [], opts.tokenProfile ?? null));
   // The two price-lever readouts are role-level, so they ride beside the
   // per-model decomposition — computed on the active pool, so the readout and

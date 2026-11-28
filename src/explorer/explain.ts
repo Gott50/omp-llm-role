@@ -411,6 +411,52 @@ export function rankPathRows(def: RoleDef, models: Model[], baseline: Ranked[], 
   });
 }
 
+/** The per-path explanation (issue #137): the clicked serving path's price
+ * basis, throughput source, q and value, plus the delta against the merged row
+ * for the same model. */
+export type PathExplanation =
+  | { eligible: false; reasons: string[] }
+  | {
+      eligible: true;
+      model: { id: string; name: string; org: string };
+      path: string;
+      provider: string;
+      routeSlug: string | null;
+      priceEff: number;
+      priceSource: PriceSource;
+      throughput: number | null;
+      throughputSource: "route-p50" | "openrouter-blend";
+      q: number;
+      value: number;
+      mergedValue: number | null;
+      valueDelta: number | null;
+      thinking: SuffixLevel;
+    };
+
+/** Explain one serving path of a model: the unmerged row's own price basis,
+ * throughput source and q, with the delta against the merged row. */
+export function explainPath(def: RoleDef, models: Model[], modelId: string, path: string, availability?: KeyAvailability): PathExplanation {
+  const rows = rankPathRows(def, models, rankRole(def, models), availability);
+  const row = rows.find((r) => r.id === modelId && r.path === path);
+  if (row === undefined) return { eligible: false, reasons: [`no serving path "${path}" for ${modelId}`] };
+  return {
+    eligible: true,
+    model: { id: row.id, name: row.name, org: row.org },
+    path: row.path as string,
+    provider: row.provider,
+    routeSlug: row.routeSlug,
+    priceEff: row.priceEff,
+    priceSource: row.priceSource,
+    throughput: row.throughput,
+    throughputSource: row.routeSlug !== null ? "route-p50" : "openrouter-blend",
+    q: row.q,
+    value: row.value,
+    mergedValue: row.mergedValue,
+    valueDelta: row.mergedValue === null ? null : row.value - row.mergedValue,
+    thinking: row.thinking,
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Inverse cardinal transform (for "what would it take" targets)
 // ---------------------------------------------------------------------------

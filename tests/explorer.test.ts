@@ -2234,6 +2234,43 @@ test("an unmerged Export writes the per-path chain to config.yml; a merged Expor
   }
 });
 
+test("POST /api/explain with a path explains that path (issue #137)", async () => {
+  const m = makeModel("alpha", 80, 1, 100);
+  m.routes = ["r1", "r2"].map((slug) => ({
+    id: `alpha-${slug}`,
+    providerSlug: slug,
+    serviceTier: null,
+    status: 0,
+    free: false,
+    variant: "standard",
+    price: 1,
+    weightPrice: 1,
+    cacheReadPrice: null,
+    tput: 100,
+    latency: null,
+    contextLength: null,
+    maxCompletionTokens: null,
+    supportsTools: null,
+  }));
+  const rank = { models: [m], fetchedAt: "2026-09-22T00:00:00.000Z", source: "test", orMatched: 1, orPriced: 1 };
+  const handle = await bootWithState(() => ({ rank, roles: DEFAULT_ROLES, universe: {}, defaults: DEFAULT_ROLES, availability: NO_AVAILABILITY, features: {}, selection: NO_SELECTION }), {
+    getPoolInputs: () => ({ catalog: makeCatalog(["alpha"]), tier: "billed", allowed: null, availability: NO_AVAILABILITY, providerPriority: [] }),
+  });
+  try {
+    const res = await postJson(handle.url, "/api/explain", { role: "tiny", def: TINY, modelId: "alpha", path: "openrouter@r1" });
+    assert.equal(res.body.eligible, true);
+    assert.equal(res.body.path, "openrouter@r1");
+    assert.equal(res.body.provider, "openrouter");
+    assert.equal(res.body.throughputSource, "route-p50");
+    assert.notEqual(res.body.mergedValue, null);
+    // An unknown path is ineligible.
+    const bad = await postJson(handle.url, "/api/explain", { role: "tiny", def: TINY, modelId: "alpha", path: "nope" });
+    assert.equal(bad.body.eligible, false);
+  } finally {
+    await handle.close();
+  }
+});
+
 test("explainModel: a model with no OpenRouter price but a provider price is eligible", () => {
   const model = makeModel("alpha", 80, 5, 100);
   model.price = null;
