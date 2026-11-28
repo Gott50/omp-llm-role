@@ -129,6 +129,27 @@ path, plus `marketplace update` + `upgrade` to a bumped catalog version), and
   (456 models, matched 151/456, priced 150). The release carries the
   provider-aware ranking (issues #135–#137), merged to `main` before the cut
   (`f77bd24`, a separate push from the cut's own `f504755..c20291e`).
+- **1.8.0 install routes smoke-tested** (2026-11-29, omp 19.2.1, throwaway
+  `HOME`s, cwd outside the real home tree): npm
+  (`omp plugin install omp-llm-role`), git
+  (`omp plugin install github:Gott50/omp-llm-role`) and marketplace
+  (`omp plugin marketplace add Gott50/omp-llm-role` +
+  `omp plugin install omp-llm-role@gott50-plugins`) each installed 1.8.0
+  (`omp plugin doctor`: 4 ok / 0 warnings / 0 errors for npm and git; the
+  marketplace install's one warning is the expected
+  `package_manifest: Not created yet`), and each post-install session run
+  (`omp -p "say ok"` with `OPENROUTER_API_KEY` from `omp token openrouter`) wrote
+  `modelRoles` (9 roles), `retry.fallbackChains` (3 keys) and
+  `task.disabledAgents: [designer]` into that HOME's `config.yml`, landed
+  `llm-role-state.json` + `llm-role-history.jsonl` + `llm-role-usage.jsonl`, and
+  answered `ok`. The npm-route installed copy carries the three new behaviors
+  (`web/index.html` `#merge-providers`, `src/provider-priority.ts`
+  `thinkingSkipsFor`, `src/explorer/explain.ts` `providerDelta`), and its CLI
+  report (`node src/cli/llm-role-rank.ts --all --out …`) exits 0 and writes the
+  200-line merged ranking — run from a copy outside `node_modules`, because
+  Node 26 refuses type-stripping for a `.ts` entry under `node_modules`
+  (`ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`); the plugin's own runtime is
+  unaffected (omp loads it).
 - **1.7.0 published by CD 2026-11-27** (run 46037913504, tag push): the guard
   and the npm floor passed, `npm publish` completed over OIDC trusted publishing
   with a provenance attestation (transparency log
