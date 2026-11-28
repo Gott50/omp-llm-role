@@ -40,6 +40,7 @@ import { applyGlobalSettings, validateRole, writeRoleSettings } from "../role-se
 import { previewSelection, type SelectionPreview } from "../selection.ts";
 import { writePatch } from "../updater.ts";
 import type { ConfigPatch } from "../config-edit.ts";
+import { loadState, saveState } from "../state.ts";
 import { KNOWN_METRICS, resolveSettings, type UniverseEntry } from "../settings.ts";
 import { resolveTokenProfile, type TokenProfile, type UsageRow } from "../usage-ledger.ts";
 import { explainModel, explainPath, focusAssessments, metricMetaFor, rankPathRows, rankRows, weightableMetrics } from "./explain.ts";
@@ -533,7 +534,14 @@ async function handleExport(req: IncomingMessage, res: ServerResponse, opts: Exp
     if (configPath === undefined) {
       return sendJson(res, 200, { ok: false, errors: ["unmerged export: no config path for this scope"], backupPath: result.backupPath, roles: result.roles, lockPath: scope.lockPath, chains: null });
     }
-    const { preview } = buildPreview(opts, session, scope, editedSettings, dirty);
+    // The preview must be built over the scope's FULL role set (the same set the
+    // updater sees) with the edited roles overlaid — not over the dirty subset.
+    // `dirty` carries only the changed roles, so a custom role the user did not
+    // edit would be absent from `preview.settings.roles`, its chain key would
+    // not be referenced, and `chainPrunes` would delete it from config.yml.
+    const fullRoles: Record<string, RoleDef> = {};
+    for (const [name, entry] of Object.entries(state.universe)) fullRoles[name] = entry.def;
+    const { preview } = buildPreview(opts, session, scope, editedSettings, { ...fullRoles, ...dirty });
     // The per-path chain key is the route-pinned selector minus its level
     // (`openrouter/<id>@<slug>`), and omp looks the chain up by the role's
     // selector minus its level — so the role selectors must be written too, or
@@ -551,6 +559,14 @@ async function handleExport(req: IncomingMessage, res: ServerResponse, opts: Exp
     if (status === "conflict" || status === "locked") {
       return sendJson(res, 200, { ok: false, errors: [`chain write ${status}`], backupPath: result.backupPath, roles: result.roles, lockPath: scope.lockPath, chains });
     }
+    // Record the written chain keys in the scope's state (the updater's own
+    // file), so a later run that moves a role's primary path prunes the old key
+    // instead of orphaning it (issue #137).
+    const dir = dirname(configPath);
+    const st = loadState(dir);
+    const pruned = new Set(preview.chainPrunes);
+    st.pluginWrittenChainKeys = [...new Set([...st.pluginWrittenChainKeys.filter((k) => !pruned.has(k)), ...Object.keys(preview.chains)])];
+    saveState(st, dir);
   }
   sendJson(res, 200, { ok: true, backupPath: result.backupPath, roles: result.roles, lockPath: scope.lockPath, chains });
 }

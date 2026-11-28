@@ -2238,6 +2238,39 @@ test("an unmerged Export writes the per-path chain to config.yml; a merged Expor
   }
 });
 
+test("an unmerged Export preserves a custom role's chain and records the state (issue #137)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "explorer-export-custom-"));
+  const lockPath = join(dir, "omp-plugins.lock.json");
+  const configPath = join(dir, "config.yml");
+  writeFileSync(lockPath, JSON.stringify({ plugins: { "omp-llm-role": { enabled: true } }, settings: {} }, null, 2));
+  writeFileSync(configPath, 'modelRoles:\n  custom: "openrouter/org/custom-model:off"\nretry:\n  fallbackChains:\n    openrouter/org/custom-model:\n      - "openrouter/org/other:off"\n');
+  const custom = makeModel("custom-model", 90, 1, 100);
+  const alpha = makeModel("alpha", 80, 1, 100);
+  const rank = { models: [custom, alpha], fetchedAt: "2026-09-22T00:00:00.000Z", source: "test", orMatched: 2, orPriced: 2 };
+  const customDef = { description: "", weights: { general: 0.5, price: 0.5 }, required: ["general", "price"] };
+  const handle = await bootServer(
+    userScopeOpts(lockPath, () => ({ rank, roles: DEFAULT_ROLES, universe: { custom: { kind: "user", enabled: true, locked: false, def: customDef } }, defaults: DEFAULT_ROLES, availability: NO_AVAILABILITY, features: {}, selection: NO_SELECTION }), {
+      getConfigPath: () => configPath,
+      getPoolInputs: () => ({ catalog: makeCatalog(["custom-model", "alpha"]), tier: "billed", allowed: null, availability: NO_AVAILABILITY, providerPriority: [] }),
+      getPreviewInputs: () => ({ currentSelectors: { custom: "openrouter/org/custom-model:off" }, pluginState: { managedRoles: [], pluginWrittenChainKeys: ["openrouter/org/custom-model"], managedDisabledAgents: [] }, agentPins: [] }),
+    }),
+  );
+  try {
+    await postJson(handle.url, "/api/merge", { merge: false });
+    const res = await postJson(handle.url, "/api/export", { roles: { tiny: TINY } });
+    assert.equal(res.body.ok, true);
+    const doc = parseYaml(readFileSync(configPath, "utf8")) as { retry: { fallbackChains: Record<string, string[]> } };
+    // The custom role's chain key survives (it is in the full role set, not the
+    // dirty subset).
+    assert.ok(doc.retry.fallbackChains["openrouter/org/custom-model"] !== undefined);
+    // The state records the written chain keys.
+    const st = JSON.parse(readFileSync(join(dir, "llm-role-state.json"), "utf8")) as { pluginWrittenChainKeys: string[] };
+    assert.ok(st.pluginWrittenChainKeys.includes("openrouter/org/custom-model"));
+  } finally {
+    await handle.close();
+  }
+});
+
 test("POST /api/explain with a path explains that path (issue #137)", async () => {
   const m = makeModel("alpha", 80, 1, 100);
   m.routes = ["r1", "r2"].map((slug) => ({
