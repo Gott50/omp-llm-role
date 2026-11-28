@@ -21,7 +21,9 @@ concurrent omp write from being clobbered. It touches exactly three surfaces:
   selector and carries the `@<slug>` pin (`openrouter/<id>@<slug>`); the pin
   rides before the effective thinking level on the values, and every value
   carries the target's own effective level (clamped to that target's catalog
-  row);
+  row) — except a chain key claimed by two or more roles, which stays
+  level-free (omp's chain key is model-scoped, so the level cannot be
+  per-role);
 - the plugin-managed names in `task.disabledAgents` (add/remove, other entries
   and their order preserved).
 
