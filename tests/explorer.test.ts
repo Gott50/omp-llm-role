@@ -2175,6 +2175,8 @@ test("POST /api/merge switches the merge-providers toggle and the rank rows foll
     const unmerged = await postJson(handle.url, "/api/rank", { role: "tiny", def: TINY });
     assert.equal((unmerged.body.rows as unknown[]).length, 2);
     assert.ok((unmerged.body.rows as Array<{ path: string | null }>).every((r) => r.path !== null));
+    // `eligible` counts models, not paths (issue #137).
+    assert.equal(unmerged.body.eligible, 1);
     const bad = await postJson(handle.url, "/api/merge", { merge: "yes" });
     assert.equal(bad.status, 400);
   } finally {

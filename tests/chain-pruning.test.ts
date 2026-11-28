@@ -134,6 +134,17 @@ test("a kept role's stale chain is rewritten when the thinking pin changes (issu
   assert.ok(doc.retry.fallbackChains["openrouter/org/model-a"].every((v) => v.endsWith(":off")));
 });
 
+test("a shared chain key is not dropped by one role's preserve (issue #137)", async () => {
+  // `default` is kept with an existing chain; `smol` is a fresh pick on the same
+  // model, so the key is claimed by two plans and must be written, not preserved.
+  const config = 'modelRoles:\n  default: openrouter/org/model-a:off\nretry:\n  fallbackChains:\n    openrouter/org/model-a:\n      - "openrouter/org/model-b:off"\n';
+  const dir = setupAgentDir(config, { lastRunDay: null, managedRoles: [], roleLastSelector: {}, pluginWrittenChainKeys: ["openrouter/org/model-a"], previousModelRoles: null });
+  const optOut = Object.fromEntries(["slow", "vision", "plan", "commit", "tiny", "task", "advisor", "designer"].map((r) => [r, { weights: null }]));
+  await runInTempDir(dir, () => runUpdater("manual", fakeDeps(MODELS, { roles: { ...optOut, smol: { thinking: "off" } } }), { force: true }));
+  const doc = parseYaml(readFileSync(join(dir, "config.yml"), "utf8")) as { retry: { fallbackChains: Record<string, string[]> } };
+  assert.notDeepEqual(doc.retry.fallbackChains["openrouter/org/model-a"], ["openrouter/org/model-b:off"]);
+});
+
 test("writeFallbackChains: false leaves chains untouched and prunes nothing", async () => {
   const dir = setupAgentDir(CONFIG, STATE);
   const result = await runInTempDir(dir, () => runUpdater("manual", fakeDeps(MODELS, { writeFallbackChains: false }), { force: true }));
