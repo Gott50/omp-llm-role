@@ -134,6 +134,18 @@ test("a kept role's stale chain is rewritten when the thinking pin changes (issu
   assert.ok(doc.retry.fallbackChains["openrouter/org/model-a"].every((v) => v.endsWith(":off")));
 });
 
+test("an off role's per-path chain survives a run (issue #137)", async () => {
+  // The role pins `off`; the existing chain entries are bare (the `:off` trap),
+  // so the level check must treat a bare entry as `off` and preserve the chain.
+  const config = 'modelRoles:\n  default: openrouter/org/model-a:off\nretry:\n  fallbackChains:\n    openrouter/org/model-a:\n      - "openrouter/org/model-a@r1"\n      - "flocta/org/model-a"\n';
+  const dir = setupAgentDir(config, { lastRunDay: null, managedRoles: [], roleLastSelector: {}, pluginWrittenChainKeys: ["openrouter/org/model-a"], previousModelRoles: null });
+  const optOut = Object.fromEntries(["smol", "slow", "vision", "plan", "commit", "tiny", "task", "advisor", "designer"].map((r) => [r, { weights: null }]));
+  const result = await runInTempDir(dir, () => runUpdater("manual", fakeDeps(MODELS, { roles: { ...optOut, default: { thinking: "off" } } }), { force: true }));
+  assert.equal(result.decisions[0].reason, "kept-eligible");
+  const doc = parseYaml(readFileSync(join(dir, "config.yml"), "utf8")) as { retry: { fallbackChains: Record<string, string[]> } };
+  assert.deepEqual(doc.retry.fallbackChains["openrouter/org/model-a"], ["openrouter/org/model-a@r1", "flocta/org/model-a"]);
+});
+
 test("a shared chain key is not dropped by one role's preserve (issue #137)", async () => {
   // `default` is kept with an existing chain; `smol` is a fresh pick on the same
   // model, so the key is claimed by two plans and must be written, not preserved.

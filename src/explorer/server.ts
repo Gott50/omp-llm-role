@@ -534,7 +534,13 @@ async function handleExport(req: IncomingMessage, res: ServerResponse, opts: Exp
       return sendJson(res, 200, { ok: false, errors: ["unmerged export: no config path for this scope"], backupPath: result.backupPath, roles: result.roles, lockPath: scope.lockPath, chains: null });
     }
     const { preview } = buildPreview(opts, session, scope, editedSettings, dirty);
-    const patch: ConfigPatch = { roleSelectors: {}, roleRemovals: [], chainUpserts: preview.chains, chainPrunes: preview.chainPrunes, agentDisableAdds: [], agentDisableRemoves: [] };
+    // The per-path chain key is the route-pinned selector minus its level
+    // (`openrouter/<id>@<slug>`), and omp looks the chain up by the role's
+    // selector minus its level — so the role selectors must be written too, or
+    // the chains are orphaned. Merged Export stays lock-only.
+    const roleSelectors: Record<string, string> = {};
+    for (const d of preview.decisions) roleSelectors[d.role] = d.to;
+    const patch: ConfigPatch = { roleSelectors, roleRemovals: [], chainUpserts: preview.chains, chainPrunes: preview.chainPrunes, agentDisableAdds: [], agentDisableRemoves: [] };
     let status: string;
     try {
       status = writePatch(configPath, dirname(configPath), patch).status;

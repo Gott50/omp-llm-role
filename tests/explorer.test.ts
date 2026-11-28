@@ -2226,10 +2226,12 @@ test("an unmerged Export writes the per-path chain to config.yml; a merged Expor
     const chains = unmerged.body.chains;
     assert.ok(chains !== null && typeof chains === "object" && "status" in chains);
     assert.equal(chains.status, "written");
-    const doc = parseYaml(readFileSync(configPath, "utf8")) as { retry: { fallbackChains: Record<string, string[]> } };
+    const doc = parseYaml(readFileSync(configPath, "utf8")) as { modelRoles: Record<string, string>; retry: { fallbackChains: Record<string, string[]> } };
+    // The role selector is written too, so the chain key is not orphaned.
+    assert.match(doc.modelRoles.tiny, /^openrouter\/org\/alpha@r[12]:off$/);
     const keys = Object.keys(doc.retry.fallbackChains);
     assert.equal(keys.length, 1);
-    assert.match(keys[0], /^openrouter\/org\/alpha@r[12]$/);
+    assert.equal(keys[0], doc.modelRoles.tiny.replace(/:off$/, ""));
     assert.equal(doc.retry.fallbackChains[keys[0]].length, 1);
   } finally {
     await handle.close();
