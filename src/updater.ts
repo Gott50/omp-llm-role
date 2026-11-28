@@ -684,6 +684,16 @@ export async function runUpdater(trigger: Trigger, deps: Deps, opts?: { force?: 
     }
     const plans = settings.writeFallbackChains ? decisions.map((d) => ({ role: d.role, plan: chainPlanByRole[d.role] })) : [];
     const { chainUpserts, chainPrunes } = buildChains({ plans, settings, rowById, keepKeys, writtenKeys: state.pluginWrittenChainKeys, tier });
+    // Preserve, never revert (issue #137): a role whose primary selector is
+    // unchanged keeps its existing chain. The explorer's Export can write
+    // per-path chains the updater did not choose; the updater must not clobber
+    // them. A role with no existing chain (or a changed selector) is written as
+    // today, so a fresh kept role still gets its chain.
+    for (const d of decisions) {
+      if (d.from !== d.to) continue;
+      const existing = current.chainValues[d.chainKey];
+      if (existing !== undefined && existing.length > 0) delete chainUpserts[d.chainKey];
+    }
     // The chain keys the plugin now owns: every written chain key plus the keys
     // of the roles it left untouched — the same set `buildChains` prunes against.
     const referenced = new Set<string>([...plans.map((p) => p.plan.key), ...keepKeys]);

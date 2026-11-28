@@ -403,6 +403,15 @@ delimiters); the bonus is a finite number in `[0, 1]`. A malformed value is an
 error (the run aborts, no write). `mergeSettings` writes the per-role keys as
 `roles.<name>.providerPriority` (comma-joined) and `roles.<name>.providerBonus`.
 
+**Preserve, never revert (issue #137).** The explorer's merge-providers toggle
+is session-only; the headless updater has no toggle. When a role's primary
+selector is **unchanged** (`d.from === d.to`) and the config already carries a
+non-empty chain under its chain key, the updater leaves that chain alone — it
+does not rewrite a chain it did not choose, so per-path chains written from the
+explorer's unmerged view survive a daily run. A role with no existing chain (or
+a changed selector) is written as today, so a fresh kept role still gets its
+chain. The check reads the existing chain values via `parseConfig(...).chainValues`.
+
 **The cache.** The daily provider-catalog cache is
 `cache/provider-catalog-fetched-data.json` (gitignored, not shipped) — see
 data-sources.md, *omp catalog — provider availability*.

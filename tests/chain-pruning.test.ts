@@ -94,6 +94,18 @@ test("zero-change run writes nothing and leaves no mtime trace", async () => {
   assert.equal(state.lastRunDay, "2026-09-22");
 });
 
+test("a kept role's existing chain is preserved, never reverted (issue #137)", async () => {
+  // The primary selector is unchanged (kept-eligible) and the config carries a
+  // per-path chain the updater did not choose. The updater must not clobber it.
+  const config = 'modelRoles:\n  default: openrouter/org/model-a:off\nretry:\n  fallbackChains:\n    openrouter/org/model-a:\n      - "openrouter/org/model-a@r1"\n      - "flocta/org/model-a"\n';
+  const dir = setupAgentDir(config, { lastRunDay: null, managedRoles: [], roleLastSelector: {}, pluginWrittenChainKeys: ["openrouter/org/model-a"], previousModelRoles: null });
+  const optOut = Object.fromEntries(["smol", "slow", "vision", "plan", "commit", "tiny", "task", "advisor", "designer"].map((r) => [r, { weights: null }]));
+  const result = await runInTempDir(dir, () => runUpdater("manual", fakeDeps(MODELS, { roles: optOut }), { force: true }));
+  assert.equal(result.decisions[0].reason, "kept-eligible");
+  const doc = parseYaml(readFileSync(join(dir, "config.yml"), "utf8")) as { retry: { fallbackChains: Record<string, string[]> } };
+  assert.deepEqual(doc.retry.fallbackChains["openrouter/org/model-a"], ["openrouter/org/model-a@r1", "flocta/org/model-a"]);
+});
+
 test("writeFallbackChains: false leaves chains untouched and prunes nothing", async () => {
   const dir = setupAgentDir(CONFIG, STATE);
   const result = await runInTempDir(dir, () => runUpdater("manual", fakeDeps(MODELS, { writeFallbackChains: false }), { force: true }));

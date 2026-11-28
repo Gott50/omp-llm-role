@@ -101,7 +101,7 @@ function keyHead(line: string): string {
  * collection on its own indented line (`disabledAgents:` then `    []`, `    {}`
  * for an empty mapping) — are NOT surprises: they read as the empty collection.
  */
-export function parseConfig(text: string): { modelRoles: Record<string, string>; chainKeys: string[]; disabledAgents: string[] } {
+export function parseConfig(text: string): { modelRoles: Record<string, string>; chainKeys: string[]; chainValues: Record<string, string[]>; disabledAgents: string[] } {
   const lines = text.split("\n");
   const modelRoles: Record<string, string> = {};
   const rolesIdx = findTopLevel(lines, "modelRoles");
@@ -115,12 +115,16 @@ export function parseConfig(text: string): { modelRoles: Record<string, string>;
     }
   }
   const chainKeys: string[] = [];
+  const chainValues: Record<string, string[]> = {};
   const retryIdx = findTopLevel(lines, "retry");
   if (retryIdx !== -1) {
     const fc = findFallbackChains(lines, retryIdx);
     if (fc.keyLine !== -1) {
       const fcEnd = blockEnd(lines, fc.keyLine, indentOf(lines[fc.keyLine]));
-      for (const key of Object.keys(chainEntries(lines, fc.keyLine, fcEnd))) chainKeys.push(key);
+      for (const [key, entry] of Object.entries(chainEntries(lines, fc.keyLine, fcEnd))) {
+        chainKeys.push(key);
+        chainValues[key] = entry.itemLines.map((i) => scalarValue(lines[i].trim().replace(/^-\s+/, ""))).filter((v): v is string => v !== null);
+      }
     }
   }
   const disabledAgents: string[] = [];
@@ -131,7 +135,7 @@ export function parseConfig(text: string): { modelRoles: Record<string, string>;
       if (value !== null) disabledAgents.push(value);
     }
   }
-  return { modelRoles, chainKeys, disabledAgents };
+  return { modelRoles, chainKeys, chainValues, disabledAgents };
 }
 
 function indentOf(line: string): number {

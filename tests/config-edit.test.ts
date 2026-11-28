@@ -313,7 +313,7 @@ test("a chain upsert appends inside the block, before a retry sibling key", () =
 });
 
 test("the serializer's empty spellings read as empty through parseConfig", () => {
-  assert.deepEqual(parseConfig(SERIALIZER_EMPTY), { modelRoles: {}, chainKeys: [], disabledAgents: [] });
+  assert.deepEqual(parseConfig(SERIALIZER_EMPTY), { modelRoles: {}, chainKeys: [], chainValues: {}, disabledAgents: [] });
 });
 
 test("disabledAgents: inline flow-style values stay a structural surprise", () => {
@@ -411,9 +411,11 @@ tail: true
     const expectedRoles: Record<string, string> = {};
     for (const [key, value] of Object.entries(doc.modelRoles ?? {})) if (value != null) expectedRoles[key] = String(value);
     const expectedDisabled = (doc.task?.disabledAgents ?? []).map((v) => String(v));
+    const expectedChains: Record<string, string[]> = {};
+    for (const [key, values] of Object.entries(doc.retry?.fallbackChains ?? {})) expectedChains[key] = (values as unknown[]).map((v) => String(v));
     assert.deepEqual(
       parseConfig(text),
-      { modelRoles: expectedRoles, chainKeys: Object.keys(doc.retry?.fallbackChains ?? {}), disabledAgents: expectedDisabled },
+      { modelRoles: expectedRoles, chainKeys: Object.keys(doc.retry?.fallbackChains ?? {}), chainValues: expectedChains, disabledAgents: expectedDisabled },
       `divergence on: ${JSON.stringify(text)}`,
     );
   }
