@@ -495,6 +495,30 @@ test("the unmerged preview builds per-path primaries and per-path chains (issue 
   assert.equal(merged.decisions[0].to, "openrouter/org/model-a:off");
 });
 
+test("a free-tier model's chain key keeps :free (issue #137)", () => {
+  const models = [makeModel("model-a", 90, 1, 100)];
+  const catalog = makeCatalog(["model-a:free"]);
+  const settings = resolved(onlyDefault());
+  // A bare role writes no level, so the selector ends in `:free` — the key must
+  // not strip it.
+  settings.roles.default.thinking = undefined;
+  const p = previewSelection({
+    settings,
+    rank: { models, fetchedAt: "2026-09-22T00:00:00.000Z", source: "test", orMatched: 1, orPriced: 1 },
+    eligible: filterCatalog(catalog, "free"),
+    catalog,
+    availability: NO_FILTER_AVAILABILITY,
+    currentSelectors: {},
+    state: { managedRoles: [], pluginWrittenChainKeys: [], managedDisabledAgents: [] },
+    agentPins: [],
+    raw: onlyDefault(),
+    tier: "free",
+    mergeProviders: false,
+  });
+  assert.equal(p.decisions[0].to, "openrouter/org/model-a:free");
+  assert.equal(p.decisions[0].chainKey, "openrouter/org/model-a:free");
+});
+
 test("the unmerged chain is bounded by fallbackChainDepth (issue #137)", () => {
   const models = [routed("model-a", 90, 1, 100, ["r1", "r2", "r3", "r4"])];
   const catalog = makeCatalog(["model-a"]);
