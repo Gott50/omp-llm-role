@@ -2212,7 +2212,14 @@ async function onExport() {
       renderRoles();
       renderEditor();
     } else {
-      state.exportMessage = "export failed: " + (res.error || (res.errors || []).join("; "));
+      const errs = res.error || (res.errors || []).join("; ");
+      // A chain-write failure after the lock write is a partial success: say so
+      // rather than a flat "export failed" (issue #137).
+      if (res.backupPath) {
+        state.exportMessage = "lock written (" + (res.lockPath || state.lockPath) + ") but chain write failed" + (res.chains ? " (" + res.chains.status + ")" : "") + ": " + errs;
+      } else {
+        state.exportMessage = "export failed: " + errs;
+      }
     }
   } catch (err) {
     state.exportMessage = "export failed: " + err.message;

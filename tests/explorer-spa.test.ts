@@ -71,6 +71,12 @@ test("an unmerged row shows its path as a sub-label and the bounded view notes t
   assert.match(app, /modelId, path, settings: state\.settingsEdited/);
 });
 
+test("the SPA reports a chain-write failure as a partial success (issue #137)", () => {
+  assert.match(app, /if \(res\.backupPath\) \{/);
+  assert.match(app, /"lock written \(" \+ \(res\.lockPath \|\| state\.lockPath\) \+ "\) but chain write failed"/);
+  assert.match(app, /\(res\.chains \? " \(" \+ res\.chains\.status \+ "\)" : ""\)/);
+});
+
 test("the provider tooltip explains the preference term in the active mode", () => {
   // The mode comes from the rank payload's selection block, not a client guess.
   assert.match(app, /const mode = state\.selection\?\.mode/);
