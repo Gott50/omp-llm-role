@@ -149,7 +149,13 @@ path, plus `marketplace update` + `upgrade` to a bumped catalog version), and
   200-line merged ranking — run from a copy outside `node_modules`, because
   Node 26 refuses type-stripping for a `.ts` entry under `node_modules`
   (`ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`); the plugin's own runtime is
-  unaffected (omp loads it).
+  unaffected (omp loads it). The installed updater dry run
+  (`runUpdater(…, { dryRun: true })` with `providerPriority: ["flocta"]`) picked
+  flocta for `default`/`slow`/`plan`/`task` at their pin levels
+  (medium/high/medium/medium) and kept OpenRouter for the rest — no role's
+  effective level was lowered — and the installed explorer booted and served
+  `POST /api/merge {merge:false}` (200, `mergeProviders: false`; `default` 122
+  merged rows vs 664 unmerged, each row carrying `thinking`).
 - **1.7.0 published by CD 2026-11-27** (run 46037913504, tag push): the guard
   and the npm floor passed, `npm publish` completed over OIDC trusted publishing
   with a provenance attestation (transparency log
