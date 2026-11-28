@@ -116,6 +116,19 @@ path, plus `marketplace update` + `upgrade` to a bumped catalog version), and
 
 ## Status
 
+- **1.8.0 published by CD 2026-11-28** (run 46197994523, tag push): the guard
+  and the npm floor passed, `npm publish` completed over OIDC trusted publishing
+  with a provenance attestation (transparency log
+  `https://search.sigstore.dev/?logIndex=4165940564`), and the GitHub Release was
+  created with the 1.8.0 CHANGELOG section as its body
+  (`https://github.com/Gott50/omp-llm-role/releases/tag/v1.8.0`). Verified:
+  `dist-tags.latest` = `1.8.0`, npm's `gitHead` = `c20291e` (the tag's commit),
+  and the npm tarball is 65 files / 453.4 kB. The cut (`c20291e`, tagged
+  `v1.8.0`) bumped the four lockstep fields, renamed `## [Unreleased]` to
+  `## [1.8.0] - 2026-11-28`, and regenerated the report from the daily caches
+  (456 models, matched 151/456, priced 150). The release carries the
+  provider-aware ranking (issues #135–#137), merged to `main` before the cut
+  (`f77bd24`, a separate push from the cut's own `f504755..c20291e`).
 - **1.7.0 published by CD 2026-11-27** (run 46037913504, tag push): the guard
   and the npm floor passed, `npm publish` completed over OIDC trusted publishing
   with a provenance attestation (transparency log
@@ -349,7 +362,7 @@ path, plus `marketplace update` + `upgrade` to a bumped catalog version), and
 - **Stray registry placeholder.** The registry also carries a `0.0.0-stage`
   version ("Temporary package placeholder for staged publishing", 334 B,
   published 2026-10-03). It is not from this tree and does not affect installs
-  (`latest` is `1.7.0`).
-- **Next release: one minor owed.** `## [Unreleased]` holds the provider-aware
-  ranking entries (#135–#137); the number comes from the Unreleased scope, not
-  from the open issues.
+  (`latest` is `1.8.0`).
+- **Next release: none owed.** `## [Unreleased]` is empty — the 1.8.0 cut moved
+  its entries under `## [1.8.0] - 2026-11-28`; the number comes from the
+  Unreleased scope, not from the open issues.
