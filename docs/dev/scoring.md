@@ -351,10 +351,13 @@ in `rankRole`, the selection in `src/selection.ts`.
   plus `(catalog advertises no thinking levels — fix the provider's models.yml)`
   for an empty list). Measured on the 2026-11-28 cache with
   `providerPriority: ["flocta"]`: 38/143 eligible models would degrade for the
-  medium/high roles (all worse) and 29/83 (vision) / 34/100 (designer) for the
-  image roles; after the gate, flocta serves only the `off` roles (39 models
-  each) and the one non-thinking model per medium role — 253 would-degrade
-  models become 122 flocta-served, none degraded.
+  medium/high roles (all worse). For the image roles the thinking gate is the
+  **binding** gate for 25/83 (vision) and 29/100 (designer) — flocta offers 29
+  and 34 of the image-eligible models, but the image gate already drops the rest
+  (flocta's rows are text-only), so those are not thinking-gate degradations.
+  After the gate, flocta serves only the `off` roles (39 models each) and the
+  one non-thinking model per medium role — 253 would-degrade models (244 where
+  the thinking gate is binding) become 122 flocta-served, none degraded.
 - **The effective provider.** `effectiveProvider` is the first provider in the
   order that offers the model, else `openrouter`. A model offered by no listed
   provider stays in the OpenRouter pool and is selectable as today.

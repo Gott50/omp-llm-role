@@ -404,13 +404,20 @@ error (the run aborts, no write). `mergeSettings` writes the per-role keys as
 `roles.<name>.providerPriority` (comma-joined) and `roles.<name>.providerBonus`.
 
 **Preserve, never revert (issue #137).** The explorer's merge-providers toggle
-is session-only; the headless updater has no toggle. When a role's primary
-selector is **unchanged** (`d.from === d.to`) and the config already carries a
-non-empty chain under its chain key, the updater leaves that chain alone — it
-does not rewrite a chain it did not choose, so per-path chains written from the
-explorer's unmerged view survive a daily run. A role with no existing chain (or
+is session-only; the headless updater has no toggle. When a role's decision is
+**kept** (`kept-eligible` / `kept-margin` — the reason, not `from === to`: `from`
+is the raw config selector, a bare `openrouter/org/kept`, while `to` is the
+normalized `openrouter/org/kept:off`) and the config already carries a non-empty
+chain under its chain key, the updater leaves that chain alone — it does not
+rewrite a chain it did not choose, so per-path chains written from the
+explorer's unmerged view survive a daily run. Two guards keep the rule honest:
+every existing entry's level must equal the level the current def assigns to
+that entry's model (a thinking-pin change rewrites a stale chain; an unknown
+model rewrites), and the key must not be claimed by another role's plan (a
+shared key belongs to the other role's chain). A role with no existing chain (or
 a changed selector) is written as today, so a fresh kept role still gets its
-chain. The check reads the existing chain values via `parseConfig(...).chainValues`.
+chain. The check reads the existing chain values via
+`parseConfig(...).chainValues`.
 
 **The cache.** The daily provider-catalog cache is
 `cache/provider-catalog-fetched-data.json` (gitignored, not shipped) — see
