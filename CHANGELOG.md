@@ -8,6 +8,8 @@ Entry and version-bump policy: [`docs/dev/releasing.md`](docs/dev/releasing.md).
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-11-28
+
 ### Added
 
 - **The explorer's merge-providers toggle** — a session-only checkbox beside
@@ -986,7 +988,8 @@ install routes verified end-to-end).
   showed it disabled again until the server restarted. Every request now
   re-reads the lock file (`getState()`), so a reload reflects the Export.
 
-[Unreleased]: https://github.com/Gott50/omp-llm-role/compare/v1.7.0...HEAD
+[Unreleased]: https://github.com/Gott50/omp-llm-role/compare/v1.8.0...HEAD
+[1.8.0]: https://github.com/Gott50/omp-llm-role/releases/tag/v1.8.0
 [1.7.0]: https://github.com/Gott50/omp-llm-role/releases/tag/v1.7.0
 [1.6.0]: https://github.com/Gott50/omp-llm-role/releases/tag/v1.6.0
 [1.5.0]: https://github.com/Gott50/omp-llm-role/releases/tag/v1.5.0
