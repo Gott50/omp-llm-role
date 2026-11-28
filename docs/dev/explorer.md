@@ -99,8 +99,9 @@ Endpoints:
 | `GET /api/bootstrap` | — | `bootstrapPayload(opts, activeScope)` |
 | `POST /api/scope` | `{scope}` | switch the active scope, then the bootstrap payload (404 unknown id, 409 non-present) |
 | `POST /api/pool` | `{mode}` | switch the ranked pool (`"raw"` \| `"as-written"`), then the bootstrap payload (400 on any other mode) |
-| `POST /api/rank` | `{role, def, settings?}` | `{eligible, lambda, derivedLambda, selection, rows, errors}` — each row carries the display-only `perTask`, the `excludedByBar` flag, and the provider fields (`provider`, `priceSource`, `providerBonus`) |
-| `POST /api/explain` | `{role, def, modelId, settings?}` | `explainModel(...)` spread + `leaderFlip` + `thinkingLevels` + `errors` — the explanation carries `provider`, `priceSource`, `providerBonus`, `providerLine` and `providerPreferenceLine` |
+| `POST /api/merge` | `{merge}` | switch the merge-providers toggle (`true` = one row per model, `false` = one row per serving path), then the bootstrap payload (400 on a non-boolean) |
+| `POST /api/rank` | `{role, def, settings?}` | `{eligible, lambda, derivedLambda, selection, rows, errors}` — each row carries the display-only `perTask`, the `excludedByBar` flag, and the provider fields (`provider`, `priceSource`, `providerBonus`, `providerDelta`) |
+| `POST /api/explain` | `{role, def, modelId, settings?}` | `explainModel(...)` spread + `leaderFlip` + `thinkingLevels` + `errors` — the explanation carries `provider`, `priceSource`, `providerBonus`, `providerLine`, `providerPreferenceLine`, `providerDelta` and `providerSkips` |
 | `POST /api/preview` | `{settings?, roles}` | `{preview, errors}` — the `SelectionPreview` the updater would write (read-only, probe-optimistic) |
 | `POST /api/export` | `{roles, settings?}` | `{ok:true, backupPath, roles, lockPath}` or `{ok:false, errors}` |
 | `POST /api/refresh` | — | `await opts.refresh()` (re-ranks and re-derives the availability overlay) then the bootstrap payload |
@@ -132,6 +133,54 @@ Endpoints:
   narrow `selection`/`qualityFloor` block below). The as-written pool keeps a
   model that only a prioritized provider offers (the provider gate is the
   catalog membership, not the OpenRouter tier gate).
+- **The provider price delta (issue #136).** The honest `value = q − λ·priceEff`
+  is unchanged; the explorer only **explains** the rank the provider basis
+  produces. Each rank row carries `providerDelta` — `−λ·(priceEff −
+  openRouterPriceEff)`, the value the model would have on the OpenRouter blend
+  minus its value on the effective provider — and the provider cell renders it
+  compactly (`flocta·ref Δ−0.012`). The explain view carries the structured
+  `providerDelta` (`{providerPrice, openRouterPrice, valueDelta}`) and renders
+  `provider delta: flocta reference 0.525 vs OpenRouter 0.225 → value −0.012`.
+  Both are `null` when the effective provider is `openrouter` or either price is
+  missing, so the gateway rows are byte-identical to before.
+- **The merge-providers toggle (issue #137).** A session-only checkbox beside
+  `hide key-blocked` (default on = today's one-row-per-model view; no lock-file
+  setting). The server holds it as session state (like the pool mode) and
+  `POST /api/merge` switches it. Unchecked, `POST /api/rank` returns
+  `rankPathRows` — one row per (model, serving path): each gate-passing
+  OpenRouter route slug (`openrouter@<slug>`) and each non-OpenRouter provider
+  offer in the role's narrowed order. `q` is recomputed per path from that
+  path's throughput (the route's p50, or the OpenRouter blend for a provider
+  path / a route with no p50), so the same model on two paths can have different
+  `q` and `value`; there is **no dedup**. The sort is `value` desc, then
+  `priceEff` asc, then model id asc, then path id asc. Each row carries `path`,
+  `routeSlug` and `mergedValue` (the merged row's value for the same model, for
+  the explain panel's delta). The SPA shows the path as a sub-label under the
+  model name and, above ~2000 rows, keeps the top 5 paths per model with a
+  `showing N of M` note. The merged view (`rankRole`) is unchanged — one row per
+  model, effective provider, blended OpenRouter price, model-level `q`.
+  **Preview and Export follow the toggle:** `POST /api/preview` passes the
+  session's `mergeProviders` to `previewSelection`, so unmerged builds per-path
+  primaries (the top path's own selector, its `@<slug>` being the path) and
+  per-path chains (the next `fallbackChainDepth` other paths as failovers, in
+  rank order). `POST /api/export` writes the lock file as today, and — when
+  unmerged — also writes the per-path **role selectors and chains** into the
+  active scope's `config.yml` through the updater's own
+  `writePatch`/`patchConfig` path (`ExplorerOpts.getConfigPath`; the lock dir is
+  `dirname(configPath)`, so a project scope locks its own dir). The role
+  selectors are written because the chain key is the route-pinned selector minus
+  its level (`openrouter/<id>@<slug>`) and omp looks the chain up by the role's
+  selector minus its level — chains alone would be orphaned. The response
+  carries `chains: {status}`; a chain-write conflict, lock or refusal is
+  reported as `ok: false`, never as success. Merged Export stays lock-file-only.
+  The updater then preserves a kept role's chain (writes-and-state.md,
+  *Preserve, never revert*).
+- **The thinking gate (issue #135).** The explain view carries `providerSkips`,
+  one line per non-OpenRouter provider the thinking gate skipped
+  (`provider skipped: flocta would run off instead of medium (catalog advertises
+  no thinking levels — fix the provider's models.yml)`). Empty when no provider
+  was skipped. The rank table's `thinking` column already shows the effective
+  (clamped) level of the provider that actually serves the row.
 
 - `bootstrapPayload` ships `roles` (resolved), `defaults` (`DEFAULT_ROLES`),
   `universe` (kind/enabled/locked + effective def per known role), `metrics`

@@ -10,6 +10,22 @@ Entry and version-bump policy: [`docs/dev/releasing.md`](docs/dev/releasing.md).
 
 ### Added
 
+- **The explorer's merge-providers toggle** — a session-only checkbox beside
+  `hide key-blocked` (default on = today's one-row-per-model view). Unchecked,
+  every serving path — each OpenRouter route slug and each prioritized provider
+  offer — is its own row with its own price, throughput, q and value; duplicate
+  model names are allowed and the path is shown under the name. Above ~2000 rows
+  the table keeps the top 5 paths per model and notes the truncation. The
+  Preview panel follows the toggle (per-path primaries and per-path chains), and
+  an unmerged Export also writes those chains into the scope's `config.yml`
+  (through the updater's own patch path); the headless updater preserves a kept
+  role's existing chain rather than reverting it. (issue #137)
+- **The explorer explains the provider price delta** — a non-OpenRouter
+  effective provider's rank table cell carries the honest value delta vs the
+  OpenRouter blend (`Δ−0.012`), and the explain panel shows the two prices and
+  the delta (`provider delta: flocta reference 0.525 vs OpenRouter 0.225 → value
+  −0.012`). The math is unchanged (`value = q − λ·priceEff`); the delta only
+  explains the rank. (issue #136)
 - **The explorer shows the effective thinking level** — the model table gains a
   `thinking` column carrying the level each row is actually priced at (the
   role's pin clamped to the model's advertised range), and the explain panel
@@ -18,6 +34,15 @@ Entry and version-bump policy: [`docs/dev/releasing.md`](docs/dev/releasing.md).
 
 ### Changed
 
+- **A prioritized provider never silently lowers a role's thinking level** — a
+  non-OpenRouter provider whose own catalog row would run the role at a level
+  strictly below the model's OpenRouter level is skipped for that role (the
+  model falls to the next capable provider, usually OpenRouter). An empty
+  `thinking: []` clamps to `off`, so a provider with no advertised levels is
+  skipped for every thinking role and kept for `off` roles. The explorer's
+  explain panel names each skipped provider. A non-OpenRouter selector whose
+  effective level is `off` and whose row does not advertise `off` is written
+  **bare** (no `:off`), so omp emits no reasoning parameter. (issue #135)
 - **Every role is pinned to a concrete thinking level** — `auto` is removed from
   the role vocabulary (it is a meta level omp decides per turn, so it cannot be
   pinned). The shipped `auto` roles (`default`, `vision`, `plan`, `task`,

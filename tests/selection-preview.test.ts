@@ -106,6 +106,7 @@ type PreviewOpts = {
   state?: { managedRoles: readonly string[]; pluginWrittenChainKeys: readonly string[]; managedDisabledAgents: readonly string[] };
   agentPins?: readonly AgentPin[];
   tier?: Tier;
+  mergeProviders?: boolean;
 };
 
 /** `previewSelection` on a fixture, with the scope-side inputs defaulted. */
@@ -125,6 +126,7 @@ function preview(raw: Record<string, unknown>, opts: PreviewOpts = {}): Selectio
     agentPins: opts.agentPins ?? [],
     raw,
     tier: opts.tier,
+    mergeProviders: opts.mergeProviders,
   });
 }
 
@@ -446,7 +448,7 @@ test("a provider priority resolves the candidate on its effective provider", () 
   const catalog = [...makeCatalog(["model-a", "model-b"]), ...providerCatalog("flocta", ["model-a"])];
   enrichCatalogData(models, catalog);
   const p = preview(onlyDefault({ providerPriority: "flocta" }), { models, catalog });
-  assert.equal(p.decisions[0].to, "flocta/org/model-a:off");
+  assert.equal(p.decisions[0].to, "flocta/org/model-a");
   assert.equal(p.decisions[0].chainKey, "flocta/org/model-a");
   // The chain's primary cross-provider entry is the OpenRouter wildcard (the
   // OpenRouter catalog id equals the chosen provider's), then the fallback.
@@ -473,8 +475,56 @@ test("a non-OpenRouter candidate is not pruned by the OpenRouter keyed set", () 
   enrichCatalogData(models, catalog);
   const p = preview(onlyDefault({ providerPriority: "flocta" }), { models, catalog, availability: availability(["model-a"], ["model-b"]) });
   assert.equal(p.decisions.length, 1);
-  assert.equal(p.decisions[0].to, "flocta/org/model-a:off");
+  assert.equal(p.decisions[0].to, "flocta/org/model-a");
   assert.equal(p.decisions[0].keyBlockedCount, 0);
+});
+
+test("the unmerged preview builds per-path primaries and per-path chains (issue #137)", () => {
+  const models = [routed("model-a", 90, 1, 100, ["r1", "r2"])];
+  const catalog = makeCatalog(["model-a"]);
+  const p = preview(onlyDefault(), { models, catalog, mergeProviders: false });
+  assert.equal(p.decisions.length, 1);
+  assert.match(p.decisions[0].to, /^openrouter\/org\/model-a@r[12]:off$/);
+  const key = p.decisions[0].chainKey;
+  assert.ok(p.chains[key], `no chain for ${key}`);
+  assert.equal(p.chains[key].length, 1);
+  assert.match(p.chains[key][0], /^openrouter\/org\/model-a@r[12]:off$/);
+  assert.notEqual(p.chains[key][0], p.decisions[0].to);
+  // The merged view is unchanged: one row per model, no path pin.
+  const merged = preview(onlyDefault(), { models, catalog });
+  assert.equal(merged.decisions[0].to, "openrouter/org/model-a:off");
+});
+
+test("a free-tier model's chain key keeps :free (issue #137)", () => {
+  const models = [makeModel("model-a", 90, 1, 100)];
+  const catalog = makeCatalog(["model-a:free"]);
+  const settings = resolved(onlyDefault());
+  // A bare role writes no level, so the selector ends in `:free` — the key must
+  // not strip it.
+  settings.roles.default.thinking = undefined;
+  const p = previewSelection({
+    settings,
+    rank: { models, fetchedAt: "2026-09-22T00:00:00.000Z", source: "test", orMatched: 1, orPriced: 1 },
+    eligible: filterCatalog(catalog, "free"),
+    catalog,
+    availability: NO_FILTER_AVAILABILITY,
+    currentSelectors: {},
+    state: { managedRoles: [], pluginWrittenChainKeys: [], managedDisabledAgents: [] },
+    agentPins: [],
+    raw: onlyDefault(),
+    tier: "free",
+    mergeProviders: false,
+  });
+  assert.equal(p.decisions[0].to, "openrouter/org/model-a:free");
+  assert.equal(p.decisions[0].chainKey, "openrouter/org/model-a:free");
+});
+
+test("the unmerged chain is bounded by fallbackChainDepth (issue #137)", () => {
+  const models = [routed("model-a", 90, 1, 100, ["r1", "r2", "r3", "r4"])];
+  const catalog = makeCatalog(["model-a"]);
+  const p = preview(onlyDefault({ fallbackChainDepth: 2 }), { models, catalog, mergeProviders: false });
+  const key = p.decisions[0].chainKey;
+  assert.equal(p.chains[key].length, 2);
 });
 
 // Spec #116: the preview and the run share the provider-priority decision, so
@@ -493,7 +543,7 @@ test("agreement: the preview matches a real dry run under a provider priority", 
     },
   });
   assertAgrees(result, preview);
-  assert.equal(preview.decisions[0].to, "flocta/org/model-a:off");
+  assert.equal(preview.decisions[0].to, "flocta/org/model-a");
   // The chosen model on OpenRouter first (the wildcard keeps the model id),
   // then the next-best models in value order.
   assert.deepEqual(preview.chains["flocta/org/model-a"], [
@@ -547,7 +597,7 @@ test("agreement: a provider bonus promotes a lower-value model and bestValue fol
   // The bonus flips the effective leader: model-b's honest value is lower.
   assert.ok(modelB.value < modelA.value);
   assert.ok(modelB.value + (modelB.providerBonus ?? 0) > modelA.value + (modelA.providerBonus ?? 0));
-  assert.equal(result.decisions[0].to, "flocta/org/model-b:off");
+  assert.equal(result.decisions[0].to, "flocta/org/model-b");
   assert.equal(result.decisions[0].bestValue, modelB.value);
   assert.equal(preview.decisions[0].bestValue, modelB.value);
 });
@@ -570,7 +620,7 @@ test("agreement: a key-blocked OpenRouter incumbent is adopted away from, not ke
   });
   assertAgrees(result, preview);
   assert.equal(result.decisions[0].reason, "adopted");
-  assert.equal(result.decisions[0].to, "flocta/org/x:off");
+  assert.equal(result.decisions[0].to, "flocta/org/x");
   assert.equal(preview.decisions[0].reason, "adopted");
-  assert.equal(preview.decisions[0].to, "flocta/org/x:off");
+  assert.equal(preview.decisions[0].to, "flocta/org/x");
 });

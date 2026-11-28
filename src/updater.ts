@@ -15,7 +15,8 @@
 
 import { readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { autoPinApplies, computeRankings, endpointFilterDrops, loadRankData, providerPinDrops, rankedRoutes, type RankData } from "./engine.ts";
+import { autoPinApplies, computeRankings, effectiveThinkingLevel, endpointFilterDrops, loadRankData, providerPinDrops, rankedRoutes, type Model, type RankData, type RoleDef } from "./engine.ts";
+import { providerOf } from "./provider-priority.ts";
 import { currentRankingId, enrichCatalogData, fetchAllowedProviders, fetchKeyAvailability, fetchKeyMeta, filterCatalog, probeModel, probeRoute, pruneRoutesToAllowed, resolveProviderVariant, splitThinkingSuffix, tierGate, type CatalogEntry, type KeyAvailability, type KeyMeta, type ProbeVerdict } from "./availability.ts";
 import { getProviderCatalog, providerCatalogCachePath, providerDiscovery, readProviderCatalogCache, refreshProviderCatalog, writeProviderCatalogCache, type ProviderRefresh } from "./provider-catalog.ts";
 import { ConfigEditError, parseConfig, patchConfig, writeConfigAtomic, type ConfigPatch } from "./config-edit.ts";
@@ -161,7 +162,7 @@ const CONFLICT_ABORT = `omp-llm-role: config.yml kept changing underneath (${CON
  * retries. `before` is the pre-write text when a write landed. `patchConfig`
  * throws ConfigEditError (caller aborts) on a structural surprise.
  */
-function writePatch(configPath: string, dir: string, patch: ConfigPatch): { status: "written" | "noop" | "conflict" | "locked"; before: string | null } {
+export function writePatch(configPath: string, dir: string, patch: ConfigPatch): { status: "written" | "noop" | "conflict" | "locked"; before: string | null } {
   if (!acquireLock(dir)) return { status: "locked", before: null };
   try {
     for (let attempt = 0; attempt < CONFLICT_RETRIES; attempt++) {
@@ -247,6 +248,30 @@ async function providerMergedCatalog(prioritized: readonly string[], today: stri
   // other provider's session rows stay.
   const fresh = new Set(Object.keys(cached));
   return [...catalog.filter((c) => !fresh.has(c.provider)), ...Object.values(cached).flat()];
+}
+
+/** True when every existing chain entry's level matches the level the current
+ * def assigns to that entry's model (issue #137). An unknown model or a
+ * differing level is false, so a stale chain (e.g. after a thinking-pin change)
+ * is rewritten rather than frozen. */
+function chainLevelsCurrent(existing: readonly string[], def: RoleDef, models: readonly Model[], providers: ReadonlySet<string>): boolean {
+  for (const entry of existing) {
+    const { base, level } = splitThinkingSuffix(entry);
+    const provider = providerOf(base);
+    const model = models.find((m) => m.id === currentRankingId(base, providers));
+    if (model === undefined) return false;
+    const levels = provider === "openrouter" ? model.thinkingLevels : model.providerOffers?.[provider]?.thinking;
+    // A bare entry (no `:level`) means "no reasoning parameter", i.e. `off` for
+    // a non-thinking model — the same level the plugin writes bare.
+    const actual = level ?? "off";
+    if (def.thinking === undefined) {
+      // A bare role writes no level; a leveled entry is stale.
+      if (level !== null) return false;
+      continue;
+    }
+    if (effectiveThinkingLevel(def.thinking, levels, model.thinking) !== actual) return false;
+  }
+  return true;
 }
 
 export async function runUpdater(trigger: Trigger, deps: Deps, opts?: { force?: boolean; dryRun?: boolean; switchMargin?: number }): Promise<RunResult> {
@@ -684,6 +709,32 @@ export async function runUpdater(trigger: Trigger, deps: Deps, opts?: { force?: 
     }
     const plans = settings.writeFallbackChains ? decisions.map((d) => ({ role: d.role, plan: chainPlanByRole[d.role] })) : [];
     const { chainUpserts, chainPrunes } = buildChains({ plans, settings, rowById, keepKeys, writtenKeys: state.pluginWrittenChainKeys, tier });
+    // Preserve, never revert (issue #137): a role whose primary selector is
+    // unchanged keeps its existing chain. The explorer's Export can write
+    // per-path chains the updater did not choose; the updater must not clobber
+    // them. A role with no existing chain (or a changed selector) is written as
+    // today, so a fresh kept role still gets its chain.
+    //
+    // "Unchanged" is the decision reason, not `from === to`: `from` is the raw
+    // config selector (a bare `openrouter/org/kept`) while `to` is the
+    // normalized one (`openrouter/org/kept:off`), so a kept role whose line is
+    // bare would otherwise trip a string compare and lose its chain.
+    //
+    // The chain is preserved only when its entries' levels are still current
+    // (a thinking-pin change rewrites a stale chain) and no other role's plan
+    // claims the same key (a shared key belongs to the other role's chain).
+    const claims: Record<string, number> = {};
+    for (const p of plans) claims[p.plan.key] = (claims[p.plan.key] ?? 0) + 1;
+    const providers = new Set(mergedCatalog.map((c) => c.provider));
+    for (const d of decisions) {
+      if (d.reason !== "kept-eligible" && d.reason !== "kept-margin") continue;
+      if ((claims[d.chainKey] ?? 0) > 1) continue;
+      const existing = current.chainValues[d.chainKey];
+      if (existing === undefined || existing.length === 0) continue;
+      const def = settings.roles[d.role];
+      if (def === undefined || !chainLevelsCurrent(existing, def, rank.models, providers)) continue;
+      delete chainUpserts[d.chainKey];
+    }
     // The chain keys the plugin now owns: every written chain key plus the keys
     // of the roles it left untouched — the same set `buildChains` prunes against.
     const referenced = new Set<string>([...plans.map((p) => p.plan.key), ...keepKeys]);

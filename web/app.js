@@ -35,6 +35,9 @@ const state = {
   // token profile the per-task price falls back to (null = unset). Both come
   // from the bootstrap payload, so a refresh keeps them.
   poolMode: "raw",
+  // The merge-providers toggle (issue #137): true = one row per model (today),
+  // false = one row per serving path. Session state, from the bootstrap payload.
+  mergeProviders: true,
   tokenProfile: null,
   features: {},
   featureRegistry: [],
@@ -341,6 +344,7 @@ const TIPS = {
   availability: "Whether your OpenRouter key can run each model, from the keyed catalog. Enable OpenRouter → Settings → \"Filter the model catalog for API keys\" so the keyed catalog is a per-model allowlist; otherwise every mark reads unknown.",
   key: "Key usability: usable = your OpenRouter key can run this model (in the keyed catalog); blocked = the public catalog has it but your key cannot; unknown = the keyed catalog is inactive or the model is in neither catalog.",
   hideBlocked: "Drop rows your OpenRouter key cannot run (key = blocked). Applied after the text filter and the top-n slice.",
+  mergeProviders: "Merge providers: on = one row per model (the effective provider, the blended OpenRouter price, the model-level q — today's view). Off = one row per serving path (each OpenRouter route slug and each prioritized provider offer), each with its own price, throughput, q and value; duplicate model names are allowed and the path is shown under the name. Session-only; Preview and Export follow it.",
   lock: "Plugin settings lock file that Export writes to (the active scope's lock file).",
   scope: "Role-config source: the user-level scope, or a project where /project-roles was used. Switching re-reads that scope's roles and universe from disk and points Export at its lock file. A project whose lock file is gone is unavailable.",
   pool: "Ranked pool. raw = the full cached dataset (account-agnostic), key-blocked models included with their key verdicts. as-written = the pool the updater ranks on: the catalog/tier gate, the allowed-providers whitelist prune, and the keyed-catalog prune — key-blocked models are dropped here, so switch to raw to see them and their verdicts. It is not the written selector: hysteresis can keep a different model than this pool's leader, and Export always writes the authored role. Best-effort: a failed whitelist fetch degrades to the raw pool.",
@@ -862,13 +866,20 @@ function fmtBonus(value) {
   return Number(value.toFixed(3));
 }
 
+/** A signed value delta, trimmed to 3 decimals: `+0.012` / `−0.012`. */
+function fmtDelta(value) {
+  return (value >= 0 ? "+" : "−") + Math.abs(value).toFixed(3);
+}
+
 /** The provider cell's text: the effective provider, the price-source marker,
- * and the soft preference term when non-zero (spec #116). A zero bonus renders
- * exactly as before. */
+ * the soft preference term when non-zero (spec #116), and the honest value
+ * delta vs the OpenRouter blend when the effective provider is not the gateway
+ * (issue #136). A zero bonus and a gateway provider render exactly as before. */
 function providerCellText(row) {
   const mark = PRICE_SOURCE_MARK[row.priceSource] || "";
   const bonus = row.providerBonus > 0 ? " +" + fmtBonus(row.providerBonus) : "";
-  return row.provider + mark + bonus;
+  const delta = row.providerDelta != null ? " Δ" + fmtDelta(row.providerDelta) : "";
+  return row.provider + mark + bonus + delta;
 }
 
 /** The provider column's tooltip: the effective provider, what the price basis
@@ -888,6 +899,9 @@ function providerTip(row) {
       ? "the provider preference is a price-fraction discount on the bar-clearing order"
       : "the provider preference is a value-unit nudge applied in the selection comparison only (never in the honest value)";
     text += " · +" + fmtBonus(row.providerBonus) + " — " + term;
+  }
+  if (row.providerDelta != null) {
+    text += " · Δ" + fmtDelta(row.providerDelta) + " — the honest value delta of this provider's price basis vs the OpenRouter blend (value = q − λ·priceEff; the math is unchanged)";
   }
   return text;
 }
@@ -916,7 +930,26 @@ function renderTable() {
   const tbody = el("tbody");
   const filter = state.filter.toLowerCase();
   let rows = state.rows;
-  if (filter) rows = rows.filter((r) => (r.name + " " + r.org + " " + r.id).toLowerCase().includes(filter));
+  if (filter) rows = rows.filter((r) => (r.name + " " + r.org + " " + r.id + " " + (r.path || "")).toLowerCase().includes(filter));
+  // Bounded view (issue #137): an unmerged role can reach ~1000 rows; above
+  // ~2000 keep the top 5 paths per model and note the truncation, so the page
+  // stays responsive.
+  const BOUND = 2000;
+  const PER_MODEL = 5;
+  let bounded = false;
+  if (rows.length > BOUND) {
+    const seen = new Map();
+    const kept = [];
+    for (const r of rows) {
+      const n = seen.get(r.id) || 0;
+      if (n < PER_MODEL) {
+        kept.push(r);
+        seen.set(r.id, n + 1);
+      }
+    }
+    bounded = true;
+    rows = kept;
+  }
   if (state.topn !== "all") rows = rows.slice(0, Number(state.topn));
   // Order: text filter → top-n slice → hide-blocked drop. The drop runs last so
   // the top-n count is the ranking's own prefix, not a post-filter count.
@@ -925,16 +958,22 @@ function renderTable() {
     // Row marks: `selected` is the clicked row, `pick` the selection rule's
     // prospective model, `excluded` a candidate the bar dropped. The pick is
     // never re-derived here — it is the server's `selection.pick`.
+    const rowKey = r.path ? r.id + "\u0000" + r.path : r.id;
     const classes = ["row"];
-    if (r.id === state.selectedId) classes.push("selected");
+    if (rowKey === state.selectedId) classes.push("selected");
     if (state.selection && r.id === state.selection.pick) classes.push("pick");
     if (r.excludedByBar === true) classes.push("excluded");
+    // An unmerged row carries its serving path as a sub-label under the model
+    // name (duplicate model names are allowed).
+    const modelCell = r.path
+      ? el("td", { class: "model" }, [el("span", { text: r.name }), el("span", { class: "path-sub", text: r.path })])
+      : el("td", { class: "model", text: r.name });
     tbody.append(
-      el("tr", { class: classes.join(" "), onclick: () => selectModel(r.id) }, [
+      el("tr", { class: classes.join(" "), onclick: () => selectModel(rowKey) }, [
         el("td", { class: "num", text: String(r.rank) }),
         el("td", { class: "delta " + deltaClass(r.delta), text: deltaText(r.delta) }),
         el("td", { class: "star", text: r.frontier ? "★" : "" }),
-        el("td", { class: "model", text: r.name }),
+        modelCell,
         el("td", { class: "org", text: r.org }),
         el("td", { class: "provider", "data-tip": providerTip(r), text: providerCellText(r) }),
         el("td", { class: "thinking", "data-tip": TIPS.thinking, text: r.thinking }),
@@ -949,6 +988,11 @@ function renderTable() {
     );
   }
   table.append(tbody);
+  const wrap = document.getElementById("table-wrap");
+  if (wrap) {
+    for (const old of wrap.querySelectorAll(".bounded-note")) old.remove();
+    if (bounded) wrap.append(el("div", { class: "bounded-note muted", text: "showing " + rows.length + " of " + state.rows.length + " rows (top " + PER_MODEL + " paths per model)" }));
+  }
   renderSelection();
 }
 
@@ -1012,19 +1056,30 @@ function renderSelection() {
   exBox.append(list);
 }
 
-function selectModel(id) {
-  state.selectedId = id;
+function selectModel(rowKey) {
+  state.selectedId = rowKey;
   renderTable();
-  loadExplain(id);
+  loadExplain(rowKey);
 }
 
 // ---------------------------------------------------------------------------
 // Explain panel
 // ---------------------------------------------------------------------------
 
-async function loadExplain(id) {
+/** The row a selection key names: the model id for a merged row, or the
+ * `id\u0000path` composite for an unmerged row. */
+function rowByKey(rowKey) {
+  return state.rows.find((r) => (r.path ? r.id + "\u0000" + r.path : r.id) === rowKey) || null;
+}
+
+async function loadExplain(rowKey) {
+  const row = rowByKey(rowKey);
+  const modelId = row ? row.id : rowKey;
+  // A per-path row explains that path (issue #137), not the model's effective
+  // provider.
+  const path = row && row.path ? row.path : null;
   try {
-    state.explain = await api("/api/explain", { role: state.role, def: resolvedDefForRank(state.defs[state.role]), modelId: id, settings: state.settingsEdited });
+    state.explain = await api("/api/explain", { role: state.role, def: resolvedDefForRank(state.defs[state.role]), modelId, path, settings: state.settingsEdited });
   } catch (err) {
     state.explain = { eligible: false, reasons: [err.message] };
   }
@@ -1044,6 +1099,16 @@ function renderExplain() {
     const ul = el("ul", { class: "reasons" });
     for (const reason of ex.reasons) ul.append(el("li", { text: reason }));
     panel.append(ul);
+    return;
+  }
+  // A per-path explanation (issue #137): the clicked path's own price basis,
+  // throughput source, q and delta vs the merged row.
+  if (ex.path) {
+    panel.append(el("h2", { text: ex.model.name }));
+    panel.append(el("p", { class: "sub", text: ex.model.org + " · path " + ex.path }));
+    panel.append(el("p", { class: "cost", "data-tip": TIPS.provider, text: "provider: " + ex.provider + " (" + ex.priceSource + ")" }));
+    panel.append(el("p", { class: "cost", text: "throughput: " + (ex.throughput === null ? "—" : fmt(ex.throughput, 0)) + " tok/s (" + ex.throughputSource + ")" }));
+    panel.append(el("p", { class: "cost", text: "q " + fmt(ex.q, 3) + " · value " + fmt(ex.value, 3) + (ex.valueDelta != null ? " · Δ vs merged " + fmtDelta(ex.valueDelta) : "") }));
     return;
   }
 
@@ -1125,6 +1190,20 @@ function renderExplain() {
   // here, so the panel cannot drift from the ranking.
   panel.append(el("p", { class: "cost", "data-tip": TIPS.provider, text: "provider: " + ex.providerLine }));
   panel.append(el("p", { class: "cost", "data-tip": TIPS.providerBonus, text: "provider preference: " + ex.providerPreferenceLine }));
+  // The honest value delta of the provider's price basis vs the OpenRouter blend
+  // (issue #136): the server owns the numbers, the client only formats them.
+  if (ex.providerDelta) {
+    const d = ex.providerDelta;
+    panel.append(
+      el("p", {
+        class: "cost",
+        "data-tip": TIPS.provider,
+        text: "provider delta: " + ex.provider + " " + ex.priceSource + " " + fmt(d.providerPrice, 3) + " vs OpenRouter " + fmt(d.openRouterPrice, 3) + " → value " + fmtDelta(d.valueDelta),
+      }),
+    );
+  }
+  // Providers the thinking gate skipped (issue #135): the server owns the lines.
+  for (const line of ex.providerSkips || []) panel.append(el("p", { class: "cost muted", "data-tip": TIPS.provider, text: line }));
 
   // The per-task price breakdown: display-only, so it sits apart from the
   // ranking's cost line. A muted note when no token profile resolved (never a
@@ -2119,6 +2198,9 @@ async function onExport() {
       const parts = [];
       if (res.roles.length) parts.push(res.roles.length + " role(s)");
       if (hadSettings) parts.push("settings");
+      // An unmerged Export also writes the per-path chains to config.yml; the
+      // server reports that outcome (issue #137).
+      if (res.chains) parts.push("chains " + res.chains.status);
       state.exportMessage = "wrote " + (parts.join(" + ") || "nothing") + " to " + (res.lockPath || state.lockPath) + (res.backupPath ? " — backup: " + res.backupPath : "");
       for (const role of res.roles) state.effective[role] = structuredClone(state.defs[role]);
       // The settings half is committed too: the authored baseline becomes the
@@ -2130,7 +2212,14 @@ async function onExport() {
       renderRoles();
       renderEditor();
     } else {
-      state.exportMessage = "export failed: " + (res.error || (res.errors || []).join("; "));
+      const errs = res.error || (res.errors || []).join("; ");
+      // A chain-write failure after the lock write is a partial success: say so
+      // rather than a flat "export failed" (issue #137).
+      if (res.backupPath) {
+        state.exportMessage = "lock written (" + (res.lockPath || state.lockPath) + ") but chain write failed" + (res.chains ? " (" + res.chains.status + ")" : "") + ": " + errs;
+      } else {
+        state.exportMessage = "export failed: " + errs;
+      }
     }
   } catch (err) {
     state.exportMessage = "export failed: " + err.message;
@@ -2217,6 +2306,7 @@ function applyBootstrap(data) {
   state.scopes = data.scopes || [];
   state.activeScope = data.activeScope;
   state.poolMode = data.poolMode || "raw";
+  state.mergeProviders = data.mergeProviders !== false;
   state.tokenProfile = data.tokenProfile ?? null;
   state.universe = data.universe;
   state.resolvedRoles = data.roles || {};
@@ -2288,6 +2378,19 @@ async function boot() {
   hideBlocked.addEventListener("change", (e) => {
     state.hideBlocked = e.target.checked;
     renderTable();
+  });
+  // The merge-providers toggle (issue #137): session state on the server, so the
+  // returned bootstrap payload rebuilds every panel (like the pool toggle).
+  const mergeCb = document.getElementById("merge-providers");
+  mergeCb.checked = state.mergeProviders;
+  mergeCb.dataset.tip = TIPS.mergeProviders;
+  mergeCb.addEventListener("change", async (e) => {
+    try {
+      applyBootstrap(await api("/api/merge", { merge: e.target.checked }));
+    } catch (err) {
+      alert("Merge toggle failed: " + err.message);
+      e.target.checked = state.mergeProviders;
+    }
   });
   const exportBtn = document.getElementById("export");
   exportBtn.dataset.tip = TIPS.exportBtn;

@@ -29,7 +29,7 @@
 
 import { readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { extname, resolve, sep } from "node:path";
+import { dirname, extname, resolve, sep } from "node:path";
 import type { AgentPin } from "../agent-pins.ts";
 import { filterCatalog, pruneRoutesToAllowed, type KeyAvailability } from "../availability.ts";
 import { loadDeclaredSources } from "../benchmark-sources.ts";
@@ -37,10 +37,13 @@ import { barSelection, pinnedRoute, SUFFIX_LEVELS, rankRole, roleLambda, thinkin
 import { expandFeatures, FEATURES } from "../features.ts";
 import { isRecord } from "../guards.ts";
 import { applyGlobalSettings, validateRole, writeRoleSettings } from "../role-settings.ts";
-import { previewSelection } from "../selection.ts";
+import { previewSelection, type SelectionPreview } from "../selection.ts";
+import { writePatch } from "../updater.ts";
+import type { ConfigPatch } from "../config-edit.ts";
+import { loadState, saveState } from "../state.ts";
 import { KNOWN_METRICS, resolveSettings, type UniverseEntry } from "../settings.ts";
 import { resolveTokenProfile, type TokenProfile, type UsageRow } from "../usage-ledger.ts";
-import { explainModel, focusAssessments, metricMetaFor, rankRows, weightableMetrics } from "./explain.ts";
+import { explainModel, explainPath, focusAssessments, metricMetaFor, rankPathRows, rankRows, weightableMetrics } from "./explain.ts";
 import { leaderFlip, thinkingLevelEffect } from "./levers.ts";
 import { asWrittenPool, type PoolInputs, type PoolMode } from "./pool.ts";
 import type { Scope, ScopeGlobalSettings, ScopeSelection } from "./scopes.ts";
@@ -103,6 +106,13 @@ export type ExplorerOpts = {
    */
   getPoolInputs(scope: Scope): PoolInputs;
   /**
+   * The scope's `config.yml` path — the file an unmerged Export writes the
+   * per-path fallback chains into (issue #137), reusing the updater's patch +
+   * atomic-write path. Optional: a host that omits it cannot write chains, and
+   * an unmerged Export reports that.
+   */
+  getConfigPath?(scope: Scope): string;
+  /**
    * The recorded usage rows the per-task price resolves its token profile from,
    * for the request's active scope — a project scope reads its own
    * `<root>/.omp` ledger, so a project's usage never leaks into the user-level
@@ -121,7 +131,7 @@ export type ExplorerOpts = {
 /** Per-server mutable state: the active scope id (null = the default scope) and
  * the ranked pool. Both are session state, so a scope switch and a refresh keep
  * them (the pool inputs themselves are re-derived per call). */
-type ExplorerSession = { activeScopeId: string | null; poolMode: PoolMode };
+type ExplorerSession = { activeScopeId: string | null; poolMode: PoolMode; mergeProviders: boolean };
 
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -303,6 +313,9 @@ function bootstrapPayload(opts: ExplorerOpts, session: ExplorerSession, scope: S
     orPriced: rank.orPriced,
     // The ranked pool the counts above describe; the SPA's header toggle reads it.
     poolMode: session.poolMode,
+    // The merge-providers toggle (issue #137): true = one row per model (today),
+    // false = one row per serving path. Session state, no lock-file setting.
+    mergeProviders: session.mergeProviders,
     // The user-set token profile the per-task column falls back to (null = unset).
     tokenProfile: opts.tokenProfile ?? null,
     availability: {
@@ -335,6 +348,15 @@ async function handlePool(req: IncomingMessage, res: ServerResponse, opts: Explo
     throw new HttpError(400, 'expected { mode: "raw" | "as-written" }');
   }
   session.poolMode = body.mode;
+  sendJson(res, 200, bootstrapPayload(opts, session, activeScope(opts, session)));
+}
+
+/** Switch the merge-providers toggle (issue #137): true = one row per model
+ * (today), false = one row per serving path. Session state only. */
+async function handleMerge(req: IncomingMessage, res: ServerResponse, opts: ExplorerOpts, session: ExplorerSession): Promise<void> {
+  const body = await readJson(req);
+  if (!isRecord(body) || typeof body.merge !== "boolean") throw new HttpError(400, "expected { merge: boolean }");
+  session.mergeProviders = body.merge;
   sendJson(res, 200, bootstrapPayload(opts, session, activeScope(opts, session)));
 }
 
@@ -374,9 +396,16 @@ async function handleRank(req: IncomingMessage, res: ServerResponse, opts: Explo
   // uses. In `value` mode there is no bar, so report the max-`q` model rather
   // than the value leader: the anchor is a quality statement, not a price one.
   const anchor = bar?.anchor ?? ranked.reduce<Ranked | undefined>((best, r) => (best === undefined || r.q > best.q ? r : best), undefined);
-  const rows = rankRows(def, rank.models, baseline, state.availability, resolveTokenProfile(role, opts.getUsageRows?.(scope) ?? [], opts.tokenProfile ?? null), bar);
+  const profile = resolveTokenProfile(role, opts.getUsageRows?.(scope) ?? [], opts.tokenProfile ?? null);
+  // The merge-providers toggle (issue #137): merged = one row per model (today);
+  // unmerged = one row per (model, serving path).
+  const rows = session.mergeProviders
+    ? rankRows(def, rank.models, baseline, state.availability, profile, bar)
+    : rankPathRows(def, rank.models, baseline, state.availability, profile, bar);
   sendJson(res, 200, {
-    eligible: rows.length,
+    // The unmerged view has one row per path; `eligible` counts models, so the
+    // header's model count stays a model count (issue #137).
+    eligible: session.mergeProviders ? rows.length : new Set(rows.map((r) => r.id)).size,
     lambda: roleLambda(def),
     derivedLambda: roleLambda({ ...def, lambda: undefined }),
     selection: {
@@ -409,6 +438,13 @@ async function handleExplain(req: IncomingMessage, res: ServerResponse, opts: Ex
   // resolved, so the preview must apply the scope's global flags first — the
   // edited ones when the caller posted them.
   const def = expandFeatures(authored, editedFeatures(edited, state.features ?? {}));
+  // A per-path row (issue #137) explains that path, not the model's effective
+  // provider: the clicked path's price basis, throughput source and q.
+  const path = typeof body.path === "string" ? body.path : null;
+  if (path !== null) {
+    const explanation = explainPath(def, rank.models, body.modelId, path, state.availability);
+    return sendJson(res, 200, { ...explanation, errors: validateRole(body.role, authored) });
+  }
   const explanation = explainModel(def, rank.models, body.modelId, body.role, state.availability, resolveTokenProfile(body.role, opts.getUsageRows?.(scope) ?? [], opts.tokenProfile ?? null));
   // The two price-lever readouts are role-level, so they ride beside the
   // per-model decomposition — computed on the active pool, so the readout and
@@ -421,14 +457,11 @@ async function handleExplain(req: IncomingMessage, res: ServerResponse, opts: Ex
   });
 }
 
-async function handlePreview(req: IncomingMessage, res: ServerResponse, opts: ExplorerOpts, session: ExplorerSession): Promise<void> {
-  const body = await readJson(req);
-  if (!isRecord(body) || !isRecord(body.roles)) throw new HttpError(400, "expected { settings: object, roles: object }");
-  const editedSettings = body.settings;
-  if (editedSettings !== undefined && !isRecord(editedSettings)) throw new HttpError(400, "expected { settings: object, roles: object }");
-  const scope = activeScope(opts, session);
+/** The preview the updater would write for the edited settings/roles, on the
+ * updater's own pre-walk dataset (regardless of the table's pool toggle). Shared
+ * by `/api/preview` and the unmerged Export's chain write (issue #137). */
+function buildPreview(opts: ExplorerOpts, session: ExplorerSession, scope: Scope, editedSettings: Record<string, unknown> | undefined, editedRoles: Record<string, RoleDef>): { preview: SelectionPreview; errors: string[] } {
   const state = opts.getState(scope);
-  const editedRoles = body.roles as unknown as Record<string, RoleDef>;
   // The preview's dataset is the updater's own pre-walk set, regardless of the
   // table's pool toggle (user story 33): the raw fetch with the
   // allowed-providers prune, never `poolRank` (which respects the toggle) and
@@ -451,7 +484,20 @@ async function handlePreview(req: IncomingMessage, res: ServerResponse, opts: Ex
     agentPins: inputs.agentPins,
     raw,
     tier: pool.tier,
+    // The preview follows the merge-providers toggle (issue #137): unmerged
+    // builds per-path primaries and per-path chains.
+    mergeProviders: session.mergeProviders,
   });
+  return { preview, errors };
+}
+
+async function handlePreview(req: IncomingMessage, res: ServerResponse, opts: ExplorerOpts, session: ExplorerSession): Promise<void> {
+  const body = await readJson(req);
+  if (!isRecord(body) || !isRecord(body.roles)) throw new HttpError(400, "expected { settings: object, roles: object }");
+  const editedSettings = body.settings;
+  if (editedSettings !== undefined && !isRecord(editedSettings)) throw new HttpError(400, "expected { settings: object, roles: object }");
+  const scope = activeScope(opts, session);
+  const { preview, errors } = buildPreview(opts, session, scope, editedSettings, body.roles as unknown as Record<string, RoleDef>);
   // Read-only: no lock write, no config.yml write.
   sendJson(res, 200, { preview, errors });
 }
@@ -479,7 +525,50 @@ async function handleExport(req: IncomingMessage, res: ServerResponse, opts: Exp
   // leaves the global half of the lock file untouched (the pre-#109 behaviour).
   const result = writeRoleSettings(scope.lockPath, dirty, editedSettings === undefined ? undefined : { settings: editedSettings });
   if (!result.ok) return sendJson(res, 200, { ok: false, errors: result.errors });
-  sendJson(res, 200, { ok: true, backupPath: result.backupPath, roles: result.roles, lockPath: scope.lockPath });
+  // Unmerged Export also writes the per-path fallback chains into the scope's
+  // config.yml (issue #137), reusing the updater's patch + atomic-write path.
+  // Merged Export stays lock-file-only.
+  let chains: { status: string } | null = null;
+  if (!session.mergeProviders) {
+    const configPath = opts.getConfigPath?.(scope);
+    if (configPath === undefined) {
+      return sendJson(res, 200, { ok: false, errors: ["unmerged export: no config path for this scope"], backupPath: result.backupPath, roles: result.roles, lockPath: scope.lockPath, chains: null });
+    }
+    // The preview must be built over the scope's FULL role set (the same set the
+    // updater sees) with the edited roles overlaid — not over the dirty subset.
+    // `dirty` carries only the changed roles, so a custom role the user did not
+    // edit would be absent from `preview.settings.roles`, its chain key would
+    // not be referenced, and `chainPrunes` would delete it from config.yml.
+    const fullRoles: Record<string, RoleDef> = {};
+    for (const [name, entry] of Object.entries(state.universe)) fullRoles[name] = entry.def;
+    const { preview } = buildPreview(opts, session, scope, editedSettings, { ...fullRoles, ...dirty });
+    // The per-path chain key is the route-pinned selector minus its level
+    // (`openrouter/<id>@<slug>`), and omp looks the chain up by the role's
+    // selector minus its level — so the role selectors must be written too, or
+    // the chains are orphaned. Merged Export stays lock-only.
+    const roleSelectors: Record<string, string> = {};
+    for (const d of preview.decisions) roleSelectors[d.role] = d.to;
+    const patch: ConfigPatch = { roleSelectors, roleRemovals: [], chainUpserts: preview.chains, chainPrunes: preview.chainPrunes, agentDisableAdds: [], agentDisableRemoves: [] };
+    let status: string;
+    try {
+      status = writePatch(configPath, dirname(configPath), patch).status;
+    } catch (err) {
+      return sendJson(res, 200, { ok: false, errors: [`chain write refused: ${err instanceof Error ? err.message : String(err)}`], backupPath: result.backupPath, roles: result.roles, lockPath: scope.lockPath, chains: { status: "refused" } });
+    }
+    chains = { status };
+    if (status === "conflict" || status === "locked") {
+      return sendJson(res, 200, { ok: false, errors: [`chain write ${status}`], backupPath: result.backupPath, roles: result.roles, lockPath: scope.lockPath, chains });
+    }
+    // Record the written chain keys in the scope's state (the updater's own
+    // file), so a later run that moves a role's primary path prunes the old key
+    // instead of orphaning it (issue #137).
+    const dir = dirname(configPath);
+    const st = loadState(dir);
+    const pruned = new Set(preview.chainPrunes);
+    st.pluginWrittenChainKeys = [...new Set([...st.pluginWrittenChainKeys.filter((k) => !pruned.has(k)), ...Object.keys(preview.chains)])];
+    saveState(st, dir);
+  }
+  sendJson(res, 200, { ok: true, backupPath: result.backupPath, roles: result.roles, lockPath: scope.lockPath, chains });
 }
 
 async function handle(req: IncomingMessage, res: ServerResponse, opts: ExplorerOpts, session: ExplorerSession): Promise<void> {
@@ -499,6 +588,10 @@ async function handle(req: IncomingMessage, res: ServerResponse, opts: ExplorerO
     if (path === "/api/pool") {
       if (method !== "POST") return sendText(res, 405, "method not allowed");
       return handlePool(req, res, opts, session);
+    }
+    if (path === "/api/merge") {
+      if (method !== "POST") return sendText(res, 405, "method not allowed");
+      return handleMerge(req, res, opts, session);
     }
     if (path === "/api/rank") {
       if (method !== "POST") return sendText(res, 405, "method not allowed");
@@ -531,7 +624,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, opts: ExplorerO
 export function createExplorerServer(opts: ExplorerOpts): Server {
   // `raw` is the historical behaviour, so a fresh server ranks exactly what it
   // ranked before the pool toggle existed.
-  const session: ExplorerSession = { activeScopeId: null, poolMode: "raw" };
+  const session: ExplorerSession = { activeScopeId: null, poolMode: "raw", mergeProviders: true };
   return createServer((req, res) => {
     handle(req, res, opts, session).catch((err: unknown) => {
       if (res.headersSent) {

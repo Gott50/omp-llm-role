@@ -180,6 +180,6 @@ test("a non-OpenRouter pick is not probe-verified", async () => {
   const result = await runInTempDir(dir, () => runUpdater("manual", deps, { force: true }));
   const d = result.decisions.find((x) => x.role === "default");
   assert.ok(d);
-  assert.equal(d.to, "flocta/org/model-a-1017:off");
+  assert.equal(d.to, "flocta/org/model-a-1017");
   assert.ok(!probed.includes("org/model-a-1017"), `the flocta pick was probed: ${probed.join(", ")}`);
 });

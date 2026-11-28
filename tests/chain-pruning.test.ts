@@ -94,6 +94,69 @@ test("zero-change run writes nothing and leaves no mtime trace", async () => {
   assert.equal(state.lastRunDay, "2026-09-22");
 });
 
+test("a kept role's existing chain is preserved, never reverted (issue #137)", async () => {
+  // The primary selector is unchanged (kept-eligible) and the config carries a
+  // per-path chain the updater did not choose. The updater must not clobber it.
+  const config = 'modelRoles:\n  default: openrouter/org/model-a:off\nretry:\n  fallbackChains:\n    openrouter/org/model-a:\n      - "openrouter/org/model-a@r1"\n      - "flocta/org/model-a"\n';
+  const dir = setupAgentDir(config, { lastRunDay: null, managedRoles: [], roleLastSelector: {}, pluginWrittenChainKeys: ["openrouter/org/model-a"], previousModelRoles: null });
+  const optOut = Object.fromEntries(["smol", "slow", "vision", "plan", "commit", "tiny", "task", "advisor", "designer"].map((r) => [r, { weights: null }]));
+  const result = await runInTempDir(dir, () => runUpdater("manual", fakeDeps(MODELS, { roles: optOut }), { force: true }));
+  assert.equal(result.decisions[0].reason, "kept-eligible");
+  const doc = parseYaml(readFileSync(join(dir, "config.yml"), "utf8")) as { retry: { fallbackChains: Record<string, string[]> } };
+  assert.deepEqual(doc.retry.fallbackChains["openrouter/org/model-a"], ["openrouter/org/model-a@r1", "flocta/org/model-a"]);
+});
+
+test("a kept role whose config line is bare still preserves its chain (issue #137)", async () => {
+  // The config line is bare (`openrouter/org/model-a`), so `from !== to`
+  // (`to` carries `:off`). The preserve rule keys on the decision reason, not a
+  // string compare, so the chain survives.
+  const config = 'modelRoles:\n  default: openrouter/org/model-a\nretry:\n  fallbackChains:\n    openrouter/org/model-a:\n      - "openrouter/org/model-a@r1"\n      - "flocta/org/model-a"\n';
+  const dir = setupAgentDir(config, { lastRunDay: null, managedRoles: [], roleLastSelector: {}, pluginWrittenChainKeys: ["openrouter/org/model-a"], previousModelRoles: null });
+  const optOut = Object.fromEntries(["smol", "slow", "vision", "plan", "commit", "tiny", "task", "advisor", "designer"].map((r) => [r, { weights: null }]));
+  const result = await runInTempDir(dir, () => runUpdater("manual", fakeDeps(MODELS, { roles: optOut }), { force: true }));
+  assert.equal(result.decisions[0].reason, "kept-eligible");
+  assert.notEqual(result.decisions[0].from, result.decisions[0].to);
+  const doc = parseYaml(readFileSync(join(dir, "config.yml"), "utf8")) as { retry: { fallbackChains: Record<string, string[]> } };
+  assert.deepEqual(doc.retry.fallbackChains["openrouter/org/model-a"], ["openrouter/org/model-a@r1", "flocta/org/model-a"]);
+});
+
+test("a kept role's stale chain is rewritten when the thinking pin changes (issue #137)", async () => {
+  // The primary model is unchanged, but the role now pins `high` and the
+  // existing chain entry carries `:medium` — a stale level, so the chain is
+  // rewritten rather than preserved.
+  const config = 'modelRoles:\n  default: openrouter/org/model-a:off\nretry:\n  fallbackChains:\n    openrouter/org/model-a:\n      - "openrouter/org/model-b:medium"\n';
+  const dir = setupAgentDir(config, { lastRunDay: null, managedRoles: [], roleLastSelector: {}, pluginWrittenChainKeys: ["openrouter/org/model-a"], previousModelRoles: null });
+  const optOut = Object.fromEntries(["smol", "slow", "vision", "plan", "commit", "tiny", "task", "advisor", "designer"].map((r) => [r, { weights: null }]));
+  const result = await runInTempDir(dir, () => runUpdater("manual", fakeDeps(MODELS, { roles: { ...optOut, default: { thinking: "high" } } }), { force: true }));
+  assert.equal(result.decisions[0].reason, "kept-eligible");
+  const doc = parseYaml(readFileSync(join(dir, "config.yml"), "utf8")) as { retry: { fallbackChains: Record<string, string[]> } };
+  assert.notDeepEqual(doc.retry.fallbackChains["openrouter/org/model-a"], ["openrouter/org/model-b:medium"]);
+  assert.ok(doc.retry.fallbackChains["openrouter/org/model-a"].every((v) => v.endsWith(":off")));
+});
+
+test("an off role's per-path chain survives a run (issue #137)", async () => {
+  // The role pins `off`; the existing chain entries are bare (the `:off` trap),
+  // so the level check must treat a bare entry as `off` and preserve the chain.
+  const config = 'modelRoles:\n  default: openrouter/org/model-a:off\nretry:\n  fallbackChains:\n    openrouter/org/model-a:\n      - "openrouter/org/model-a@r1"\n      - "flocta/org/model-a"\n';
+  const dir = setupAgentDir(config, { lastRunDay: null, managedRoles: [], roleLastSelector: {}, pluginWrittenChainKeys: ["openrouter/org/model-a"], previousModelRoles: null });
+  const optOut = Object.fromEntries(["smol", "slow", "vision", "plan", "commit", "tiny", "task", "advisor", "designer"].map((r) => [r, { weights: null }]));
+  const result = await runInTempDir(dir, () => runUpdater("manual", fakeDeps(MODELS, { roles: { ...optOut, default: { thinking: "off" } } }), { force: true }));
+  assert.equal(result.decisions[0].reason, "kept-eligible");
+  const doc = parseYaml(readFileSync(join(dir, "config.yml"), "utf8")) as { retry: { fallbackChains: Record<string, string[]> } };
+  assert.deepEqual(doc.retry.fallbackChains["openrouter/org/model-a"], ["openrouter/org/model-a@r1", "flocta/org/model-a"]);
+});
+
+test("a shared chain key is not dropped by one role's preserve (issue #137)", async () => {
+  // `default` is kept with an existing chain; `smol` is a fresh pick on the same
+  // model, so the key is claimed by two plans and must be written, not preserved.
+  const config = 'modelRoles:\n  default: openrouter/org/model-a:off\nretry:\n  fallbackChains:\n    openrouter/org/model-a:\n      - "openrouter/org/model-b:off"\n';
+  const dir = setupAgentDir(config, { lastRunDay: null, managedRoles: [], roleLastSelector: {}, pluginWrittenChainKeys: ["openrouter/org/model-a"], previousModelRoles: null });
+  const optOut = Object.fromEntries(["slow", "vision", "plan", "commit", "tiny", "task", "advisor", "designer"].map((r) => [r, { weights: null }]));
+  await runInTempDir(dir, () => runUpdater("manual", fakeDeps(MODELS, { roles: { ...optOut, smol: { thinking: "off" } } }), { force: true }));
+  const doc = parseYaml(readFileSync(join(dir, "config.yml"), "utf8")) as { retry: { fallbackChains: Record<string, string[]> } };
+  assert.notDeepEqual(doc.retry.fallbackChains["openrouter/org/model-a"], ["openrouter/org/model-b:off"]);
+});
+
 test("writeFallbackChains: false leaves chains untouched and prunes nothing", async () => {
   const dir = setupAgentDir(CONFIG, STATE);
   const result = await runInTempDir(dir, () => runUpdater("manual", fakeDeps(MODELS, { writeFallbackChains: false }), { force: true }));
@@ -254,6 +317,18 @@ test("a fallback candidate is chained on its effective provider with its own thi
   const rowById = new Map(makeCatalog(["model-a", "model-b"], ["high"]).map((c) => [c.id, c]));
   const { chainUpserts } = buildChains({ plans: [{ role: "default", plan }], settings: DEFAULT_SETTINGS, rowById, keepKeys: [], writtenKeys: [], tier: "billed" });
   assert.deepEqual(chainUpserts["openrouter/org/model-a"], ["flocta/org/model-b:high"]);
+});
+
+test("a non-OpenRouter chain value is bare when the provider row has no off", () => {
+  // The role pins `off`; the fallback's flocta row advertises no thinking
+  // levels, so the value is bare — omp emits no reasoning parameter (the `:off`
+  // trap, issue #135).
+  const chosen = chainCandidate("model-a", "openrouter", {});
+  const fallback = chainCandidate("model-b", "flocta", { flocta: { catalogId: "org/model-b", price: 2, thinking: [], input: ["text"] } });
+  const plan = planOf("openrouter/org/model-a", [chosen, fallback], { providerPriority: ["flocta"], thinking: "off" }, "off");
+  const rowById = new Map(makeCatalog(["model-a", "model-b"]).map((c) => [c.id, c]));
+  const { chainUpserts } = buildChains({ plans: [{ role: "default", plan }], settings: DEFAULT_SETTINGS, rowById, keepKeys: [], writtenKeys: [], tier: "billed" });
+  assert.deepEqual(chainUpserts["openrouter/org/model-a"], ["flocta/org/model-b"]);
 });
 
 test("a single-claim chain carries each target's own effective level", () => {

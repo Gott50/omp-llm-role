@@ -34,6 +34,7 @@ import { catalogFromOmpModelsJson, enrichCatalogData, resolveProviderVariant, ty
 import { cachedSourceInfo, loadDeclaredSources } from "../benchmark-sources.ts";
 import { computeRankings, effectiveThinkingLevel, loadRankData, paretoFrontier, roleLambda, type Model, type Ranked, type RoleDef } from "../engine.ts";
 import { focusMetricsOf } from "../explorer/explain.ts";
+import { providerLevelSuffix } from "../provider-priority.ts";
 import { DEFAULT_ROLES as ROLES, DEFAULT_SETTINGS, readPluginSettingsMap, resolveSettings, type ResolvedSettings } from "../settings.ts";
 
 const execFileP = promisify(execFile);
@@ -267,7 +268,10 @@ export function formatModelRolesYaml(rankings: Record<string, Ranked[]>, roles: 
         const offer = r.model.providerOffers?.[provider];
         if (offer === undefined) continue;
         const level = suffix === undefined ? undefined : effectiveThinkingLevel(suffix, offer.thinking, r.model.thinking);
-        line = `  ${role}: "${provider}/${offer.catalogId}${level === undefined ? "" : `:${level}`}"`;
+        // The `:off` trap (issue #135): a provider row without `off` gets a bare
+        // selector, so omp emits no reasoning parameter.
+        const levelSuffix = level === undefined ? "" : providerLevelSuffix(level, offer.thinking);
+        line = `  ${role}: "${provider}/${offer.catalogId}${levelSuffix}"`;
         break;
       }
       const catalogId = resolveProviderVariant(r.model.id, provider, catalog, "billed");

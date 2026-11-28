@@ -64,8 +64,10 @@ const OPENROUTER = [entry("openrouter", "org/model-a"), entry("openrouter", "org
 test("a prioritized provider writes its own selector for the role's #1", () => {
   const catalog = [...OPENROUTER, entry("flocta", "model-a")];
   const yaml = report({ providerPriority: "flocta" }, models(), catalog);
-  // `default` pins `medium`, which the flocta row advertises.
-  assert.match(yaml, /^ {2}default: "flocta\/model-a:off"$/m);
+  // The flocta row advertises no thinking levels, so the clamp runs the model
+  // at `off`; the row does not advertise `off`, so the selector is bare (the
+  // `:off` trap, issue #135).
+  assert.match(yaml, /^ {2}default: "flocta\/model-a"$/m);
   // Every role's #1 is model-a, so every role routes through flocta (the
   // header comment still names the openrouter form).
   assert.doesNotMatch(yaml, /^ {2}\w+: "openrouter\//m);
@@ -78,14 +80,16 @@ test("the thinking suffix comes from the provider's own offer list", () => {
   assert.match(yaml, /^ {2}slow: "flocta\/model-a:high"$/m);
   // `default` pins `medium`, which the flocta row advertises.
   assert.match(yaml, /^ {2}default: "flocta\/model-a:medium"$/m);
-  // `smol` pins `off` (the only meta level) — always applies.
-  assert.match(yaml, /^ {2}smol: "flocta\/model-a:off"$/m);
+  // `smol` pins `off`; the offer does not advertise `off`, so the selector is
+  // bare (the `:off` trap, issue #135).
+  assert.match(yaml, /^ {2}smol: "flocta\/model-a"$/m);
 });
 
-test("a level the provider's offer does not advertise clamps to its own range", () => {
+test("a provider whose offer clamps below the model's OpenRouter level is skipped", () => {
   // The OpenRouter row advertises `high`; the flocta row advertises only `low`.
-  // The level is provider-scoped, so the flocta selector clamps `high` to `low`
-  // and must not inherit the OpenRouter range.
+  // The flocta level (`low`) is strictly below the model's OpenRouter level
+  // (`high`), so the thinking gate skips flocta and the role falls back to
+  // OpenRouter — the level is never silently degraded (issue #135).
   const catalog = [
     entry("openrouter", "org/model-a", ["high"]),
     entry("openrouter", "org/model-b"),
@@ -93,7 +97,7 @@ test("a level the provider's offer does not advertise clamps to its own range", 
     entry("flocta", "model-a", ["low"]),
   ];
   const yaml = report({ providerPriority: "flocta" }, models(), catalog);
-  assert.match(yaml, /^ {2}slow: "flocta\/model-a:low"$/m);
+  assert.match(yaml, /^ {2}slow: "openrouter\/org\/model-a:high"$/m);
   // The same fixture without the priority keeps the OpenRouter suffix.
   const defaults = defaultReport(models(), catalog);
   assert.match(defaults, /^ {2}slow: "openrouter\/org\/model-a:high"$/m);
@@ -135,8 +139,8 @@ test("an empty priority list writes the OpenRouter selectors with the role's lev
 test("a role's own priority overrides the global list", () => {
   const catalog = [...OPENROUTER, entry("flocta", "model-a"), entry("other", "model-a")];
   const yaml = report({ providerPriority: "flocta", "roles.smol.providerPriority": "other" }, models(), catalog);
-  assert.match(yaml, /^ {2}default: "flocta\/model-a:off"$/m);
-  assert.match(yaml, /^ {2}smol: "other\/model-a:off"$/m);
+  assert.match(yaml, /^ {2}default: "flocta\/model-a"$/m);
+  assert.match(yaml, /^ {2}smol: "other\/model-a"$/m);
 });
 
 test("a role whose #1 has no catalog row emits the next resolvable model's selector", () => {
@@ -199,7 +203,7 @@ test("a tuned lock changes only the provider keys, never the role set or weights
   assert.equal(report(tuned, models(), catalog), defaultReport(models(), catalog));
   // The provider keys still come through: the global priority applies.
   const yaml = report({ ...tuned, providerPriority: "flocta" }, models(), catalog);
-  assert.match(yaml, /^ {2}default: "flocta\/model-a:off"$/m);
+  assert.match(yaml, /^ {2}default: "flocta\/model-a"$/m);
   // The role set and weights are the shipped defaults, not the lock's.
   const roles = reportRoles(resolveSettings(lockSettings(tuned)).settings, false);
   assert.deepEqual(Object.keys(roles), Object.keys(DEFAULT_ROLES).filter((r) => DEFAULT_ROLES[r].enabled !== false));

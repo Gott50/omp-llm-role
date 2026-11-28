@@ -31,7 +31,50 @@ test("the rank table's provider cell renders the preference term when non-zero",
   // A decayed bonus (0.05/3) is trimmed to 3 decimals, not a 17-digit float.
   assert.match(app, /function fmtBonus\(value\) \{\s*\n\s*return Number\(value\.toFixed\(3\)\);/);
   assert.match(app, /const bonus = row\.providerBonus > 0 \? " \+" \+ fmtBonus\(row\.providerBonus\) : ""/);
-  assert.match(app, /return row\.provider \+ mark \+ bonus/);
+  assert.match(app, /return row\.provider \+ mark \+ bonus \+ delta/);
+});
+
+test("the rank table's provider cell carries the honest value delta (issue #136)", () => {
+  // The compact delta is appended only when the effective provider is not the
+  // gateway and both prices exist (the server sends null otherwise).
+  assert.match(app, /const delta = row\.providerDelta != null \? " Δ" \+ fmtDelta\(row\.providerDelta\) : ""/);
+  assert.match(app, /function fmtDelta\(value\) \{\s*\n\s*return \(value >= 0 \? "\+" : "−"\) \+ Math\.abs\(value\)\.toFixed\(3\);/);
+  // The tooltip explains the delta and that the math is unchanged.
+  assert.match(app, /the honest value delta of this provider's price basis vs the OpenRouter blend \(value = q − λ·priceEff; the math is unchanged\)/);
+});
+
+test("the explain panel shows the provider price delta (issue #136)", () => {
+  assert.match(app, /if \(ex\.providerDelta\) \{/);
+  assert.match(app, /text: "provider delta: " \+ ex\.provider \+ " " \+ ex\.priceSource \+ " " \+ fmt\(d\.providerPrice, 3\) \+ " vs OpenRouter " \+ fmt\(d\.openRouterPrice, 3\) \+ " → value " \+ fmtDelta\(d\.valueDelta\)/);
+});
+
+test("the merge-providers checkbox is beside hide-key-blocked and session-only (issue #137)", () => {
+  const html = readFileSync(join(process.cwd(), "web", "index.html"), "utf8");
+  assert.match(html, /<input id="hide-blocked" type="checkbox"> hide key-blocked/);
+  assert.match(html, /<input id="merge-providers" type="checkbox" checked> merge providers/);
+  assert.match(app, /api\("\/api\/merge", \{ merge: e\.target\.checked \}\)/);
+  assert.match(app, /state\.mergeProviders = data\.mergeProviders !== false/);
+});
+
+test("an unmerged row shows its path as a sub-label and the bounded view notes truncation (issue #137)", () => {
+  assert.match(app, /el\("span", \{ class: "path-sub", text: r\.path \}\)/);
+  assert.match(app, /const BOUND = 2000;/);
+  assert.match(app, /showing " \+ rows\.length \+ " of " \+ state\.rows\.length \+ " rows \(top " \+ PER_MODEL \+ " paths per model\)/);
+  // The per-path explain panel names the path, price basis, throughput source, q
+  // and the delta vs the merged row (the server's `explainPath`).
+  assert.match(app, /if \(ex\.path\) \{/);
+  assert.match(app, /text: ex\.model\.org \+ " · path " \+ ex\.path/);
+  assert.match(app, /text: "throughput: " \+ \(ex\.throughput === null \? "—" : fmt\(ex\.throughput, 0\)\) \+ " tok\/s \(" \+ ex\.throughputSource \+ "\)"/);
+  assert.match(app, /" · Δ vs merged " \+ fmtDelta\(ex\.valueDelta\)/);
+  // The clicked path is posted to /api/explain.
+  assert.match(app, /const path = row && row\.path \? row\.path : null;/);
+  assert.match(app, /modelId, path, settings: state\.settingsEdited/);
+});
+
+test("the SPA reports a chain-write failure as a partial success (issue #137)", () => {
+  assert.match(app, /if \(res\.backupPath\) \{/);
+  assert.match(app, /"lock written \(" \+ \(res\.lockPath \|\| state\.lockPath\) \+ "\) but chain write failed"/);
+  assert.match(app, /\(res\.chains \? " \(" \+ res\.chains\.status \+ "\)" : ""\)/);
 });
 
 test("the provider tooltip explains the preference term in the active mode", () => {

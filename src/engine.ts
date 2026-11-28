@@ -37,6 +37,7 @@ import {
   type PriceSource,
   type ProviderOffer,
 } from "./provider-priority.ts";
+import { effectiveThinkingLevel, IO_PRICE_RATIO, SUFFIX_LEVELS, THINKING_LADDER, THINKING_TOKEN_OVERHEAD, thinkingPriceFactor, type SuffixLevel } from "./thinking.ts";
 
 const DEFAULT_URL = "https://llm-stats.com/leaderboards/llm-leaderboard";
 // Caches resolve against the repo root (this module lives in <repo>/src), never
@@ -971,79 +972,10 @@ export function roleLambda(def: RoleDef): number {
 // Thinking-level price adjustment
 // ---------------------------------------------------------------------------
 
-/** Selector levels a role's `thinking` field may take (omp `provider/model[:level]`).
- * The role vocabulary is the seven concrete levels: `auto` is a meta level omp
- * decides per turn, so it is not pinnable. The selector vocabulary
- * (`THINKING_LEVELS` in `src/availability.ts`) keeps `auto` so a legacy `:auto`
- * in an existing `config.yml` still splits. */
-export type SuffixLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
-
-export const SUFFIX_LEVELS: Record<SuffixLevel, true> = {
-  off: true,
-  minimal: true,
-  low: true,
-  medium: true,
-  high: true,
-  xhigh: true,
-  max: true,
-};
-
-/** The effort ladder, lowest first. `off` is the only meta level: it is valid
- * for any model (reasoning off) and sits below every effort. */
-export const THINKING_LADDER: readonly SuffixLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
-
-/** Thinking tokens per unit of visible output, by level (coding-agent workload:
- * ~1-2k visible tokens/turn; effort budgets roughly double per step). */
-export const THINKING_TOKEN_OVERHEAD: Record<SuffixLevel, number> = {
-  off: 0,
-  minimal: 0.25,
-  low: 0.75,
-  medium: 1.5,
-  high: 3,
-  xhigh: 6,
-  max: 12,
-};
-
-/** The 3:1 blend assumes output is 1/4 of the token mix; field-typical
- * input:output price ratio is 1:4, so the billed blend is (3ρ+1)/4·p_out and
- * thinking scales only the output share: factor = (3ρ+1+T)/(3ρ+1). */
-const IO_PRICE_RATIO = 0.25;
-
-/** Billed-blend multiplier for a role's thinking level (1 for `off`). */
-export function thinkingPriceFactor(level: SuffixLevel): number {
-  return (1 + 3 * IO_PRICE_RATIO + THINKING_TOKEN_OVERHEAD[level]) / (1 + 3 * IO_PRICE_RATIO);
-}
-
-/** The level a model will actually run for a role pinned to `pin`, mirroring
- * omp's `clampThinkingLevelForModel` (the floor rule): the largest level the
- * model advertises at or below the pin, else the model's lowest advertised
- * level. The one pure clamp seam — `thinkingAdjustedPrice`, `selectorFor`, the
- * chain-value builder, `rankRows` and the CLI report all call it, so the price
- * the ranking charges and the level the selector writes cannot disagree.
- *
- * - `pin === "off"` → `off` (a meta level outside omp's effort ladder).
- * - `levels === undefined` (no catalog row) → `reasoning ? pin : "off"` (the
- *   standalone fallback keeps the OR `supports_reasoning` gate).
- * - `levels.length === 0` → `off` (the catalog's empty list is authoritative).
- * - otherwise → the largest advertised level at or below the pin on the ladder;
- *   if none is at or below the pin, the model's lowest advertised level. The
- *   floor rule never escalates above the pin when a lower option exists. */
-export function effectiveThinkingLevel(pin: SuffixLevel, levels: readonly string[] | undefined, reasoning: boolean): SuffixLevel {
-  if (pin === "off") return "off";
-  if (levels === undefined) return reasoning ? pin : "off";
-  if (levels.length === 0) return "off";
-  const pinIdx = THINKING_LADDER.indexOf(pin);
-  let clamped: SuffixLevel | undefined;
-  let lowest: SuffixLevel | undefined;
-  for (const level of levels) {
-    const idx = THINKING_LADDER.indexOf(level as SuffixLevel);
-    if (idx === -1) continue;
-    if (lowest === undefined || idx < THINKING_LADDER.indexOf(lowest)) lowest = level as SuffixLevel;
-    if (idx <= pinIdx && (clamped === undefined || idx > THINKING_LADDER.indexOf(clamped))) clamped = level as SuffixLevel;
-  }
-  // The largest advertised level at or below the pin, else the model's lowest.
-  return clamped ?? lowest ?? "off";
-}
+// The thinking-level vocabulary and the one clamp seam live in the leaf module
+// `src/thinking.ts` (no imports), so `src/provider-priority.ts` can share them
+// without a cycle. Re-exported here so every existing importer keeps working.
+export { effectiveThinkingLevel, SUFFIX_LEVELS, THINKING_LADDER, THINKING_TOKEN_OVERHEAD, thinkingPriceFactor, type SuffixLevel } from "./thinking.ts";
 
 export function buildModels(rows: LlmStatsRow[]): Model[] {
   // Price is OpenRouter-only (applyOpenRouterData); llm-stats input/output prices are unused.
@@ -1389,7 +1321,7 @@ export function rankRole(def: RoleDef, models: Model[]): Ranked[] {
     // cannot take them is not a route for this role, so the model is served (and
     // priced) on the next capable provider instead. The bonus keeps the full
     // order's positions — a skipped provider does not hand over its share.
-    const roleOrder = providerOrderForRole(em, order, required);
+    const roleOrder = providerOrderForRole(em, order, required, def.thinking);
     // No provider can serve the role's required capabilities: the model is not a
     // candidate for it at all (the gateway arm is capability-gated too).
     if (roleOrder.length === 0) continue;
@@ -1498,6 +1430,116 @@ export function barSelection(pool: Ranked[], qualityFloor: number): BarSelection
   let pick = good[0];
   for (const r of good) if (pickOrder(r, pick) < 0) pick = r;
   return { anchor, bar, good, pick };
+}
+
+// ---------------------------------------------------------------------------
+// Per-serving-path candidates (issue #137)
+// ---------------------------------------------------------------------------
+
+/** One serving path of a model for a role: an OpenRouter route (by slug) or a
+ * non-OpenRouter provider offer. */
+export type ServingPath = {
+  /** `openrouter@<slug>` for a route, the provider id for a provider offer. */
+  id: string;
+  provider: string;
+  /** the OpenRouter route slug, or null for a provider path */
+  routeSlug: string | null;
+  /** the route record (OpenRouter path) or null */
+  route: OpenRouterEndpointRecord | null;
+  /** the provider offer (provider path) or null */
+  offer: ProviderOffer | null;
+};
+
+/** The serving paths of a model for a role: each gate-passing OpenRouter route
+ * (when OpenRouter is in the role's narrowed order) plus each non-OpenRouter
+ * provider offer in the narrowed order. The narrowed order applies the image
+ * gate and the thinking gate, so a provider that cannot serve the role is not a
+ * path. A model with no gate-passing route keeps one blend path (`openrouter`),
+ * so the OpenRouter arm is never silently dropped. */
+export function servingPathsFor(model: Model, def: RoleDef): ServingPath[] {
+  const order = providerOrder(def.providerPriority ?? []);
+  const roleOrder = providerOrderForRole(model, order, requiredCapabilities(def.filters), def.thinking);
+  const paths: ServingPath[] = [];
+  for (const provider of roleOrder) {
+    if (provider === "openrouter") {
+      const routes = rankedRoutes(model, def);
+      if (routes.length === 0) paths.push({ id: "openrouter", provider: "openrouter", routeSlug: null, route: null, offer: null });
+      for (const route of routes) paths.push({ id: `openrouter@${route.providerSlug}`, provider: "openrouter", routeSlug: route.providerSlug, route, offer: null });
+    } else {
+      const offer = model.providerOffers?.[provider];
+      if (offer) paths.push({ id: provider, provider, routeSlug: null, route: null, offer });
+    }
+  }
+  return paths;
+}
+
+/** One (model, serving path) candidate row: the unmerged view. `q` is recomputed
+ * per path from that path's throughput (the route's p50, or the OpenRouter blend
+ * for a provider path / a route with no p50), so the same model on two paths can
+ * have different `q` and `value`. */
+export type PathRow = {
+  model: Model;
+  /** `openrouter@<slug>` or the provider id. */
+  path: string;
+  provider: string;
+  routeSlug: string | null;
+  value: number;
+  q: number;
+  priceEff: number;
+  /** the path's throughput: the route's p50, or the OpenRouter blend for a
+   * provider path / a route with no p50. */
+  throughput: number | null;
+  parts: Record<string, number>;
+  providerBonus: number;
+  priceSource: PriceSource;
+  thinking: SuffixLevel;
+};
+
+/** The per-path ranking: every eligible model expanded into its serving paths,
+ * sorted `value` desc, then `priceEff` asc, then model id asc, then path id asc
+ * (a total order, stable across duplicate model names). The merged ranking
+ * (`rankRole`) is unchanged — this is the unmerged view only. */
+export function rankPaths(def: RoleDef, models: Model[]): PathRow[] {
+  const merged = rankRole(def, models);
+  const order = providerOrder(def.providerPriority ?? []);
+  const bonus = def.providerBonus ?? 0;
+  const cacheHitRate = def.cacheHitRate ?? 0;
+  const lambda = roleLambda(def);
+  const qW = 1 - (def.weights.price ?? 0);
+  const out: PathRow[] = [];
+  for (const r of merged) {
+    const em = r.model;
+    for (const path of servingPathsFor(em, def)) {
+      const levels = path.provider === "openrouter" ? em.thinkingLevels : path.offer?.thinking;
+      // A provider path prices on its own offer (the OpenRouter blend as a
+      // labelled proxy when the offer has no price); an OpenRouter path prices
+      // on the route (or the blend for the no-route fallback).
+      const basisPrice = path.provider === "openrouter" ? em.price : (path.offer?.price ?? em.price);
+      const rv = roleValueOnRoute(em, def, path.route, cacheHitRate, lambda, qW, basisPrice, levels);
+      if (rv === null) continue;
+      out.push({
+        model: em,
+        path: path.id,
+        provider: path.provider,
+        routeSlug: path.routeSlug,
+        value: rv.value,
+        q: rv.q,
+        priceEff: rv.priceEff,
+        throughput: roleMetricValue(em, "throughput", path.route, cacheHitRate),
+        parts: rv.parts,
+        providerBonus: providerBonusFor(path.provider, order, bonus),
+        priceSource: path.provider === "openrouter" ? "openrouter" : path.offer?.price != null ? "reference" : "openrouter-proxy",
+        thinking: def.thinking === undefined ? "off" : effectiveThinkingLevel(def.thinking, levels, em.thinking),
+      });
+    }
+  }
+  out.sort((a, b) => {
+    if (a.value !== b.value) return b.value - a.value;
+    if (a.priceEff !== b.priceEff) return a.priceEff - b.priceEff;
+    if (a.model.id !== b.model.id) return a.model.id < b.model.id ? -1 : 1;
+    return a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
+  });
+  return out;
 }
 
 // ---------------------------------------------------------------------------
