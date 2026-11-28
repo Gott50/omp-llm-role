@@ -689,8 +689,13 @@ export async function runUpdater(trigger: Trigger, deps: Deps, opts?: { force?: 
     // per-path chains the updater did not choose; the updater must not clobber
     // them. A role with no existing chain (or a changed selector) is written as
     // today, so a fresh kept role still gets its chain.
+    //
+    // "Unchanged" is the decision reason, not `from === to`: `from` is the raw
+    // config selector (a bare `openrouter/org/kept`) while `to` is the
+    // normalized one (`openrouter/org/kept:off`), so a kept role whose line is
+    // bare would otherwise trip a string compare and lose its chain.
     for (const d of decisions) {
-      if (d.from !== d.to) continue;
+      if (d.reason !== "kept-eligible" && d.reason !== "kept-margin") continue;
       const existing = current.chainValues[d.chainKey];
       if (existing !== undefined && existing.length > 0) delete chainUpserts[d.chainKey];
     }

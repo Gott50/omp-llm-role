@@ -92,11 +92,26 @@ test("rankPaths sorts value desc, then priceEff asc, then model id, then path id
   );
 });
 
-test("merged mode is one row per model and the honest value (byte-identical contract)", () => {
+test("merged mode is byte-identical: a golden fixture of the merged rows", () => {
+  // A fixed fixture pins the merged output (one row per model, effective
+  // provider, blended OpenRouter price, model-level q) so a future change to the
+  // merged path fails here. λ = 0.5/0.5/20 = 0.05; q = (general+20)/80.
   const models = [routed("a", 90, 1, 100, ["r1", "r2"]), makeModel("b", 80, 5, 60)];
   const merged = rankRole(DEF, models);
-  assert.equal(merged.length, 2);
-  for (const r of merged) assert.ok(Math.abs(r.value - (r.q - roleLambda(DEF) * r.priceEff)) < 1e-12);
+  const golden = [
+    { id: "a", value: 1.325, q: 1.375, priceEff: 1, provider: "openrouter", priceSource: "openrouter" },
+    { id: "b", value: 1.0, q: 1.25, priceEff: 5, provider: "openrouter", priceSource: "openrouter" },
+  ];
+  assert.equal(merged.length, golden.length);
+  merged.forEach((r, i) => {
+    assert.equal(r.model.id, golden[i].id);
+    assert.equal(r.provider, golden[i].provider);
+    assert.equal(r.priceSource, golden[i].priceSource);
+    assert.ok(Math.abs(r.value - golden[i].value) < 1e-12, `value ${r.value}`);
+    assert.ok(Math.abs(r.q - golden[i].q) < 1e-12, `q ${r.q}`);
+    assert.ok(Math.abs(r.priceEff - golden[i].priceEff) < 1e-12, `priceEff ${r.priceEff}`);
+    assert.ok(Math.abs(r.value - (r.q - roleLambda(DEF) * r.priceEff)) < 1e-12);
+  });
   // The unmerged view expands the same models into more rows.
   assert.ok(rankPaths(DEF, models).length > merged.length);
 });

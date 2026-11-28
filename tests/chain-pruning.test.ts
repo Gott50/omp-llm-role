@@ -106,6 +106,20 @@ test("a kept role's existing chain is preserved, never reverted (issue #137)", a
   assert.deepEqual(doc.retry.fallbackChains["openrouter/org/model-a"], ["openrouter/org/model-a@r1", "flocta/org/model-a"]);
 });
 
+test("a kept role whose config line is bare still preserves its chain (issue #137)", async () => {
+  // The config line is bare (`openrouter/org/model-a`), so `from !== to`
+  // (`to` carries `:off`). The preserve rule keys on the decision reason, not a
+  // string compare, so the chain survives.
+  const config = 'modelRoles:\n  default: openrouter/org/model-a\nretry:\n  fallbackChains:\n    openrouter/org/model-a:\n      - "openrouter/org/model-a@r1"\n      - "flocta/org/model-a"\n';
+  const dir = setupAgentDir(config, { lastRunDay: null, managedRoles: [], roleLastSelector: {}, pluginWrittenChainKeys: ["openrouter/org/model-a"], previousModelRoles: null });
+  const optOut = Object.fromEntries(["smol", "slow", "vision", "plan", "commit", "tiny", "task", "advisor", "designer"].map((r) => [r, { weights: null }]));
+  const result = await runInTempDir(dir, () => runUpdater("manual", fakeDeps(MODELS, { roles: optOut }), { force: true }));
+  assert.equal(result.decisions[0].reason, "kept-eligible");
+  assert.notEqual(result.decisions[0].from, result.decisions[0].to);
+  const doc = parseYaml(readFileSync(join(dir, "config.yml"), "utf8")) as { retry: { fallbackChains: Record<string, string[]> } };
+  assert.deepEqual(doc.retry.fallbackChains["openrouter/org/model-a"], ["openrouter/org/model-a@r1", "flocta/org/model-a"]);
+});
+
 test("writeFallbackChains: false leaves chains untouched and prunes nothing", async () => {
   const dir = setupAgentDir(CONFIG, STATE);
   const result = await runInTempDir(dir, () => runUpdater("manual", fakeDeps(MODELS, { writeFallbackChains: false }), { force: true }));
