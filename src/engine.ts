@@ -641,13 +641,22 @@ export function parseModelPage(html: string): OpenRouterEndpointRecord[] | null 
 }
 
 /** Fetch one model page and extract its provider records; one retry on transient
- * failure, permanent 404/410 gives up immediately. */
-async function fetchPageRecords(slug: string): Promise<OpenRouterEndpointRecord[] | null> {
+ * failure, permanent 404/410 gives up immediately. Exported for the body-cancel
+ * test (a non-OK status must release the socket, or the CLI hangs after writing). */
+export async function fetchPageRecords(slug: string): Promise<OpenRouterEndpointRecord[] | null> {
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const res = await fetch(`https://openrouter.ai/${slug}`, { headers: { "user-agent": UA }, signal: AbortSignal.timeout(30_000) });
-      if (res.status === 404 || res.status === 410) return null;
+      if (res.status === 404 || res.status === 410) {
+        // Permanent: drain the (usually tiny) error body so the socket is released.
+        await res.body?.cancel();
+        return null;
+      }
       if (res.ok) return parseModelPage(await res.text());
+      // Non-OK, non-permanent (429/5xx): the body is neither read nor cancelled
+      // by the caller, so undici keeps the connection busy and the process can
+      // hang after the report is written. Cancel it before the retry.
+      await res.body?.cancel();
     } catch {
       // timeout/network error: fall through to the retry
     }
