@@ -477,8 +477,9 @@ can refuse a model the gateway itself calls text-only even when llm-stats says
 multimodal. The join and the offer map live in `src/provider-priority.ts` (scoring.md, *Provider
 priority*).
 
-**The daily refresh.** For each prioritized non-OpenRouter provider (the global
-`providerPriority` plus every role's override), the updater's daily run
+**The daily refresh.** For every non-OpenRouter provider omp has set up
+(`providerIds()` reads the `providers:` block of `models.yml`; the discount keys
+are not the set), the updater's daily run
 (`providerMergedCatalog` in `src/updater.ts`) runs a best-effort
 `omp models refresh <provider>` (`refreshProviderCatalog`) and then reads the
 fresh list back with `omp models ls --json`, filtered to that provider
@@ -499,7 +500,7 @@ in `src/provider-catalog.ts`; the updater's `Deps` injects them so tests supply
 fakes.
 
 **The static-provider note.** The plugin never writes `models.yml`. When a
-prioritized provider's entry carries no `discovery` block (`providerDiscovery`,
+set-up provider's entry carries no `discovery` block (`providerDiscovery`,
 a line-oriented `models.yml` scan — no runtime YAML dependency), the run notes
 the exact snippet to add once:
 `@<provider>: catalog is static — add discovery: { type: openai-models-list } to

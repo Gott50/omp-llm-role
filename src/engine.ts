@@ -2062,8 +2062,8 @@ export async function loadRankData(opts?: { refresh?: boolean; url?: string; rol
 /** Rank each role over the models. `roles` comes from resolved settings (shipped
  * defaults and/or user-defined role weight sets), not a hardcoded table.
  */
-export function computeRankings(models: Model[], roles: Record<string, RoleDef>): Record<string, Ranked[]> {
+export function computeRankings(models: Model[], roles: Record<string, RoleDef>, discounts: ProviderDiscounts = {}): Record<string, Ranked[]> {
   const rankings: Record<string, Ranked[]> = {};
-  for (const [role, def] of Object.entries(roles)) rankings[role] = rankRole(def, models);
+  for (const [role, def] of Object.entries(roles)) rankings[role] = rankRole(def, models, discounts);
   return rankings;
 }

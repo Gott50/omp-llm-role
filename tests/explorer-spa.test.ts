@@ -112,6 +112,14 @@ test("the settings panel exposes the global priority as text and the bonus as a 
   assert.match(app, /providerBonus: \{ min: 0, max: 1, step: 0\.001 \}/);
 });
 
+test("the settings panel exposes the provider-discounts editor", () => {
+  assert.match(app, /function providerDiscountsField\(\)/);
+  assert.match(app, /panel\.append\(providerDiscountsField\(\)\)/);
+  // The generic field loop skips the record; it has its own editor.
+  assert.match(app, /if \(key === "providerDiscounts"\) continue;/);
+  assert.match(app, /providerDiscounts: "Provider discounts:/);
+});
+
 test("the role editor exposes the per-role overrides", () => {
   assert.match(app, /text: "Provider priority" \}\)/, "the role editor has a Provider priority section");
   assert.match(app, /providerFields\.append\(providerPriorityField\(def\)\)/);

@@ -586,6 +586,7 @@ test("readScopeRoles returns the scope's authored, resolved and default global s
     qualityFloor: 0.9,
     providerPriority: [],
     providerBonus: 0.05,
+    providerDiscounts: {},
     activateDefaultOnEmptySession: true,
     errorReporting: "off",
     tokenProfile: null,

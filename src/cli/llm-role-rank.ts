@@ -375,7 +375,7 @@ async function main(): Promise<number> {
   }
   enrichCatalogData(models, catalog);
 
-  const rankings = computeRankings(models, roles);
+  const rankings = computeRankings(models, roles, resolved?.settings.providerDiscounts ?? {});
 
   let report: string;
   if (asJson) {

@@ -13,6 +13,7 @@ import {
   SUFFIX_LEVELS,
   thinkingPriceFactor,
   type Model,
+  type ProviderDiscounts,
   type Ranked,
   type RoleDef,
   type SuffixLevel,
@@ -45,8 +46,8 @@ export type LeaderFlip = {
  * basis the route choice itself moves with the price weight, so the threshold is
  * a first-order estimate.
  */
-export function leaderFlip(def: RoleDef, models: Model[]): LeaderFlip | null {
-  const ranked = rankRole(def, models);
+export function leaderFlip(def: RoleDef, models: Model[], discounts: ProviderDiscounts = {}): LeaderFlip | null {
+  const ranked = rankRole(def, models, discounts);
   const leader = ranked[0];
   if (leader === undefined) return null;
   let best: { lambda: number; challenger: Ranked } | null = null;
@@ -87,10 +88,10 @@ export type ThinkingLevelRow = {
  * The factor is a price-sensitivity amplifier, not a hidden cost: it multiplies
  * `priceEff`, so it penalizes expensive models more in absolute λ-units.
  */
-export function thinkingLevelEffect(def: RoleDef, models: Model[]): ThinkingLevelRow[] | null {
+export function thinkingLevelEffect(def: RoleDef, models: Model[], discounts: ProviderDiscounts = {}): ThinkingLevelRow[] | null {
   if (def.thinking === undefined) return null;
   return (Object.keys(SUFFIX_LEVELS) as SuffixLevel[]).map((level) => {
-    const leader = rankRole({ ...def, thinking: level }, models)[0];
+    const leader = rankRole({ ...def, thinking: level }, models, discounts)[0];
     return {
       level,
       factor: thinkingPriceFactor(level),

@@ -239,6 +239,28 @@ function editedFeatures(settings: Record<string, unknown> | undefined, committed
   return out;
 }
 
+/** The edited global provider discounts: the working copy's `providerDiscounts`
+ * record (or its flat `providerDiscounts.<provider>` keys). An absent edited set
+ * keeps the scope's committed discounts; a posted set without the key clears
+ * them (the delete-then-write Export semantics). Invalid entries are dropped —
+ * the panel's own validation surfaces them before Export. */
+function effectiveDiscounts(settings: Record<string, unknown> | undefined, committed: Record<string, number>): Record<string, number> {
+  if (settings === undefined) return committed;
+  const out: Record<string, number> = {};
+  const record = settings.providerDiscounts;
+  if (isRecord(record)) {
+    for (const [provider, v] of Object.entries(record)) {
+      if (typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 1) out[provider] = v;
+    }
+    return out;
+  }
+  for (const [key, v] of Object.entries(settings)) {
+    if (!key.startsWith("providerDiscounts.")) continue;
+    if (typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 1) out[key.slice("providerDiscounts.".length)] = v;
+  }
+  return out;
+}
+
 /** The raw settings map a preview resolves: the scope's own map with every
  * global key replaced by the edited set and `roles` replaced by the edited defs,
  * so `roleUniverse` sees the edited `enabled` flags. The global half is the SAME
@@ -382,12 +404,13 @@ async function handleRank(req: IncomingMessage, res: ServerResponse, opts: Explo
   // role against its effective def (shipped defaults merged with its overrides) so
   // selecting it still shows deltas, not an empty baseline.
   const baselineDef = state.roles[role] ?? state.universe[role]?.def ?? state.defaults[role];
-  const baseline = baselineDef ? rankRole(baselineDef, rank.models) : [];
+  const discounts = effectiveDiscounts(edited, state.settings?.resolved?.providerDiscounts ?? {});
+  const baseline = baselineDef ? rankRole(baselineDef, rank.models, discounts) : [];
   // The EFFECTIVE selection rule: the posted def's own `selection`/`qualityFloor`
   // wins over the scope's global. `cheapest` computes the bar over the same
   // ranking the rows show; `value` has no bar and marks the value leader, so the
   // SPA always has a pick to mark. An empty pool has neither.
-  const ranked = rankRole(def, rank.models);
+  const ranked = rankRole(def, rank.models, discounts);
   const mode = def.selection ?? state.selection.mode;
   const floor = def.qualityFloor ?? state.selection.qualityFloor;
   const bar = mode === "cheapest" ? barSelection(ranked, floor) : null;
@@ -400,8 +423,8 @@ async function handleRank(req: IncomingMessage, res: ServerResponse, opts: Explo
   // The merge-providers toggle (issue #137): merged = one row per model (today);
   // unmerged = one row per (model, serving path).
   const rows = session.mergeProviders
-    ? rankRows(def, rank.models, baseline, state.availability, profile, bar)
-    : rankPathRows(def, rank.models, baseline, state.availability, profile, bar);
+    ? rankRows(def, rank.models, baseline, state.availability, profile, bar, discounts)
+    : rankPathRows(def, rank.models, baseline, state.availability, profile, bar, discounts);
   sendJson(res, 200, {
     // The unmerged view has one row per path; `eligible` counts models, so the
     // header's model count stays a model count (issue #137).
@@ -438,21 +461,22 @@ async function handleExplain(req: IncomingMessage, res: ServerResponse, opts: Ex
   // resolved, so the preview must apply the scope's global flags first — the
   // edited ones when the caller posted them.
   const def = expandFeatures(authored, editedFeatures(edited, state.features ?? {}));
+  const discounts = effectiveDiscounts(edited, state.settings?.resolved?.providerDiscounts ?? {});
   // A per-path row (issue #137) explains that path, not the model's effective
   // provider: the clicked path's price basis, throughput source and q.
   const path = typeof body.path === "string" ? body.path : null;
   if (path !== null) {
-    const explanation = explainPath(def, rank.models, body.modelId, path, state.availability);
+    const explanation = explainPath(def, rank.models, body.modelId, path, state.availability, discounts);
     return sendJson(res, 200, { ...explanation, errors: validateRole(body.role, authored) });
   }
-  const explanation = explainModel(def, rank.models, body.modelId, body.role, state.availability, resolveTokenProfile(body.role, opts.getUsageRows?.(scope) ?? [], opts.tokenProfile ?? null));
+  const explanation = explainModel(def, rank.models, body.modelId, body.role, state.availability, resolveTokenProfile(body.role, opts.getUsageRows?.(scope) ?? [], opts.tokenProfile ?? null), discounts);
   // The two price-lever readouts are role-level, so they ride beside the
   // per-model decomposition — computed on the active pool, so the readout and
   // the ranking above it agree.
   sendJson(res, 200, {
     ...explanation,
-    leaderFlip: leaderFlip(def, rank.models),
-    thinkingLevels: thinkingLevelEffect(def, rank.models),
+    leaderFlip: leaderFlip(def, rank.models, discounts),
+    thinkingLevels: thinkingLevelEffect(def, rank.models, discounts),
     errors: validateRole(body.role, authored),
   });
 }

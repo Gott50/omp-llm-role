@@ -25,6 +25,7 @@ test("schema covers every global knob and every shipped role field", () => {
     "qualityFloor",
     "providerPriority",
     "providerBonus",
+    "providerDiscounts",
     "tokenProfile.inputTokens",
     "tokenProfile.outputTokens",
   ]) {
@@ -52,6 +53,8 @@ test("schema rows carry the shipped defaults", () => {
   assert.equal(schema.errorReporting.default, DEFAULT_SETTINGS.errorReporting);
   assert.equal(schema.providerPriority.default, "");
   assert.equal(schema.providerBonus.default, DEFAULT_SETTINGS.providerBonus);
+  assert.equal(schema.providerDiscounts.type, "string");
+  assert.equal(schema.providerDiscounts.default, "{}");
   for (const [name, def] of Object.entries(DEFAULT_ROLES)) {
     assert.equal(schema[`roles.${name}.enabled`].default, def.enabled ?? true);
     assert.equal(schema[`roles.${name}.thinking`].default, def.thinking);

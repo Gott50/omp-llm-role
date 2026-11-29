@@ -11,7 +11,7 @@
  * against each other on a probe-clean fixture.
  */
 
-import { autoPinApplies, barSelection, computeRankings, effectiveThinkingLevel, endpointFilterDrops, pickOrder, providerPinDrops, rankedRoutes, rankPaths, type Model, type PathRow, type Ranked, type RankData, type RoleDef, type SelectionMode } from "./engine.ts";
+import { autoPinApplies, barSelection, computeRankings, effectiveThinkingLevel, endpointFilterDrops, pickOrder, providerPinDrops, rankedRoutes, rankPaths, type Model, type PathRow, type ProviderDiscounts, type Ranked, type RankData, type RoleDef, type SelectionMode } from "./engine.ts";
 import { currentRankingId, resolveProviderVariant, resolveVariant, splitThinkingSuffix, type CatalogEntry, type KeyAvailability, type Tier } from "./availability.ts";
 import { chainProviderOrder, providerBonusFor, providerLevelSuffix, providerOf, providerOrder, providerOrderForRole, requiredCapabilities } from "./provider-priority.ts";
 import { roleUniverse, type ResolvedSettings } from "./settings.ts";
@@ -167,11 +167,11 @@ export function cheapestOrder(usable: readonly Candidate[], floor: number): Cand
  * selector with no margin check (US 29). This rebuilds the incumbent on the
  * selector's provider so a provider change is a normal switch.
  */
-export function incumbentOnProvider(model: Model, def: RoleDef, provider: string, catalog: readonly CatalogEntry[], tier: "billed" | "free"): Candidate | null {
+export function incumbentOnProvider(model: Model, def: RoleDef, provider: string, catalog: readonly CatalogEntry[], tier: "billed" | "free", discounts: ProviderDiscounts = {}): Candidate | null {
   // The incumbent is the model's serving path on `provider`, not the merged
   // best path: forcing the provider into the order adds its path, and the
   // per-path ranking may still prefer another provider's path.
-  const path = rankPaths({ ...def, providerPriority: [provider] }, [model]).find((p) => p.provider === provider);
+  const path = rankPaths({ ...def, providerPriority: [provider] }, [model], discounts).find((p) => p.provider === provider);
   if (path === undefined) return null;
   const catalogId = resolveProviderVariant(model.id, provider, catalog, tier);
   if (catalogId === null) return null;
@@ -201,6 +201,9 @@ export function incumbentCandidate(input: {
   def: RoleDef;
   catalog: readonly CatalogEntry[];
   tier: "billed" | "free";
+  /** The provider-discount overlay the run/preview ranks with, so the
+   * incumbent's value is on the same basis as the challenger's. */
+  discounts?: ProviderDiscounts;
   clean: (c: Candidate) => boolean;
 }): Candidate | null {
   if (input.currentId === null) return null;
@@ -210,7 +213,7 @@ export function incumbentCandidate(input: {
   if (currentProvider === null || (poolCurrent.ranked.provider ?? "openrouter") === currentProvider) {
     return input.clean(poolCurrent) ? poolCurrent : null;
   }
-  const incumbent = incumbentOnProvider(poolCurrent.ranked.model, input.def, currentProvider, input.catalog, input.tier);
+  const incumbent = incumbentOnProvider(poolCurrent.ranked.model, input.def, currentProvider, input.catalog, input.tier, input.discounts ?? {});
   return incumbent !== null && input.clean(incumbent) ? incumbent : null;
 }
 
@@ -693,7 +696,7 @@ export function previewSelection(input: {
     }
     const candidates: Candidate[] = [];
     if (mergeProviders) {
-      const rankings = computeRankings(rank.models, { [role]: def });
+      const rankings = computeRankings(rank.models, { [role]: def }, settings.providerDiscounts);
       for (const ranked of rankings[role] ?? []) {
         const catalogId = resolveProviderVariant(ranked.model.id, ranked.provider ?? "openrouter", providerCatalog, tier);
         if (catalogId !== null) candidates.push({ ranked, catalogId });
@@ -703,7 +706,7 @@ export function previewSelection(input: {
       // real per-path ranking's order. Each row carries its own q/value.
       // `rankPaths` already applies the model-level gates; the keyed prune is
       // applied below.
-      for (const p of rankPaths(def, rank.models)) {
+      for (const p of rankPaths(def, rank.models, settings.providerDiscounts)) {
         const catalogId = p.provider === "openrouter" ? resolveProviderVariant(p.model.id, "openrouter", providerCatalog, tier) : (p.model.providerOffers?.[p.provider]?.catalogId ?? null);
         if (catalogId === null) continue;
         candidates.push({
@@ -760,6 +763,7 @@ export function previewSelection(input: {
       def,
       catalog: providerCatalog,
       tier,
+      discounts: settings.providerDiscounts,
       // Probe-optimistic: only the keyed verdict applies (a key-blocked
       // OpenRouter incumbent is not kept).
       clean: (c) => {

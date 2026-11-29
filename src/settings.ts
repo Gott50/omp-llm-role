@@ -271,6 +271,13 @@ export type ResolvedSettings = {
    * `providerBonus` overrides it (authored-wins).
    */
   providerBonus: number;
+  /**
+   * Global provider-discount overlay: provider id → fraction off (`0.9` = 90%
+   * off, price × 0.1). Applied only to a provider path priced on its own
+   * `reference` price; OpenRouter paths and `openrouter-proxy` paths are never
+   * discounted. Default `{}` leaves every price unchanged.
+   */
+  providerDiscounts: Record<string, number>;
   roles: Record<string, RoleDef>;
   activateDefaultOnEmptySession: boolean;
   /** Opt-in reporting of unexpected plugin errors as GitHub issues on the
@@ -296,6 +303,7 @@ export const DEFAULT_SETTINGS: ResolvedSettings = {
   qualityFloor: 0.9,
   providerPriority: [],
   providerBonus: 0.05,
+  providerDiscounts: {},
   roles: DEFAULT_ROLES,
   activateDefaultOnEmptySession: true,
   errorReporting: "off",
@@ -320,6 +328,7 @@ export type GlobalSettings = {
   qualityFloor: number;
   providerPriority: string[];
   providerBonus: number;
+  providerDiscounts: Record<string, number>;
   activateDefaultOnEmptySession: boolean;
   errorReporting: "off" | "ask" | "auto";
   tokenProfile: TokenProfile | null;
@@ -339,6 +348,7 @@ export function globalSettingsOf(settings: ResolvedSettings): GlobalSettings {
     qualityFloor: settings.qualityFloor,
     providerPriority: [...settings.providerPriority],
     providerBonus: settings.providerBonus,
+    providerDiscounts: { ...settings.providerDiscounts },
     activateDefaultOnEmptySession: settings.activateDefaultOnEmptySession,
     errorReporting: settings.errorReporting,
     tokenProfile: settings.tokenProfile === null ? null : { ...settings.tokenProfile },
@@ -435,6 +445,11 @@ export function deriveSettingsSchema(): Record<string, PluginSettingSchema> {
       min: 0,
       max: 1,
       step: 0.001,
+    },
+    providerDiscounts: {
+      type: "string",
+      description: "JSON object of provider id → fraction off (0.9 = 90% off, price × 0.1); e.g. {\"flocta\": 0.9}",
+      default: "{}",
     },
     "tokenProfile.inputTokens": {
       type: "number",
@@ -771,6 +786,71 @@ function validateProviderBonus(target: Record<string, unknown>, prefix: string, 
 }
 
 /**
+ * Validate a `providerDiscounts` value in place: a record of provider id →
+ * fraction off in [0, 1]. The lock file may carry the record directly (the
+ * explorer's editor) or as a JSON string (omp's `/settings` tab, whose schema
+ * row is a string). A non-record resets the field to `{}`; an invalid entry is
+ * reported per provider and dropped, so the resolved settings stay usable.
+ */
+function validateProviderDiscounts(target: Record<string, unknown>, errors: string[]): void {
+  const raw = target.providerDiscounts;
+  if (raw === undefined) {
+    target.providerDiscounts = {};
+    return;
+  }
+  let value: unknown = raw;
+  if (typeof raw === "string") {
+    try {
+      value = JSON.parse(raw);
+    } catch {
+      errors.push(`providerDiscounts: must be an object of provider id → fraction in [0, 1], got ${JSON.stringify(raw)}`);
+      target.providerDiscounts = {};
+      return;
+    }
+  }
+  if (!isRecord(value)) {
+    errors.push(`providerDiscounts: must be an object of provider id → fraction in [0, 1], got ${JSON.stringify(raw)}`);
+    target.providerDiscounts = {};
+    return;
+  }
+  const out: Record<string, number> = {};
+  for (const [provider, v] of Object.entries(value)) {
+    if (typeof v !== "number" || !Number.isFinite(v) || v < 0 || v > 1) {
+      errors.push(`providerDiscounts.${provider}: must be a number in [0, 1], got ${JSON.stringify(v)}`);
+      continue;
+    }
+    out[provider] = v;
+  }
+  target.providerDiscounts = out;
+}
+
+/** The legacy provider-preference keys (spec #116) that `providerDiscounts`
+ * replaces. A lock file carrying any of them loads with a warning and the next
+ * settings write strips them. Kept isolated so #152 can leave the strip in
+ * place after the keys are removed from the schema. */
+export const LEGACY_PROVIDER_KEYS = ["providerPriority", "providerBonus"] as const;
+
+/** Every legacy provider-preference key present in a raw settings map: the
+ * global keys, the nested per-role keys, and the flat `roles.<name>.<key>`
+ * form. Empty when the lock file is clean. */
+export function legacyProviderKeys(raw: Record<string, unknown>): string[] {
+  const out: string[] = [];
+  for (const key of LEGACY_PROVIDER_KEYS) if (key in raw) out.push(key);
+  const roles = raw.roles;
+  if (isRecord(roles)) {
+    for (const [name, def] of Object.entries(roles)) {
+      if (!isRecord(def)) continue;
+      for (const key of LEGACY_PROVIDER_KEYS) if (key in def) out.push(`roles.${name}.${key}`);
+    }
+  }
+  for (const key of Object.keys(raw)) {
+    if (!key.startsWith("roles.")) continue;
+    if (LEGACY_PROVIDER_KEYS.some((legacy) => key.endsWith(`.${legacy}`))) out.push(key);
+  }
+  return [...new Set(out)];
+}
+
+/**
  * Deep-merge the raw settings map over the shipped defaults and validate the
  * result. Roles whose resolved `weights` is null are dropped (explicit
  * opt-out). Never mutates the defaults. One error string per violation; an empty
@@ -810,6 +890,7 @@ export function resolveSettings(raw: Record<string, unknown>): { settings: Resol
   }
   validateProviderPriority(merged as unknown as Record<string, unknown>, "", errors);
   validateProviderBonus(merged as unknown as Record<string, unknown>, "", errors);
+  validateProviderDiscounts(merged as unknown as Record<string, unknown>, errors);
 
   // The per-task token profile: null (no profile), or a record whose two counts
   // are finite numbers >= 0. One error string per violation.

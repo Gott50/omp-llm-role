@@ -2400,10 +2400,11 @@ test("POST /api/preview routes a provider-priority pick to the provider's select
     }),
   );
   try {
-    const { body } = await postJson(handle.url, "/api/preview", { settings: { providerPriority: "flocta" }, roles: { previewrole: PREVIEW_ROLE } });
+    const { body } = await postJson(handle.url, "/api/preview", { settings: {}, roles: { previewrole: { ...PREVIEW_ROLE, providerPriority: ["flocta"] } } });
     const decision = decisionOf(body, "previewrole");
-    // The preview resolves the edited global priority into the role and writes
-    // the effective provider's selector — the same `previewSelection` the run uses.
+    // The preview resolves the role's provider priority and writes the effective
+    // provider's selector — the same `previewSelection` the run uses. (The global
+    // legacy key is stripped on write; the role-level key survives until #152.)
     assert.equal(decision.to, "flocta/org/model-a");
   } finally {
     await handle.close();

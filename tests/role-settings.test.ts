@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { isRecord } from "../src/guards.ts";
 import { GLOBAL_SETTING_KEYS, mergeExport, mergeSettings, writeRoleSettings } from "../src/role-settings.ts";
-import { DEFAULT_ROLES, deriveSettingsSchema, readPluginSettingsMap, resolveSettings } from "../src/settings.ts";
+import { DEFAULT_ROLES, DEFAULT_SETTINGS, deriveSettingsSchema, readPluginSettingsMap, resolveSettings } from "../src/settings.ts";
 
 const PLUGIN = "omp-llm-role";
 
@@ -188,7 +188,7 @@ test("writeRoleSettings dryRun validates the global half and writes nothing", ()
   assert.equal(readFileSync(lockPath, "utf8"), seed);
 });
 
-test("mergeSettings writes a role's provider priority and bonus as flat keys that resolve", () => {
+test("mergeSettings strips a role's legacy provider priority and bonus on write", () => {
   const merged = mergeSettings(
     { settings: {} },
     { roles: { slow: { ...DEFAULT_ROLES.slow, providerPriority: ["flocta", "openrouter"], providerBonus: 0.1 } } },
@@ -196,15 +196,17 @@ test("mergeSettings writes a role's provider priority and bonus as flat keys tha
   assert.ok("lock" in merged);
   if (!("lock" in merged)) return;
   const plugin = pluginOf(merged.lock);
-  assert.equal(plugin["roles.slow.providerPriority"], "flocta, openrouter");
-  assert.equal(plugin["roles.slow.providerBonus"], 0.1);
+  // Legacy keys are replaced by providerDiscounts: the next write strips them.
+  assert.equal(plugin["roles.slow.providerPriority"], undefined);
+  assert.equal(plugin["roles.slow.providerBonus"], undefined);
   const { settings, errors } = resolveSettings(plugin);
   assert.deepEqual(errors, []);
-  assert.deepEqual(settings.roles.slow.providerPriority, ["flocta", "openrouter"]);
-  assert.equal(settings.roles.slow.providerBonus, 0.1);
+  // The role falls back to the global (empty priority, shipped bonus).
+  assert.deepEqual(settings.roles.slow.providerPriority, []);
+  assert.equal(settings.roles.slow.providerBonus, DEFAULT_SETTINGS.providerBonus);
 });
 
-test("mergeSettings writes an authored empty provider priority as \"\" so it overrides the global", () => {
+test("mergeSettings strips an authored empty legacy provider priority on write", () => {
   const merged = mergeSettings(
     { settings: { [PLUGIN]: { providerPriority: "flocta" } } },
     { roles: { slow: { ...DEFAULT_ROLES.slow, providerPriority: [] } } },
@@ -212,10 +214,12 @@ test("mergeSettings writes an authored empty provider priority as \"\" so it ove
   assert.ok("lock" in merged);
   if (!("lock" in merged)) return;
   const plugin = pluginOf(merged.lock);
-  assert.equal(plugin["roles.slow.providerPriority"], "");
+  assert.equal(plugin["roles.slow.providerPriority"], undefined);
   const { settings, errors } = resolveSettings(plugin);
   assert.deepEqual(errors, []);
-  assert.deepEqual(settings.roles.slow.providerPriority, []);
+  // A role-only write does not touch the global half, so the role inherits the
+  // still-present global legacy key; a settings write strips that too.
+  assert.deepEqual(settings.roles.slow.providerPriority, ["flocta"]);
 });
 
 test("mergeSettings leaves an absent provider key unwritten and removes a stale one", () => {

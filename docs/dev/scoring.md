@@ -115,9 +115,13 @@ own throughput and its own `priceEff` from its own price:
 - **`discounts`** is the provider-discount overlay (fraction off, `0.9` = 90%
   off, price × 0.1). It applies only to a provider path whose price source is
   `reference`; an `openrouter-proxy` path and every OpenRouter path are never
-  discounted. `maxPriceUsdPerM` gates the **undiscounted** price. The setting
-  that supplies the map is issue #151; `rankPaths`/`rankRole` accept it now
-  (default `{}`).
+  discounted. `maxPriceUsdPerM` gates the **undiscounted** price. The setting is
+  the global `providerDiscounts` record (default `{}`; each value a finite
+  number in `[0, 1]`); `rankPaths`/`rankRole`/`computeRankings` take it as a
+  parameter, and every ranking/config-decision caller passes
+  `settings.providerDiscounts`. The legacy `providerPriority`/`providerBonus`
+  keys are deprecated: a lock file carrying them loads with a warning and the
+  next settings write strips them (see writes-and-state.md).
 
 ### Selection rule — the cheapest model above the bar
 

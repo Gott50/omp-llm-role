@@ -459,7 +459,11 @@ passing.
     fake-deps harness). **The provider-priority agreement fixture** in
     `selection-preview.test.ts` extends the preview-vs-run agreement (item 38) to
     a provider-priority case, so the preview and the run cannot drift on the
-    provider, the selector or the chain.
+    provider, the selector or the chain. **The provider-discounts seam**
+    (`provider-discounts.test.ts`, issue #151) covers the 0.9 → 10% reference
+    price, the unchanged proxy path, the undiscounted `maxPriceUsdPerM` cap, and
+    the legacy warn/strip; `settings.test.ts` covers the record/JSON-string
+    validation and `provider-catalog.test.ts` covers `providerIds`.
 
 40. **Per-path ranking** (`per-path.test.ts`, issues #137/#150) — the real
     ranking: `rankPaths` expands each eligible model into its gate-passing

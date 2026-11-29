@@ -207,6 +207,7 @@ function fmtDefault(value) {
   if (value === undefined || value === null) return "—";
   if (typeof value === "boolean") return value ? "true" : "false";
   if (Array.isArray(value)) return value.length === 0 ? "—" : value.join(", ");
+  if (typeof value === "object") return JSON.stringify(value);
   return String(value);
 }
 
@@ -231,6 +232,24 @@ function effectiveGlobalPriority() {
 function effectiveGlobalBonus() {
   const value = "providerBonus" in state.settingsEdited ? state.settingsEdited.providerBonus : defaultOf("providerBonus");
   return typeof value === "number" && Number.isFinite(value) ? value : defaultOf("providerBonus");
+}
+
+/** The edited global provider discounts: the working copy's record, else the
+ * shipped default `{}`. A non-record falls back to the default. */
+function effectiveGlobalDiscounts() {
+  const value = "providerDiscounts" in state.settingsEdited ? state.settingsEdited.providerDiscounts : defaultOf("providerDiscounts");
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return {};
+  return { ...value };
+}
+
+/** Set (or clear) the global provider discounts. An empty record deletes the
+ * key, so Export never writes a redundant `{}`. Invalid in-progress values are
+ * kept so the panel's validation can render them; the server drops them from
+ * the ranking and rejects them on Export. */
+function setDiscounts(next) {
+  const entries = Object.entries(next);
+  if (entries.length === 0) delete state.settingsEdited.providerDiscounts;
+  else state.settingsEdited.providerDiscounts = Object.fromEntries(entries);
 }
 
 /** The universe def is filled with the shipped provider defaults (spec #116), so
@@ -283,6 +302,19 @@ function settingsDirty() {
 /** The server's own validation, mirrored so the panel can show the error as you
  * type. Returns null for a valid value (or a key with no range). */
 function validateGlobal(key, value) {
+  // The provider discounts are a record, not a number: mirror the server's
+  // `validateProviderDiscounts` (each value a finite number in [0, 1]).
+  if (key === "providerDiscounts") {
+    if (value === null || typeof value !== "object" || Array.isArray(value)) {
+      return key + ": must be an object of provider id → fraction in [0, 1]";
+    }
+    for (const [provider, v] of Object.entries(value)) {
+      if (typeof v !== "number" || !Number.isFinite(v) || v < 0 || v > 1) {
+        return "providerDiscounts." + provider + ": must be a number in [0, 1], got " + JSON.stringify(v);
+      }
+    }
+    return null;
+  }
   // The provider priority is a list, not a number: mirror the server's
   // `coerceProviderPriority` + per-entry check (non-empty, no `@`/`:`).
   if (key === "providerPriority") {
@@ -445,6 +477,7 @@ const GLOBAL_TIPS = {
   qualityFloor: "In cheapest mode, the fraction of the pool's highest-q model's quality a cheaper candidate must retain (0 disables; inert in value mode).",
   providerPriority: "Ordered omp provider ids the plugin prefers, comma-separated (e.g. flocta, openrouter). Empty = no preference (today's behavior).",
   providerBonus: "Soft provider preference (0–1): a value-unit nudge in value mode, a price-fraction discount in cheapest mode. 0 disables the pick preference.",
+  providerDiscounts: "Provider discounts: provider id → fraction off (0.9 = 90% off, price × 0.1). Applied only to a provider path priced on its own reference price; OpenRouter and proxy paths are never discounted. The maxPriceUsdPerM cap still gates the undiscounted price.",
   activateDefaultOnEmptySession: "Reapply the new default selector to an empty session's active model. No visual impact.",
   errorReporting: "File unexpected plugin errors as GitHub issues (off, ask, auto). No visual impact.",
   "tokenProfile.inputTokens": "Input tokens per task for the per-task price (used when the role has no recorded usage).",
@@ -1959,6 +1992,8 @@ function globalFields() {
   const out = [];
   for (const key of Object.keys(state.settingsDefaults)) {
     if (key === "features") continue;
+    // The provider discounts are a record with their own editor below.
+    if (key === "providerDiscounts") continue;
     if (key === "tokenProfile") {
       out.push({ key: "tokenProfile.inputTokens", kind: "number", label: "tokenProfile.inputTokens", tip: GLOBAL_TIPS["tokenProfile.inputTokens"] });
       out.push({ key: "tokenProfile.outputTokens", kind: "number", label: "tokenProfile.outputTokens", tip: GLOBAL_TIPS["tokenProfile.outputTokens"] });
@@ -2089,6 +2124,101 @@ function globalField(field) {
   return row;
 }
 
+/** The provider-discounts editor: one row per provider id → fraction off, with
+ * add/remove, a dirty marker and a reset. The working copy is the record the
+ * server's `providerDiscounts` setting resolves; an empty record deletes the
+ * key (the shipped default is `{}`). */
+function providerDiscountsField() {
+  const row = el("div", { class: "setting setting-discounts" });
+  const badge = el("span", { class: "setting-badge" });
+  const errText = el("span", { class: "setting-error" });
+  const reset = el("button", { class: "setting-reset", text: "reset" });
+  const list = el("div", { class: "discount-rows" });
+  const add = el("button", { class: "setting-add", text: "add provider" });
+  const commit = () => {
+    for (const sync of settingsRowSyncs) sync();
+    onGlobalEdit("providerDiscounts");
+  };
+  const rebuild = () => {
+    list.textContent = "";
+    for (const [provider, fraction] of Object.entries(effectiveGlobalDiscounts())) {
+      const r = el("div", { class: "discount-row" });
+      const id = el("input", { type: "text", class: "knob-input discount-provider", value: provider, placeholder: "provider id" });
+      const frac = el("input", { type: "number", min: "0", max: "1", step: "0.001", class: "knob-input discount-fraction", value: String(fraction) });
+      const remove = el("button", { class: "setting-reset", text: "remove" });
+      const apply = () => {
+        const next = effectiveGlobalDiscounts();
+        delete next[provider];
+        const key = id.value.trim();
+        if (key !== "") next[key] = frac.value === "" ? Number.NaN : Number(frac.value);
+        setDiscounts(next);
+        rebuild();
+        commit();
+      };
+      id.addEventListener("change", apply);
+      // Update the record on input without rebuilding the row (a rebuild would
+      // steal focus); the row is rebuilt on change, when the value is committed.
+      frac.addEventListener("input", () => {
+        const next = effectiveGlobalDiscounts();
+        next[provider] = frac.value === "" ? Number.NaN : Number(frac.value);
+        setDiscounts(next);
+        for (const sync of settingsRowSyncs) sync();
+      });
+      frac.addEventListener("change", apply);
+      remove.addEventListener("click", () => {
+        const next = effectiveGlobalDiscounts();
+        delete next[provider];
+        setDiscounts(next);
+        rebuild();
+        commit();
+      });
+      r.append(id, frac, remove);
+      list.append(r);
+    }
+  };
+  add.addEventListener("click", () => {
+    const next = effectiveGlobalDiscounts();
+    let i = 1;
+    let key = "provider";
+    while (key in next) key = "provider" + ++i;
+    next[key] = 0.9;
+    setDiscounts(next);
+    rebuild();
+    commit();
+  });
+  reset.addEventListener("click", () => {
+    delete state.settingsEdited.providerDiscounts;
+    rebuild();
+    commit();
+  });
+  const sync = () => {
+    const isAuthored = "providerDiscounts" in state.settingsEdited;
+    const pending = isAuthored ? state.settingsEdited.providerDiscounts : undefined;
+    const committed = state.settingsAuthored.providerDiscounts;
+    const dirty = JSON.stringify(pending) !== JSON.stringify(committed);
+    row.className = "setting setting-discounts" + (dirty ? " dirty" : "");
+    badge.className = "setting-badge " + (isAuthored ? "authored" : "default");
+    badge.textContent = isAuthored ? "authored" : "default";
+    badge.dataset.tip = "committed " + fmtDefault(resolvedOf("providerDiscounts")) + " · shipped default " + fmtDefault(defaultOf("providerDiscounts"));
+    reset.disabled = !isAuthored;
+    const err = settingsErrors().providerDiscounts;
+    errText.textContent = err || "";
+    errText.className = "setting-error" + (err ? " show" : "");
+  };
+  row.append(el("label", { class: "setting-name", "data-tip": GLOBAL_TIPS.providerDiscounts, text: "providerDiscounts" }));
+  row.append(list);
+  row.append(add);
+  row.append(el("span", { class: "setting-default muted", text: "default " + fmtDefault(defaultOf("providerDiscounts")) }));
+  row.append(badge);
+  reset.dataset.tip = "reset to the shipped default (delete this key)";
+  row.append(reset);
+  row.append(errText);
+  settingsRowSyncs.push(sync);
+  rebuild();
+  sync();
+  return row;
+}
+
 /** One global capability toggle, writing `features.<id>`. */
 function featureToggle(feature) {
   const key = "features." + feature.id;
@@ -2142,6 +2272,8 @@ function renderSettings() {
   const grid = el("div", { class: "settings-grid" });
   for (const field of globalFields()) grid.append(globalField(field));
   panel.append(grid);
+  panel.append(el("h3", { "data-tip": GLOBAL_TIPS.providerDiscounts, text: "Provider discounts" }));
+  panel.append(providerDiscountsField());
   panel.append(el("h3", { "data-tip": TIPS.globalFeatures, text: "Global capabilities" }));
   if (state.featureRegistry.length === 0) {
     panel.append(el("p", { class: "muted", text: "No capability registry in the payload." }));
@@ -2162,7 +2294,7 @@ function onGlobalEdit(key) {
   // A capability flag changes the per-role expansion; the provider globals
   // change the role editor's derived badges and placeholders. Rebuild it so
   // both move with the re-ranked table.
-  if (key && (key.startsWith("features.") || key === "providerPriority" || key === "providerBonus")) renderEditor();
+  if (key && (key.startsWith("features.") || key === "providerPriority" || key === "providerBonus" || key === "providerDiscounts")) renderEditor();
   scheduleRecompute();
 }
 

@@ -402,8 +402,29 @@ the global when the role does not set them (authored-wins), and the global value
 stay on the resolved settings for the explorer's Settings panel. Validation: the
 priority is an array of non-empty strings without `@` or `:` (the selector
 delimiters); the bonus is a finite number in `[0, 1]`. A malformed value is an
-error (the run aborts, no write). `mergeSettings` writes the per-role keys as
-`roles.<name>.providerPriority` (comma-joined) and `roles.<name>.providerBonus`.
+error (the run aborts, no write). The per-role keys are legacy: `mergeRolesInto`
+no longer writes `roles.<name>.providerPriority`/`providerBonus` (see *Legacy
+provider keys* below).
+
+**Provider discounts (issue #151).** `providerDiscounts` (global, default `{}`)
+is a record of provider id → fraction off (`0.9` = 90% off, price × 0.1). The
+lock file may carry it as a nested object (the explorer's editor) or as a JSON
+string (omp's `/settings` tab, whose schema row is a string); `resolveSettings`
+accepts both and validates each value as a finite number in `[0, 1]`
+(`providerDiscounts.<provider>: must be a number in [0, 1]`). The ranking applies
+it only to a provider path priced on its own `reference` price; a proxy path and
+every OpenRouter path are never discounted, and `maxPriceUsdPerM` gates the
+undiscounted price. The daily provider-catalog refresh walks every provider omp
+has set up (`providerIds()` from `models.yml`), not the discount keys.
+
+**Legacy provider keys.** `providerPriority`/`providerBonus` (global and
+per-role) are deprecated by `providerDiscounts`. A lock file carrying them loads
+with a warning on the run's notes line (`legacy provider settings ignored: … —
+use providerDiscounts instead (stripped on the next write)`); the next settings
+write (`applyGlobalSettings`, shared by Export and the preview) deletes the
+global keys and any flat `roles.<name>.providerPriority`/`providerBonus` keys,
+and `mergeRolesInto` no longer writes the per-role keys. The resolver still
+accepts them until #152 removes them end to end.
 
 **The explorer's unmerged Export (issue #137).** The explorer's Export writes
 the lock file as today; when the merge-providers toggle is off, it also writes

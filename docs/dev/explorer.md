@@ -508,7 +508,9 @@ The explorer is a settings editor, not only a role editor, and it previews the
 - **The Settings panel** renders one control per global setting (number /
   boolean / enum / the two `tokenProfile` fields, plus a **text input** for the
   comma-separated `providerPriority` and a **number input** for `providerBonus`)
-  plus a toggle per capability flag, each with the effective value, the shipped
+  plus a **provider-discounts editor** (provider id → fraction off, add/remove
+  rows, dirty marker, reset, effective/default values) and a toggle per
+  capability flag, each with the effective value, the shipped
   default, a dirty marker and a reset. It is reachable with no role selected.
   `activateDefaultOnEmptySession` and `errorReporting` are labelled **no visual
   impact** — they change a session behaviour and a side channel, not the ranking
@@ -593,9 +595,12 @@ a scraped third-party site, so the DOM is built with
   and it is **not** the written selector (hysteresis can keep a different model;
   Export always writes the authored role).
 - **Settings panel**: `renderSettings()` renders one row per key of
-  `state.settingsDefaults` (excluding `features`) — `tokenProfile` as two number
+  `state.settingsDefaults` (excluding `features` and `providerDiscounts`) —
+  `tokenProfile` as two number
   fields, `selection` and `errorReporting` as enum pickers, the rest number or
-  boolean by their default's type — plus one toggle per capability flag
+  boolean by their default's type — plus the `providerDiscounts` editor (one row
+  per provider id → fraction, add/remove, dirty marker, reset) and one toggle
+  per capability flag
   (`features.<id>`). Each row shows the effective value (authored, else the
   shipped default), the shipped default, an `authored`/`default` badge, a dirty
   marker and a reset; `activateDefaultOnEmptySession` and `errorReporting` carry

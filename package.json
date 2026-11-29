@@ -116,6 +116,11 @@
         "max": 1,
         "step": 0.001
       },
+      "providerDiscounts": {
+        "type": "string",
+        "description": "JSON object of provider id → fraction off (0.9 = 90% off, price × 0.1); e.g. {\"flocta\": 0.9}",
+        "default": "{}"
+      },
       "tokenProfile.inputTokens": {
         "type": "number",
         "description": "Input tokens per task for the per-task price (used when the role has no recorded usage)",

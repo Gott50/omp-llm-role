@@ -153,6 +153,8 @@ export function fakeDeps(models: Model[], settings: Record<string, unknown> = {}
     probeRoute: async () => "ok",
     getRankData: async () => rankData,
     getSettings: async () => settings,
+    // Hermetic refresh set: the real `models.yml` is not read in tests.
+    providerIds: () => [],
     notify: () => {},
     nowUtcDay: () => "2026-09-22",
     ...overrides,

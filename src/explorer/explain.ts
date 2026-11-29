@@ -15,7 +15,7 @@
 import { assessFocusMetric, type FocusMetricAssessment } from "../agent-create.ts";
 import { type KeyAvailability } from "../availability.ts";
 import { cachedSourceInfo, sourceForMetric, type SourceDeclaration } from "../benchmark-sources.ts";
-import { autoPinApplies, BENCHMARK_CHANCE, blendOutputPrice, blendRoutePool, CAPABILITY_FILL, cardinalMetric, effectiveThinkingLevel, endpointFilteredModel, paretoFrontier, pinnedRoute, rankPaths, rankRole, roleLambda, roleMetricValue, roleRoute, routeEffectivePrice, routeInputPrice, routeOutputPrice, routePassesEndpointFilters, thinkingAdjustedPrice, type BarSelection, type Model, type OpenRouterEndpointRecord, type Ranked, type RoleDef, type SuffixLevel } from "../engine.ts";
+import { autoPinApplies, BENCHMARK_CHANCE, blendOutputPrice, blendRoutePool, CAPABILITY_FILL, cardinalMetric, effectiveThinkingLevel, endpointFilteredModel, paretoFrontier, pinnedRoute, rankPaths, rankRole, roleLambda, roleMetricValue, roleRoute, routeEffectivePrice, routeInputPrice, routeOutputPrice, routePassesEndpointFilters, thinkingAdjustedPrice, type BarSelection, type Model, type OpenRouterEndpointRecord, type ProviderDiscounts, type Ranked, type RoleDef, type SuffixLevel } from "../engine.ts";
 import { effectiveProvider, priceBasisFor, providerOrder, providerOrderForRole, requiredCapabilities, thinkingSkipsFor, type PriceSource } from "../provider-priority.ts";
 import { KNOWN_METRICS } from "../settings.ts";
 import { type TokenProfile } from "../usage-ledger.ts";
@@ -304,8 +304,8 @@ function keyVerdict(availability: KeyAvailability | undefined, id: string): "usa
  * `bar` is the `cheapest` selection's bar over the same ranking (the caller
  * computes it with `barSelection`); it only fills `excludedByBar`. `null`/absent
  * (the `value` mode, which has no bar) flags no row. */
-export function rankRows(def: RoleDef, models: Model[], baseline: Ranked[], availability?: KeyAvailability, profile?: TokenProfile | null, bar?: BarSelection | null): RankRow[] {
-  const ranked = rankRole(def, models);
+export function rankRows(def: RoleDef, models: Model[], baseline: Ranked[], availability?: KeyAvailability, profile?: TokenProfile | null, bar?: BarSelection | null, discounts: ProviderDiscounts = {}): RankRow[] {
+  const ranked = rankRole(def, models, discounts);
   const frontier = paretoFrontier(ranked);
   const baselineRank = new Map<string, number>();
   baseline.forEach((r, i) => baselineRank.set(r.model.id, i + 1));
@@ -356,9 +356,9 @@ export function rankRows(def: RoleDef, models: Model[], baseline: Ranked[], avai
  * ranking's order (value desc → priceEff asc → model id → path id). Each row
  * carries its own `q`, `value` and rank; the frontier stays the model's merged
  * frontier. */
-export function rankPathRows(def: RoleDef, models: Model[], baseline: Ranked[], availability?: KeyAvailability, profile?: TokenProfile | null, bar?: BarSelection | null): RankRow[] {
-  const paths = rankPaths(def, models);
-  const merged = rankRole(def, models);
+export function rankPathRows(def: RoleDef, models: Model[], baseline: Ranked[], availability?: KeyAvailability, profile?: TokenProfile | null, bar?: BarSelection | null, discounts: ProviderDiscounts = {}): RankRow[] {
+  const paths = rankPaths(def, models, discounts);
+  const merged = rankRole(def, models, discounts);
   const frontier = paretoFrontier(merged);
   const baselineRank = new Map<string, number>();
   baseline.forEach((r, i) => baselineRank.set(r.model.id, i + 1));
@@ -419,8 +419,8 @@ export type PathExplanation =
 
 /** Explain one serving path of a model: the path's own price basis, throughput
  * source, `q` and `value`. */
-export function explainPath(def: RoleDef, models: Model[], modelId: string, path: string, availability?: KeyAvailability): PathExplanation {
-  const rows = rankPathRows(def, models, rankRole(def, models), availability);
+export function explainPath(def: RoleDef, models: Model[], modelId: string, path: string, availability?: KeyAvailability, discounts: ProviderDiscounts = {}): PathExplanation {
+  const rows = rankPathRows(def, models, rankRole(def, models, discounts), availability, undefined, undefined, discounts);
   const row = rows.find((r) => r.id === modelId && r.path === path);
   if (row === undefined) return { eligible: false, reasons: [`no serving path "${path}" for ${modelId}`] };
   return {
@@ -549,7 +549,7 @@ export type Explanation =
  * failed (same gates `rankRole` applies, listed in the same order). The eligible
  * branch also carries the keyed-catalog availability overlay (`key`/`keyReason`)
  * and, when a token `profile` is supplied, the display-only per-task price. */
-export function explainModel(def: RoleDef, models: Model[], modelId: string, roleName = "", availability?: KeyAvailability, profile?: TokenProfile | null): Explanation {
+export function explainModel(def: RoleDef, models: Model[], modelId: string, roleName = "", availability?: KeyAvailability, profile?: TokenProfile | null, discounts: ProviderDiscounts = {}): Explanation {
   const model = models.find((m) => m.id === modelId);
   if (!model) return { eligible: false, reasons: ["model not found in today's dataset"] };
 
@@ -609,14 +609,14 @@ export function explainModel(def: RoleDef, models: Model[], modelId: string, rol
   }
   if (reasons.length > 0) return { eligible: false, reasons };
 
-  const ranked = rankRole(def, models);
+  const ranked = rankRole(def, models, discounts);
   const idx = ranked.findIndex((r) => r.model.id === modelId);
   const self = ranked[idx];
   const rank = idx + 1;
   const total = ranked.length;
   // The merged row explains its best path: the cost block's billed price is
   // that path's route price (the provider basis when the path has no route).
-  const bestPath = rankPaths(def, models).find((p) => p.model.id === modelId);
+  const bestPath = rankPaths(def, models, discounts).find((p) => p.model.id === modelId);
   const costRoute = bestPath?.route ?? route;
 
   const wPrice = def.weights.price ?? 0;

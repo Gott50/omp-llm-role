@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { FEATURES, expandFeatures } from "../src/features.ts";
-import { DEFAULT_ROLES, DEFAULT_SETTINGS, deriveSettingsSchema, globalSettingsOf, isKnownMetric, resolveSettings, roleUniverse } from "../src/settings.ts";
+import { DEFAULT_ROLES, DEFAULT_SETTINGS, deriveSettingsSchema, globalSettingsOf, isKnownMetric, legacyProviderKeys, resolveSettings, roleUniverse } from "../src/settings.ts";
 
 test("opt-in roles: designer ships disabled and is dropped unless enabled", () => {
   const { settings, errors } = resolveSettings({});
@@ -342,6 +342,50 @@ test("providerBonus defaults to 0.05 and accepts the [0, 1] bounds", () => {
     assert.deepEqual(errors, []);
     assert.equal(settings.providerBonus, value);
   }
+});
+
+test("providerDiscounts defaults to {} and accepts a record or a JSON string", () => {
+  const unset = resolveSettings({});
+  assert.deepEqual(unset.errors, []);
+  assert.deepEqual(unset.settings.providerDiscounts, {});
+  const record = resolveSettings({ providerDiscounts: { flocta: 0.9, other: 0 } });
+  assert.deepEqual(record.errors, []);
+  assert.deepEqual(record.settings.providerDiscounts, { flocta: 0.9, other: 0 });
+  const json = resolveSettings({ providerDiscounts: '{"flocta":0.9}' });
+  assert.deepEqual(json.errors, []);
+  assert.deepEqual(json.settings.providerDiscounts, { flocta: 0.9 });
+  // The global projection carries a copy.
+  const projected = globalSettingsOf(record.settings);
+  assert.deepEqual(projected.providerDiscounts, { flocta: 0.9, other: 0 });
+  projected.providerDiscounts.flocta = 0;
+  assert.equal(record.settings.providerDiscounts.flocta, 0.9);
+});
+
+test("providerDiscounts rejects a non-record and an out-of-range value", () => {
+  const nonRecord = resolveSettings({ providerDiscounts: 5 });
+  assert.ok(nonRecord.errors.some((e) => e.startsWith("providerDiscounts: must be an object")));
+  const badJson = resolveSettings({ providerDiscounts: "not json" });
+  assert.ok(badJson.errors.some((e) => e.startsWith("providerDiscounts: must be an object")));
+  for (const value of [-0.1, 1.5, Number.NaN, "0.9"]) {
+    const { errors } = resolveSettings({ providerDiscounts: { flocta: value } });
+    assert.ok(
+      errors.some((e) => e.startsWith("providerDiscounts.flocta: must be a number in [0, 1]")),
+      `expected a providerDiscounts.flocta error for ${JSON.stringify(value)}`,
+    );
+  }
+});
+
+test("legacyProviderKeys finds the global, nested and flat legacy keys", () => {
+  assert.deepEqual(legacyProviderKeys({}), []);
+  assert.deepEqual(legacyProviderKeys({ providerPriority: "flocta", providerBonus: 0.1 }).sort(), ["providerBonus", "providerPriority"]);
+  assert.deepEqual(
+    legacyProviderKeys({ roles: { default: { providerPriority: ["flocta"], providerBonus: 0.2 } } }).sort(),
+    ["roles.default.providerBonus", "roles.default.providerPriority"],
+  );
+  assert.deepEqual(
+    legacyProviderKeys({ "roles.default.providerPriority": "flocta", "roles.slow.providerBonus": 0.1 }).sort(),
+    ["roles.default.providerPriority", "roles.slow.providerBonus"],
+  );
 });
 
 test("a per-role providerPriority/providerBonus wins over the global one", () => {

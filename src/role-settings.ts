@@ -31,24 +31,40 @@ export const GLOBAL_SETTING_KEYS: readonly string[] = Object.keys(deriveSettings
 
 /** The nested parents of the dotted global keys (`tokenProfile`, `features`): a
  *  hand-written nested object is normalized away with the flat keys, so a
- *  cleared setting cannot survive as a nested value. */
+ *  cleared setting cannot survive as a nested value. `providerDiscounts` is a
+ *  dynamic record, so its flat `providerDiscounts.<provider>` keys are deleted
+ *  explicitly in `applyGlobalSettings`. */
 const GLOBAL_SETTING_PARENTS: readonly string[] = [
-  ...new Set(GLOBAL_SETTING_KEYS.filter((key) => key.includes(".")).map((key) => key.split(".")[0])),
+  ...new Set([...GLOBAL_SETTING_KEYS.filter((key) => key.includes(".")).map((key) => key.split(".")[0]), "providerDiscounts"]),
 ];
+
+/** The legacy provider-preference keys (spec #116) that `providerDiscounts`
+ *  replaces. The next settings write strips them; the resolver still accepts
+ *  them until #152 removes the keys end to end. */
+const LEGACY_PROVIDER_KEYS = ["providerPriority", "providerBonus"] as const;
 
 /** Delete-then-write the global half of a plugin settings map: every global key
  *  the edited set no longer carries is removed — the flat dotted keys AND their
- *  nested parents (`tokenProfile`, `features`), so a cleared setting falls back
- *  to the shipped default rather than surviving as a nested value — and only
- *  keys of the plugin's own schema are written, so `config` and any sibling key
- *  survive even if the caller passes them. Shared by `mergeSettings` and the
- *  explorer's preview, so the two cannot drift. */
+ *  nested parents (`tokenProfile`, `features`, `providerDiscounts`), so a
+ *  cleared setting falls back to the shipped default rather than surviving as a
+ *  nested value — and only keys of the plugin's own schema are written, so
+ *  `config` and any sibling key survive even if the caller passes them. Shared
+ *  by `mergeSettings` and the explorer's preview, so the two cannot drift.
+ *
+ *  The legacy `providerPriority`/`providerBonus` keys (global and per-role) are
+ *  stripped here: a lock file that still carries them loads with a warning and
+ *  the next write removes them. */
 export function applyGlobalSettings(plugin: Record<string, unknown>, settings: Record<string, unknown>): void {
   for (const key of GLOBAL_SETTING_KEYS) delete plugin[key];
   for (const parent of GLOBAL_SETTING_PARENTS) {
     if (isRecord(plugin[parent])) delete plugin[parent];
   }
+  for (const key of Object.keys(plugin)) {
+    if (key.startsWith("providerDiscounts.")) delete plugin[key];
+    if (LEGACY_PROVIDER_KEYS.some((legacy) => key === legacy || key.endsWith(`.${legacy}`))) delete plugin[key];
+  }
   for (const [key, value] of Object.entries(settings)) {
+    if ((LEGACY_PROVIDER_KEYS as readonly string[]).includes(key)) continue;
     if (GLOBAL_SETTING_KEYS.includes(key)) plugin[key] = value;
   }
 }
@@ -87,11 +103,8 @@ function mergeRolesInto(plugin: Record<string, unknown>, dirty: Record<string, R
     if (def.preferOwnProvider !== undefined) plugin[`${prefix}.preferOwnProvider`] = def.preferOwnProvider;
     if (def.cacheHitRate !== undefined) plugin[`${prefix}.cacheHitRate`] = def.cacheHitRate;
     if (def.lambda !== undefined) plugin[`${prefix}.lambda`] = def.lambda;
-    // The flat lock-file form is a comma-separated string (the `required`
-    // precedent); the reader accepts an array too. An authored empty list is
-    // written as "" so it overrides a global priority with "no priority".
-    if (def.providerPriority !== undefined) plugin[`${prefix}.providerPriority`] = def.providerPriority.join(", ");
-    if (def.providerBonus !== undefined) plugin[`${prefix}.providerBonus`] = def.providerBonus;
+    // `providerPriority`/`providerBonus` are legacy (replaced by
+    // `providerDiscounts`): the next write strips them, so they are not written.
     if (def.filters?.image !== undefined) plugin[`${prefix}.filters.image`] = def.filters.image;
     if (def.filters?.tools !== undefined) plugin[`${prefix}.filters.tools`] = def.filters.tools;
     if (def.filters?.minContextTokens !== undefined) plugin[`${prefix}.filters.minContextTokens`] = def.filters.minContextTokens;

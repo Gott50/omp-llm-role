@@ -742,6 +742,7 @@ function providerDeps(models: Model[], dir: string, overrides: Parameters<typeof
     getCatalog: async () => [...makeCatalog(models.map((m) => m.id)), flocta],
     getProviderCatalog: async () => [flocta],
     refreshProviderCatalog: async (provider) => ({ provider, ok: true }),
+    providerIds: () => ["flocta"],
     providerCatalogCachePath: join(dir, "provider-catalog-cache.json"),
     ...overrides,
   });
@@ -785,6 +786,7 @@ test("a model only in the fresh provider rows is selectable", async () => {
     getCatalog: async () => makeCatalog(models.map((m) => m.id)),
     getProviderCatalog: async () => [flocta],
     refreshProviderCatalog: async (provider) => ({ provider, ok: true }),
+    providerIds: () => ["flocta"],
     providerCatalogCachePath: join(dir, "provider-catalog-cache.json"),
   });
   const result = await runInTempDir(dir, () => runUpdater("manual", deps, { force: true }));
@@ -800,6 +802,7 @@ test("a failed provider catalog read degrades to the session catalog with a note
     getCatalog: async () => makeCatalog(models.map((m) => m.id)),
     getProviderCatalog: async () => null,
     refreshProviderCatalog: async (provider) => ({ provider, ok: false, reason: "provider flocta not found" }),
+    providerIds: () => ["flocta"],
     providerCatalogCachePath: join(dir, "provider-catalog-cache.json"),
     notify: (lines) => notified.push(...lines),
   });
@@ -826,6 +829,7 @@ test("a provider with no catalog rows is noted and not used", async () => {
     getCatalog: async () => makeCatalog(models.map((m) => m.id)),
     getProviderCatalog: async () => [],
     refreshProviderCatalog: async (provider) => ({ provider, ok: true }),
+    providerIds: () => ["flocta"],
     providerCatalogCachePath: join(dir, "provider-catalog-cache.json"),
     notify: (lines) => notified.push(...lines),
   });

@@ -8,6 +8,17 @@ Entry and version-bump policy: [`docs/dev/releasing.md`](docs/dev/releasing.md).
 
 ## [Unreleased]
 
+### Added
+
+- **Provider discounts** — a global `providerDiscounts` record (provider id →
+  fraction off, `0.9` = 90% off) replaces the price effect of provider priority.
+  It applies only to a provider path priced on its own reference price; proxy
+  and OpenRouter paths are never discounted, and `maxPriceUsdPerM` still gates
+  the undiscounted price. The explorer's Settings panel has a provider-discounts
+  editor, and the daily provider-catalog refresh now walks every provider omp
+  has set up. Legacy `providerPriority`/`providerBonus` keys load with a warning
+  and are stripped on the next settings write. (issue #151)
+
 ### Changed
 
 - **Per-path scoring is the real ranking** — each (model, provider/route) pair
