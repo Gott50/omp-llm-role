@@ -8,6 +8,27 @@ Entry and version-bump policy: [`docs/dev/releasing.md`](docs/dev/releasing.md).
 
 ## [Unreleased]
 
+### Added
+
+- **`/refresh-roles` advertises its options** — `--dry-run` previews the
+  per-role decisions and writes nothing, `--help`/`-h` prints the usage block
+  and runs nothing, and typing `/refresh-roles ` opens an argument-completion
+  dropdown listing every flag with a one-line description. (issue #140)
+
+### Changed
+
+- **The explorer's merge-providers toggle is a pure view switch** — unchecking
+  it freezes every model's rank and groups its serving paths as sub-rows
+  carrying the model's merged `q`/`value` (only price, throughput and provider
+  differ per path), and it preserves unsaved role edits, edited global
+  settings, the selection and the filters across the toggle. (issues #142, #143)
+
+### Fixed
+
+- **The CLI report no longer hangs after writing** — a model page that returns
+  a non-OK status has its response body cancelled, so the run finishes instead
+  of waiting on an unread stream. (issue #139)
+
 ## [1.8.0] - 2026-11-28
 
 ### Added

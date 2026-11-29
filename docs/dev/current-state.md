@@ -1,4 +1,4 @@
-# Current state (2026-11-28)
+# Current state (2026-11-29)
 
 Dated snapshot of the ranking and the landed work as of the date in the heading —
 matched/priced/eligible counts, per-role leaders, the open defects, and the
@@ -6,8 +6,9 @@ per-issue work log below. It is refreshed by
 regenerating the report (`node src/cli/llm-role-rank.ts --all --out docs/llm-role-rankings.md`) and
 copying the new numbers here; release prose belongs in
 [`../../CHANGELOG.md`](../../CHANGELOG.md), not in this file. The model-level
-ranking numbers below are the 2026-11-28 measurement (regenerated for spec #128).
-The pool held at 456 models; the daily caches moved the OpenRouter join —
+ranking numbers below are the 2026-11-29 measurement (regenerated for the 1.9.0
+cut; the counts and every leader are unchanged from the 2026-11-28 spec #128
+run). The pool held at 456 models; the daily caches moved the OpenRouter join —
 throughput 152 → 151 and priced 151 → 150 — and the eligible count 144 → 143 for
 the eight non-vision roles (cache drift, not the code). The image roles shrank
 further because of the capability gate (vision 83 → 81, designer 100 → 98): two
@@ -21,10 +22,25 @@ provider-priority numbers are the 2026-11-27 measurement (spec #116) and the
 provider-pin numbers the 2026-10-11 measurement (spec #71; see the top bullet).
 Neither is re-derived on read.
 
+- Release 1.9.0 batch (2026-11-29, issues #139–#143): the explorer's
+  **merge-providers toggle is a pure view switch** — unchecking it freezes every
+  model's rank and groups its serving paths as sub-rows carrying the model's
+  merged `q`/`value` (only price, throughput and provider differ), and it
+  preserves unsaved role edits, edited global settings, the selection and the
+  filters across the toggle; `/refresh-roles` now advertises `--dry-run`
+  (preview decisions, write nothing), `--help`/`-h` (usage block, run nothing)
+  and an argument-completion dropdown listing every flag with a one-line
+  description; and the CLI report no longer hangs after writing when a model
+  page returns a non-OK status (the response body is cancelled). The report was
+  regenerated at the cut and is **unchanged** — 456 models, 151 with OpenRouter
+  throughput, 150 priced; eligible 143 (vision 81, designer 98) — and no leader
+  moved.
+
 - Provider-aware ranking (2026-11-28, issues #135–#137): the explorer gains a
   **merge-providers toggle** (session-only, beside `hide key-blocked`; unchecked,
   one row per serving path — each OpenRouter route slug and each prioritized
-  provider offer — with its own price, throughput, `q` and `value`, and the
+  provider offer — carrying the model's merged `q` and `value` (only the price,
+  throughput and provider differ per path), and the
   Preview and an unmerged Export follow it, writing the per-path selectors and
   chains into the scope's `config.yml` through the updater's own patch path), a
   **provider price delta** in the rank cell and the explain panel (`Δ−0.012`, the
