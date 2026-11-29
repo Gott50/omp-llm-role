@@ -284,31 +284,86 @@ function parseExplorerArgs(args: string): { port: number | undefined; open: bool
   return { port: valid, open };
 }
 
+/** The accumulated `/refresh-roles` arguments. */
+interface RefreshRolesArgs {
+  switchMargin?: number;
+  dryRun?: boolean;
+  help?: boolean;
+}
+
+/** One `/refresh-roles` flag: the single home for its name, its one-line
+ *  description (completion dropdown + usage block) and its parse effect. */
+interface RefreshRolesFlag {
+  /** The flag as typed, including the leading dashes. */
+  name: string;
+  /** Extra spellings the parser accepts but the dropdown does not offer. */
+  aliases?: readonly string[];
+  /** One line for the dropdown and the usage block. */
+  description: string;
+  /** The parse effect: fold this flag into the accumulated arguments. */
+  apply: (args: RefreshRolesArgs) => void;
+}
+
+const REFRESH_ROLES_FLAGS: readonly RefreshRolesFlag[] = [
+  {
+    name: "--no-margin",
+    description: "ignore switchMargin for this run: every role whose current model is in its pool takes the pool leader",
+    apply: (args) => {
+      args.switchMargin = 0;
+    },
+  },
+  {
+    name: "--dry-run",
+    description: "run the pipeline and report the decisions, but write nothing",
+    apply: (args) => {
+      args.dryRun = true;
+    },
+  },
+  {
+    name: "--help",
+    aliases: ["-h"],
+    description: "print this usage block and run nothing",
+    apply: (args) => {
+      args.help = true;
+    },
+  },
+];
+
+/** The usage block, generated from the flag table so help and parser cannot drift. */
 export const REFRESH_ROLES_USAGE = [
-  "Usage: /refresh-roles [--no-margin]",
+  `Usage: /refresh-roles ${REFRESH_ROLES_FLAGS.map((flag) => `[${flag.name}]`).join(" ")}`,
   "",
   "  Runs the refresh pipeline now (same path as the day-gated session start).",
   "",
-  "  --no-margin        ignore switchMargin for this run: every role whose",
-  "                     current model is in its pool takes the pool leader",
+  ...REFRESH_ROLES_FLAGS.map((flag) => `  ${flag.name.padEnd(12)}${flag.description}`),
 ].join("\n");
 
 /**
  * Parse the raw text after `/refresh-roles` (tokenized here, so the command and
- * the tests share one parser). The only flag is `--no-margin`, which the updater
- * applies to the per-role hysteresis of that run only; any other token is
- * reported instead of silently running a normal refresh.
+ * the tests share one parser). Every flag comes from the table above; any other
+ * token is reported instead of silently running a normal refresh.
  */
-export function parseRefreshRolesArgs(args: string): { ok: true; switchMargin?: number } | { ok: false; error: string } {
-  let switchMargin: number | undefined;
+export function parseRefreshRolesArgs(args: string): ({ ok: true } & RefreshRolesArgs) | { ok: false; error: string } {
+  const parsed: RefreshRolesArgs = {};
   for (const token of tokenizeArgs(args)) {
-    if (token === "--no-margin") {
-      switchMargin = 0;
-      continue;
-    }
-    return { ok: false, error: `unknown flag "${token}"\n\n${REFRESH_ROLES_USAGE}` };
+    const flag = REFRESH_ROLES_FLAGS.find((f) => f.name === token || f.aliases?.includes(token) === true);
+    if (flag === undefined) return { ok: false, error: `unknown flag "${token}"\n\n${REFRESH_ROLES_USAGE}` };
+    flag.apply(parsed);
   }
-  return switchMargin === undefined ? { ok: true } : { ok: true, switchMargin };
+  return { ok: true, ...parsed };
+}
+
+/** The argument dropdown: every flag whose name starts with the typed prefix.
+ *  `null` once the prefix contains a space (past the first flag) and when
+ *  nothing matches, so the composer falls through to its normal behaviour. */
+function refreshRolesCompletions(prefix: string): Array<{ value: string; label: string; description: string }> | null {
+  if (prefix.includes(" ")) return null;
+  const items = REFRESH_ROLES_FLAGS.filter((flag) => flag.name.startsWith(prefix)).map((flag) => ({
+    value: `${flag.name} `,
+    label: flag.name,
+    description: flag.description,
+  }));
+  return items.length > 0 ? items : null;
 }
 
 /** Mirror a line to the UI, and to stderr when the mode has no UI. */
@@ -545,25 +600,31 @@ function gatherProjectArtifacts(cwd: string): string {
 }
 
 /**
- * `/refresh-roles [--no-margin]` — the manual trigger of the refresh pipeline.
- * Extracted from the registration so the arg handling can be driven with a stub
- * runner: the real run reaches the network (rankings, catalog, key metadata),
- * the flag handling must not. `run` defaults to `runUpdater`, which is what the
- * extension registers.
+ * `/refresh-roles [--no-margin] [--dry-run] [--help]` — the manual trigger of
+ * the refresh pipeline. Extracted from the registration so the arg handling can
+ * be driven with a stub runner: the real run reaches the network (rankings,
+ * catalog, key metadata), the flag handling must not. `run` defaults to
+ * `runUpdater`, which is what the extension registers.
  */
 export function registerRefreshRoles(pi: ExtensionAPI, run: typeof runUpdater = runUpdater): void {
   pi.registerCommand("refresh-roles", {
     description: "Refresh model roles from today's llm-stats/OpenRouter rankings",
+    getArgumentCompletions: refreshRolesCompletions,
     handler: async (args, ctx: ExtContext) => {
       const parsed = parseRefreshRolesArgs(typeof args === "string" ? args : "");
       if (!parsed.ok) {
         notifyLines(ctx, parsed.error);
         return;
       }
+      if (parsed.help) {
+        notifyLines(ctx, REFRESH_ROLES_USAGE);
+        return;
+      }
       try {
         const runResult = await run("manual", extDeps(pi, ctx), {
           force: true,
           ...(parsed.switchMargin !== undefined ? { switchMargin: parsed.switchMargin } : {}),
+          ...(parsed.dryRun ? { dryRun: true } : {}),
         });
         reportDefect(ctx, "refresh-roles", runResult.defect);
       } catch (err) {

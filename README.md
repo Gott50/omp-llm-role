@@ -324,7 +324,7 @@ concentrate them.
 
 ```sh
 # in-session (omp)
-/refresh-roles [--no-margin]            # force a run now; --no-margin ignores switchMargin for this run
+/refresh-roles [--no-margin] [--dry-run] [--help]   # force a run now; --no-margin ignores switchMargin for this run; --dry-run reports without writing
 /explore-roles [--port N] [--no-open]   # interactive ranking UI
 /create-agent <request> [options]       # agent + role + wiring (free text or flags)
 /create-agent --name <n> --purpose <text> [options]   # agent + role + wiring
@@ -349,7 +349,10 @@ node --test tests/
   notification says so (`switchMargin ignored for this run (--no-margin)`) and
   the run's history row records the effective margin. A project-scoped run
   honours the flag too; an unrecognised token prints a usage line and runs
-  nothing.
+  nothing. `--dry-run` runs the same pipeline and reports the per-role decisions
+  but writes nothing (the notification says `(dry run)`); `--help`/`-h` prints
+  the usage block and runs nothing. Typing `/refresh-roles ` opens the argument
+  dropdown listing every flag with its one-line description.
 - `/explore-roles` — boot the explorer in-process (see below); `--port` picks a
   preferred port (default 5177, a busy port falls back to a free one) and
   `--no-open` skips the browser.
