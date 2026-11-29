@@ -8,6 +8,7 @@ import {
   getProviderCatalog,
   providerCatalogCachePath,
   providerDiscovery,
+  providerIds,
   readProviderCatalogCache,
   refreshProviderCatalog,
   writeProviderCatalogCache,
@@ -211,6 +212,35 @@ test("providerDiscovery accepts a top-level provider key", () => {
   const path = join(tempDir(), "models.yml");
   writeFileSync(path, ["flocta:", "  discovery:", "    type: openai-models-list", ""].join("\n"));
   assert.equal(providerDiscovery("flocta", path), "discovery");
+});
+
+// --- providerIds -----------------------------------------------------------
+
+test("providerIds lists every provider under providers: and ignores nested keys", () => {
+  const path = join(tempDir(), "models.yml");
+  writeFileSync(
+    path,
+    [
+      "providers:",
+      "  flocta:",
+      "    baseUrl: https://example.test/v1",
+      "    models:",
+      "      - id: m",
+      "  other:",
+      "    baseUrl: https://other.test/v1",
+      "defaults:",
+      "  temperature: 0",
+      "",
+    ].join("\n"),
+  );
+  assert.deepEqual(providerIds(path), ["flocta", "other"]);
+});
+
+test("providerIds accepts top-level provider keys and returns [] for a missing file", () => {
+  const path = join(tempDir(), "models.yml");
+  writeFileSync(path, ["flocta:", "  baseUrl: https://example.test/v1", "other:", "  baseUrl: https://other.test/v1", ""].join("\n"));
+  assert.deepEqual(providerIds(path), ["flocta", "other"]);
+  assert.deepEqual(providerIds(join(tempDir(), "missing.yml")), []);
 });
 
 test("providerDiscovery reports unknown for an absent file, an unparseable file or an unlisted provider", () => {

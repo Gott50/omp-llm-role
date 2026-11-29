@@ -1,19 +1,12 @@
 /**
- * Provider priority: the single home of the provider vocabulary (issue #116).
+ * Provider vocabulary: the single home of the provider ids, offers, and the
+ * per-provider capability/thinking gates (issues #116/#135/#152).
  *
- * A user can prioritize any omp provider (the first path segment of a selector,
- * e.g. `flocta` or `openrouter`) so the plugin picks models that provider
- * actually offers, writes selectors that route to it, and falls back to the
- * other providers. This module is pure: no I/O, no network, no subprocess.
- *
- * The priority list is a list of **omp provider ids**, not OpenRouter route
- * slugs. `openrouter` in the list means the OpenRouter gateway (the model's own
- * OpenRouter selector), not a route slug. The existing `providerPin` remains the
- * OpenRouter route slug (`@<slug>`); the two fields are distinct.
- *
- * Empty priority list + zero bonus is byte-identical to today's behavior: every
- * model's effective provider is `openrouter`, the bonus is 0 and the price
- * source is `openrouter`.
+ * A provider id is the first path segment of a selector (`flocta`,
+ * `openrouter`), not an OpenRouter route slug (that is `providerPin`'s
+ * `@<slug>`). Every provider omp has set up is a serving path for a model it
+ * offers; the per-path ranking picks the best. There is no priority list and no
+ * bonus. This module is pure: no I/O, no network, no subprocess.
  *
  * Import note: this module imports **types only** from `availability.ts` and
  * `engine.ts` (the frozen contract, CONTEXT.md §2), plus two runtime leaf
@@ -67,24 +60,6 @@ const OPENROUTER = "openrouter";
 export function providerOf(selector: string): string {
   const slash = selector.indexOf("/");
   return slash === -1 ? OPENROUTER : selector.slice(0, slash);
-}
-
-/**
- * The provider order: the priority list deduped, order preserved, with
- * `openrouter` appended last when absent (the implicit last resort). Empty
- * strings are skipped so a malformed lock value cannot produce an empty
- * provider id.
- */
-export function providerOrder(priority: readonly string[]): string[] {
-  const out: string[] = [];
-  const seen = new Set<string>();
-  for (const provider of priority) {
-    if (typeof provider !== "string" || provider.length === 0 || seen.has(provider)) continue;
-    seen.add(provider);
-    out.push(provider);
-  }
-  if (!seen.has(OPENROUTER)) out.push(OPENROUTER);
-  return out;
 }
 
 /** 3:1 in:out blend of a catalog cost; null when the cost is absent or the
@@ -177,17 +152,15 @@ export function providerCatalogIdFor(modelId: string, provider: string, catalog:
 }
 
 /**
- * Each listed non-OpenRouter provider's offer of the model, keyed by provider
- * id. OpenRouter is never in the map (the model's own price and throughput are
- * the OpenRouter blend). A provider with no routable row is absent.
+ * Every non-OpenRouter provider's offer of the model, keyed by provider id.
+ * OpenRouter is never in the map (the model's own price and throughput are the
+ * OpenRouter blend). A provider with no routable row is absent. The catalog is
+ * the provider set: every provider omp has set up is considered.
  */
-export function providerOffersFor(
-  model: Model,
-  catalog: readonly CatalogEntry[],
-  order: readonly string[],
-): Record<string, ProviderOffer> {
+export function providerOffersFor(model: Model, catalog: readonly CatalogEntry[]): Record<string, ProviderOffer> {
   const offers: Record<string, ProviderOffer> = {};
-  for (const provider of order) {
+  const providers = new Set(catalog.map((c) => c.provider));
+  for (const provider of providers) {
     if (provider === OPENROUTER) continue;
     const row = providerRowFor(model.id, provider, catalog);
     if (!row) continue;
@@ -234,14 +207,11 @@ export type ProviderThinkingSkip = { provider: string; level: SuffixLevel; orLev
  * level to degrade. The capability gate is applied first, so a provider already
  * dropped for a missing input modality is not reported as a thinking skip.
  */
-export function thinkingSkipsFor(model: Model, order: readonly string[], required: readonly string[], pin: SuffixLevel | undefined): ProviderThinkingSkip[] {
+export function thinkingSkipsFor(model: Model, required: readonly string[], pin: SuffixLevel | undefined): ProviderThinkingSkip[] {
   if (pin === undefined) return [];
   const orLevel = openRouterThinkingLevel(model, pin);
   const out: ProviderThinkingSkip[] = [];
-  for (const provider of order) {
-    if (provider === OPENROUTER) continue;
-    const offer = model.providerOffers?.[provider];
-    if (offer === undefined) continue;
+  for (const [provider, offer] of Object.entries(model.providerOffers ?? {})) {
     if (!required.every((capability) => offer.input.includes(capability))) continue;
     const level = effectiveThinkingLevel(pin, offer.thinking, offer.thinking.length > 0);
     if (THINKING_LADDER.indexOf(level) < THINKING_LADDER.indexOf(orLevel)) {
@@ -252,45 +222,25 @@ export function thinkingSkipsFor(model: Model, order: readonly string[], require
 }
 
 /**
- * The role's provider order, narrowed to providers that can serve the role:
+ * Whether a provider offer can serve the role:
  *
- * 1. **Capability gate.** An offer whose catalog row does not accept every
- *    required input modality is dropped, so a role that requires image input
- *    never routes to (or is priced on) a provider serving a text-only build of
- *    the model. `openrouter` is kept only when the model itself serves the
- *    required modalities on the gateway arm (`modelSupportsCapability`: the
- *    `multimodal` flag plus the OpenRouter row's own `input` when one exists),
- *    so a text-only gateway row cannot pass an image role.
- * 2. **Thinking gate** (issue #135). A non-OpenRouter provider whose clamped
- *    level is **strictly below** the model's OpenRouter level is dropped: the
+ * 1. **Capability gate.** The offer's own catalog row must accept every
+ *    required input modality, so a role that requires image input never routes
+ *    to (or is priced on) a provider serving a text-only build of the model.
+ * 2. **Thinking gate** (issue #135). For a thinking role, the offer's clamped
+ *    level must not be **strictly below** the model's OpenRouter level: the
  *    provider would silently run the role at a lower effort than the model
- *    itself supports. Equal or higher is kept. `openrouter` is the reference
- *    level and is never dropped by this gate. A bare role (`pin === undefined`)
+ *    itself supports. Equal or higher is kept. A bare role (`pin === undefined`)
  *    has no level to degrade, so the gate is inert.
  *
- * A provider with no offer is not narrowed by this function
- * (`effectiveProvider` skips it anyway). An empty `required` and no pin returns
- * the order unchanged; an empty RESULT means no provider can serve the role and
- * the caller must drop the model.
- *
- * The bonus is deliberately NOT computed from this list: `providerBonusFor`
- * takes the role's full order, so a dropped provider's slot does not hand its
- * share of the bonus to the next one.
+ * `orLevel` is the model's OpenRouter level for the role (undefined for a bare
+ * role). The OpenRouter arm is gated separately by `modelSupportsCapability`.
  */
-export function providerOrderForRole(model: Model, order: readonly string[], required: readonly string[], pin?: SuffixLevel): string[] {
-  if (required.length === 0 && pin === undefined) return [...order];
-  const orLevel = pin === undefined ? undefined : openRouterThinkingLevel(model, pin);
-  return order.filter((provider) => {
-    if (provider === OPENROUTER) return required.every((capability) => modelSupportsCapability(model, capability));
-    // No offer means no route: an unoffered provider cannot serve the role, and
-    // keeping it would let effectiveProvider fall through to a dropped gateway arm.
-    const offer = model.providerOffers?.[provider];
-    if (offer === undefined) return false;
-    if (!required.every((capability) => offer.input.includes(capability))) return false;
-    if (orLevel === undefined) return true;
-    const level = effectiveThinkingLevel(pin as SuffixLevel, offer.thinking, offer.thinking.length > 0);
-    return THINKING_LADDER.indexOf(level) >= THINKING_LADDER.indexOf(orLevel);
-  });
+export function providerPassesGates(offer: ProviderOffer, required: readonly string[], pin: SuffixLevel | undefined, orLevel: SuffixLevel | undefined): boolean {
+  if (!required.every((capability) => offer.input.includes(capability))) return false;
+  if (pin === undefined || orLevel === undefined) return true;
+  const level = effectiveThinkingLevel(pin, offer.thinking, offer.thinking.length > 0);
+  return THINKING_LADDER.indexOf(level) >= THINKING_LADDER.indexOf(orLevel);
 }
 
 /**
@@ -304,71 +254,4 @@ export function providerOrderForRole(model: Model, order: readonly string[], req
 export function providerLevelSuffix(level: SuffixLevel, thinking: readonly string[]): string {
   if (level === "off" && !thinking.includes("off")) return "";
   return `:${level}`;
-}
-
-/**
- * The model's effective provider: the first provider in `order` that offers it,
- * else `openrouter`. `openrouter` always offers (it is the gateway), so its
- * position in the list is honored; a model with no offer from any listed
- * provider stays in the OpenRouter pool.
- */
-export function effectiveProvider(model: Model, order: readonly string[]): string {
-  for (const provider of order) {
-    if (provider === OPENROUTER) return OPENROUTER;
-    if (model.providerOffers?.[provider]) return provider;
-  }
-  return OPENROUTER;
-}
-
-/**
- * The provider bonus for a model on `provider`: `bonus / (index + 1)` for the
- * provider at its index in `order`; 0 when the provider is not listed or is
- * `openrouter`. A model offered by several listed providers gets its
- * highest-priority provider's bonus (the caller passes the effective provider).
- */
-export function providerBonusFor(provider: string, order: readonly string[], bonus: number): number {
-  if (provider === OPENROUTER) return 0;
-  const index = order.indexOf(provider);
-  if (index === -1) return 0;
-  return bonus / (index + 1);
-}
-
-/**
- * The model's price basis and its source. The effective provider's offer price
- * when non-null (a `reference` price — omp's hydration of the list price), else
- * the OpenRouter blend as a labelled `openrouter-proxy`; the gateway itself is
- * `openrouter`.
- */
-export function priceBasisFor(
-  model: Model,
-  order: readonly string[],
-  openRouterPrice: number | null,
-): { price: number | null; source: PriceSource } {
-  const provider = effectiveProvider(model, order);
-  if (provider === OPENROUTER) return { price: openRouterPrice, source: "openrouter" };
-  const offer = model.providerOffers?.[provider];
-  if (offer && offer.price !== null) return { price: offer.price, source: "reference" };
-  return { price: openRouterPrice, source: "openrouter-proxy" };
-}
-
-/**
- * The model's other offering providers in priority order, excluding `chosen`.
- * `openrouter` is included when the model has an OpenRouter price (the caller
- * decides the `openrouter/*` wildcard vs the enumerated form). A provider with
- * no offer is skipped.
- */
-export function chainProviderOrder(model: Model, order: readonly string[], chosen: string): string[] {
-  const out: string[] = [];
-  let sawOpenRouter = false;
-  for (const provider of order) {
-    if (provider === OPENROUTER) {
-      sawOpenRouter = true;
-      if (provider !== chosen && model.price !== null) out.push(OPENROUTER);
-      continue;
-    }
-    if (provider === chosen) continue;
-    if (model.providerOffers?.[provider]) out.push(provider);
-  }
-  if (!sawOpenRouter && chosen !== OPENROUTER && model.price !== null) out.push(OPENROUTER);
-  return out;
 }

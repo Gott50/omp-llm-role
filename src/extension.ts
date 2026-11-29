@@ -947,8 +947,9 @@ export default function (pi: ExtensionAPI) {
         notifyLines(ctx, `create-agent: ${result.errors.join("\n")}`);
         return;
       }
-      const defaultDef = resolveSettings(readPluginSettingsMap({ global: parsed.request.lockPath, project: null })).settings.roles.default;
-      const differentiation = rankModels !== null && defaultDef !== undefined ? differentiationWarning(result.def, defaultDef, rankModels) : null;
+      const resolvedSettings = resolveSettings(readPluginSettingsMap({ global: parsed.request.lockPath, project: null })).settings;
+      const defaultDef = resolvedSettings.roles.default;
+      const differentiation = rankModels !== null && defaultDef !== undefined ? differentiationWarning(result.def, defaultDef, rankModels, resolvedSettings.providerDiscounts) : null;
       if (parsed.json) notifyLines(ctx, JSON.stringify({ ...result, differentiation }, null, 2));
       else notifyLines(ctx, formatCreateAgentReport(result, "ranking the new role…", { differentiation }));
       if (result.dryRun) return;
@@ -1092,8 +1093,9 @@ export default function (pi: ExtensionAPI) {
       }
       const topPicks: Record<string, string> = {};
       if (rankModels !== null) {
+        const discounts = resolveSettings(readPluginSettingsMap({ global: lockPath, project: null })).settings.providerDiscounts;
         for (const name of plan.added) {
-          const ranked = rankRole(plan.roles[name], rankModels);
+          const ranked = rankRole(plan.roles[name], rankModels, discounts);
           if (ranked.length > 0) topPicks[name] = ranked[0].model.id;
         }
       }

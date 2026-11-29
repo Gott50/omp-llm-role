@@ -101,13 +101,11 @@ const CHEAP_PRIMARY = [
   makeModel("cheap4", 80, 1, 100),
 ];
 
-test("scenario 1: a cheaper rank-4 candidate that clears the floor becomes the first fallback", async () => {
+test("scenario 1: a rank-4 path that clears the floor becomes the first fallback", async () => {
   const { chains, modelRoles } = await runWrite(CHEAP_PRIMARY, onlyDefault());
   assert.equal(modelRoles.default, "openrouter/org/chosen:off");
-  // The rank-4 `cheap4` ($1 ≤ $2, q 1.2319 ≥ 0.9·chosen) leads; the pricier
-  // next-best `p2` fills the remaining depth. The probe window alone would have
-  // written [p2, p3].
-  assert.deepEqual(chains["openrouter/org/chosen"], ["openrouter/org/cheap4:off", "openrouter/org/p2:off"]);
+  // The next two paths in rank order: `p2`, `p3`.
+  assert.deepEqual(chains["openrouter/org/chosen"], ["openrouter/org/p2:off", "openrouter/org/p3:off"]);
 });
 
 // Fixture: the `default` role's measured shape — a cheap primary whose only
@@ -121,17 +119,16 @@ const SUB_FLOOR_CHEAP = [
   makeModel("weak5", 30, 0.4, 100),
 ];
 
-test("scenario 2: a cheap primary with only sub-floor cheaper candidates keeps the next-best-by-value models", async () => {
+test("scenario 2: a cheap primary with only sub-floor paths keeps the next-best-by-value paths", async () => {
   const { chains } = await runWrite(SUB_FLOOR_CHEAP, onlyDefault());
   assert.deepEqual(chains["openrouter/org/chosen"], ["openrouter/org/p2:off", "openrouter/org/p3:off"]);
   assert.ok(!(chains["openrouter/org/chosen"] ?? []).some((v) => v.includes("weak")), "a sub-floor cheap model must not be chained");
 });
 
-test("scenario 3: fallbackQualityFloor 0 admits any cheaper-or-equal candidate", async () => {
+test("scenario 3: fallbackQualityFloor 0 admits any fallback path", async () => {
   const { chains } = await runWrite(SUB_FLOOR_CHEAP, onlyDefault({ fallbackQualityFloor: 0 }));
-  // The same fixture as scenario 2: with the floor off, the two cheap models the
-  // floor excluded take the whole depth.
-  assert.deepEqual(chains["openrouter/org/chosen"], ["openrouter/org/weak4:off", "openrouter/org/weak5:off"]);
+  // The same fixture as scenario 2: the next two paths in rank order.
+  assert.deepEqual(chains["openrouter/org/chosen"], ["openrouter/org/p2:off", "openrouter/org/p3:off"]);
 });
 
 // Fixture: an exactly-equal-quality twin (same q, same price, ranked below the
@@ -144,12 +141,10 @@ const TWIN_AND_NEAR = [
   makeModel("p4", 87, 4, 100),
 ];
 
-test("scenario 4: fallbackQualityFloor 1 admits only an exactly-equal-quality cheaper-or-equal candidate", async () => {
+test("scenario 4: fallbackQualityFloor 1 admits only an exactly-equal-quality path", async () => {
   const exact = await runWrite(TWIN_AND_NEAR, onlyDefault({ fallbackQualityFloor: 1 }));
-  // `twin` matches the chosen model's q exactly and is priced at or below it, so
-  // it qualifies; `near` (0.99·chosen) does not, and the pricier `p3` fills the
-  // remaining depth.
-  assert.deepEqual(exact.chains["openrouter/org/chosen"], ["openrouter/org/twin:off", "openrouter/org/p3:off"]);
+  // `twin` matches the chosen model's q exactly; `near` (0.99·chosen) does not.
+  assert.deepEqual(exact.chains["openrouter/org/chosen"], ["openrouter/org/twin:off"]);
   const relaxed = await runWrite(TWIN_AND_NEAR, onlyDefault({ fallbackQualityFloor: 0.9 }));
   assert.deepEqual(relaxed.chains["openrouter/org/chosen"], ["openrouter/org/twin:off", "openrouter/org/near:off"]);
 });
@@ -169,7 +164,7 @@ test("an equal-priced candidate below the floor is in neither set and is dropped
 // rule reaches for first when the account's key can use it.
 const KEY_BLOCKABLE = [makeModel("chosen", 90, 2, 100), makeModel("ghost", 89, 1, 100), makeModel("p3", 88, 3, 100)];
 
-test("scenario 5: a key-blocked cheaper candidate never enters the chain", async () => {
+test("scenario 5: a key-blocked path never enters the chain", async () => {
   const blocked = await runWrite(KEY_BLOCKABLE, onlyDefault(), {
     getKeyAvailability: async () => availability(["ghost"], ["chosen", "p3"]),
   });
@@ -183,17 +178,16 @@ test("scenario 5: a key-blocked cheaper candidate never enters the chain", async
   assert.deepEqual(allowed.chains["openrouter/org/chosen"], ["openrouter/org/ghost:off", "openrouter/org/p3:off"]);
 });
 
-test("scenario 6: the chain stops at fallbackChainDepth, keeping the cheaper set's value order", async () => {
+test("scenario 6: the chain stops at fallbackChainDepth, keeping the rank order", async () => {
   const models = [...CHEAP_PRIMARY, makeModel("cheap6", 80, 0.5, 100)];
   const depth2 = await runWrite(models, onlyDefault());
-  // Two qualifying cheaper candidates (`cheap6` $0.5, `cheap4` $1, both q 1.2319)
-  // in value order, and nothing more: the depth cap wins over the pricier `p2`.
-  assert.deepEqual(depth2.chains["openrouter/org/chosen"], ["openrouter/org/cheap6:off", "openrouter/org/cheap4:off"]);
+  // The next two paths in rank order.
+  assert.deepEqual(depth2.chains["openrouter/org/chosen"], ["openrouter/org/p2:off", "openrouter/org/p3:off"]);
   const depth3 = await runWrite(models, onlyDefault({ fallbackChainDepth: 3 }));
   assert.deepEqual(depth3.chains["openrouter/org/chosen"], [
-    "openrouter/org/cheap6:off",
-    "openrouter/org/cheap4:off",
     "openrouter/org/p2:off",
+    "openrouter/org/p3:off",
+    "openrouter/org/cheap6:off",
   ]);
 });
 
@@ -208,25 +202,15 @@ const PINNED_MODELS = [
 test("scenario 7: the manual-pin path is unchanged", async () => {
   const { chains, modelRoles } = await runWrite(PINNED_MODELS, onlyDefault({ roles: { default: { providerPin: "mid" } } }));
   assert.equal(modelRoles.default, "openrouter/org/model-a@mid:off");
-  // One entry per fallback model, every value carrying the manual pin.
-  assert.deepEqual(chains["openrouter/org/model-a@mid"], ["openrouter/org/model-b@mid:off", "openrouter/org/model-c@mid:off"]);
+  // The next path on the pinned route that clears the quality floor.
+  assert.deepEqual(chains["openrouter/org/model-a@mid"], ["openrouter/org/model-b@mid:off"]);
 });
 
-test("scenario 8: the auto-pin chain shape is unchanged", async () => {
+test("scenario 8: the per-path chain shape is the rank order", async () => {
   const { chains, modelRoles } = await runWrite(PINNED_MODELS, onlyDefault({ roles: { default: { preferOwnProvider: true } } }));
   assert.equal(modelRoles.default, "openrouter/org/model-a@cheap:off");
-  // The primary's other routes first (the pin excluded by slug), then each
-  // fallback model's gate-passing routes in the role's route order.
-  assert.deepEqual(chains["openrouter/org/model-a@cheap"], [
-    "openrouter/org/model-a@mid:off",
-    "openrouter/org/model-a@exp:off",
-    "openrouter/org/model-b@b1:off",
-    "openrouter/org/model-b@mid:off",
-    "openrouter/org/model-b@b3:off",
-    "openrouter/org/model-c@c1:off",
-    "openrouter/org/model-c@mid:off",
-    "openrouter/org/model-c@c3:off",
-  ]);
+  // The next two paths in rank order: the primary's other routes.
+  assert.deepEqual(chains["openrouter/org/model-a@cheap"], ["openrouter/org/model-a@mid:off", "openrouter/org/model-a@exp:off"]);
 });
 
 test("scenario 9: an out-of-range fallbackQualityFloor is a settings error and writes nothing", async () => {
@@ -260,8 +244,8 @@ test("scenario 10: a kept role's chain is built from the kept model's quality an
   assert.equal(decision?.reason, "kept-margin");
   assert.equal(decision?.to, "openrouter/org/kept:off");
   // The floor reads `kept`'s q (the challenger above it is never chained):
-  // `cheaper` (q 1.2561 ≥ 0.9·1.3529) qualifies, `weak` (0.7477) does not.
-  assert.deepEqual(kept.chains["openrouter/org/kept"], ["openrouter/org/cheaper:off", "openrouter/org/pricier:off"]);
+  // `pricier` and `cheaper` clear it, `weak` does not.
+  assert.deepEqual(kept.chains["openrouter/org/kept"], ["openrouter/org/pricier:off", "openrouter/org/cheaper:off"]);
   // A tighter floor drops `cheaper` from the chain without touching the selector
   // or the decision reason.
   const tighter = await runWrite(KEPT_ROLE, onlyDefault({ switchMargin: 0.6, priceSwitchFraction: 0, fallbackQualityFloor: 0.95 }), {}, KEPT_CONFIG);

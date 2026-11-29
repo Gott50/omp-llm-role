@@ -384,7 +384,7 @@ test("a per-role qualityFloor beats the global floor", async () => {
 
 /** A `Ranked` row carrying only the fields `barSelection` reads. */
 function rankedRow(id: string, q: number, priceEff: number): Ranked {
-  return { model: makeModel(id, 0, priceEff, 100), value: q - priceEff, q, priceEff, parts: {} };
+  return { model: makeModel(id, 0, priceEff, 100), value: q - priceEff, q, priceEff, parts: {}, provider: "openrouter", priceSource: "openrouter", discount: 0, basePrice: priceEff, throughput: null, routeSlug: null };
 }
 
 test("barSelection: an empty pool has no selection", () => {
@@ -426,13 +426,13 @@ test("barSelection: never mutates the pool", () => {
   assert.deepEqual(pool, before);
 });
 
-// --- the provider discount (spec #116) --------------------------------------
-// The discount lives in `pickOrder` (`priceEff × (1 − providerBonus)`), so
-// `cheapestOrder` applies it exactly once. These pin the external ordering and
-// the same-model provider switch, not an internal helper.
+// --- the cheapest order -----------------------------------------------------
+// `pickOrder` compares the path's own `priceEff`; the per-path discount is
+// already inside it (#151). These pin the external ordering and the same-model
+// provider switch, not an internal helper.
 
 /** A `Ranked` row carrying the fields the cheapest order reads. */
-function providerRow(id: string, q: number, priceEff: number, provider: string, providerBonus = 0): Ranked {
+function providerRow(id: string, q: number, priceEff: number, provider: string): Ranked {
   return {
     model: makeModel(id, 0, priceEff, 100),
     value: q - priceEff,
@@ -440,16 +440,17 @@ function providerRow(id: string, q: number, priceEff: number, provider: string, 
     priceEff,
     parts: {},
     provider,
-    providerBonus,
     priceSource: provider === "openrouter" ? "openrouter" : "reference",
+    discount: 0,
+    basePrice: priceEff,
+    throughput: null,
+    routeSlug: null,
   };
 }
 
-test("the provider discount is applied once in pickOrder, not squared", () => {
-  // A: $10 with a 5% bonus -> effective $9.50. B: $9.30, no bonus.
-  // Single discount: B (9.30) beats A (9.50). Squared (9.025): A would win.
-  const a = providerRow("a", 1.0, 10, "flocta", 0.05);
-  const b = providerRow("b", 1.0, 9.3, "openrouter", 0);
+test("the cheapest order is priceEff ascending", () => {
+  const a = providerRow("a", 1.0, 10, "flocta");
+  const b = providerRow("b", 1.0, 9.3, "openrouter");
   assert.ok(pickOrder(b, a) < 0);
   assert.ok(pickOrder(a, b) > 0);
   const order = cheapestOrder([{ ranked: a, catalogId: "org/a" }, { ranked: b, catalogId: "org/b" }], 0);
@@ -457,8 +458,8 @@ test("the provider discount is applied once in pickOrder, not squared", () => {
 });
 
 test("a same-model provider change adopts the pick in cheapest mode", () => {
-  const incumbent = { ranked: providerRow("model-a", 1.0, 10, "openrouter", 0), catalogId: "org/model-a" };
-  const pick = { ranked: providerRow("model-a", 1.0, 10, "flocta", 0.05), catalogId: "org/model-a" };
+  const incumbent = { ranked: providerRow("model-a", 1.0, 10, "openrouter"), catalogId: "org/model-a" };
+  const pick = { ranked: providerRow("model-a", 1.0, 10, "flocta"), catalogId: "org/model-a" };
   const inputs = ladderInputs({ mode: "cheapest", settings: DEFAULT_SETTINGS, pool: [pick], currentEntry: incumbent, ordered: [pick], pick });
   assert.ok(inputs);
   assert.ok(inputs.currentEntry);
@@ -470,9 +471,8 @@ test("a same-model provider change adopts the pick in cheapest mode", () => {
   assert.equal(d.chosen.ranked.provider, "flocta");
 });
 
-test("a zero bonus leaves the cheapest order byte-identical", () => {
-  const rows = [providerRow("a", 1.0, 10, "flocta", 0), providerRow("b", 1.0, 9.3, "openrouter", 0), providerRow("c", 1.0, 9.3, "other", 0)];
+test("the cheapest order breaks price ties by id ascending", () => {
+  const rows = [providerRow("a", 1.0, 10, "flocta"), providerRow("b", 1.0, 9.3, "openrouter"), providerRow("c", 1.0, 9.3, "other")];
   const order = cheapestOrder(rows.map((r) => ({ ranked: r, catalogId: `org/${r.model.id}` })), 0);
-  // Honest price order, ties by id ascending.
   assert.deepEqual(order.map((c) => c.ranked.model.id), ["b", "c", "a"]);
 });

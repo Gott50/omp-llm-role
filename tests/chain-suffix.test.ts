@@ -17,7 +17,7 @@ const MODELS = [makeModel("model-a", 90, 1, 100), makeModel("model-b", 80, 5, 60
 const SMOL_ONLY = Object.fromEntries(
   ["default", "slow", "vision", "plan", "commit", "tiny", "task", "advisor", "designer"].map((r) => [r, { weights: null }]),
 );
-const SETTINGS = { roles: { ...SMOL_ONLY, smol: { thinking: "max" } } };
+const SETTINGS = { fallbackQualityFloor: 0, roles: { ...SMOL_ONLY, smol: { thinking: "max" } } };
 
 type ConfigDoc = {
   modelRoles: Record<string, string>;
@@ -25,8 +25,10 @@ type ConfigDoc = {
 };
 
 async function run(catalog?: CatalogEntry[]) {
+  // Fresh models: `enrichCatalogData` mutates `thinkingLevels` in place.
+  const models = MODELS.map((m) => ({ ...m, metrics: { ...m.metrics } }));
   const dir = setupAgentDir('modelRoles:\n  smol: "openrouter/org/model-a"\n');
-  const deps = fakeDeps(MODELS, SETTINGS, catalog ? { getCatalog: async () => catalog } : {});
+  const deps = fakeDeps(models, SETTINGS, catalog ? { getCatalog: async () => catalog } : {});
   const result = await runInTempDir(dir, () => runUpdater("manual", deps, { force: true }));
   return { result, doc: parseYaml(readFileSync(join(dir, "config.yml"), "utf8")) as ConfigDoc };
 }
@@ -43,7 +45,8 @@ test("a chain entry without thinking support runs off", async () => {
   const { doc } = await run([...makeCatalog(["model-a", "model-b"], ["max"]), ...makeCatalog(["model-c"], [])]);
   assert.equal(doc.modelRoles.smol, "openrouter/org/model-a:max");
   // model-c advertises no thinking support, so the clamp runs it at `off`.
-  assert.deepEqual(doc.retry.fallbackChains["openrouter/org/model-a"], ["openrouter/org/model-b:max", "openrouter/org/model-c:off"]);
+  // The order is the per-path rank order.
+  assert.deepEqual(doc.retry.fallbackChains["openrouter/org/model-a"], ["openrouter/org/model-c:off", "openrouter/org/model-b:max"]);
 });
 
 test("two roles on the same model share one level-free chain", async () => {
@@ -55,7 +58,8 @@ test("two roles on the same model share one level-free chain", async () => {
     ["slow", "vision", "plan", "commit", "tiny", "task", "advisor", "designer"].map((r) => [r, { weights: null }]),
   );
   const dir = setupAgentDir("other: 1\n");
-  const deps = fakeDeps(MODELS, { roles: { ...optOut, smol: { thinking: "max" } } }, {
+  const models = MODELS.map((m) => ({ ...m, metrics: { ...m.metrics } }));
+  const deps = fakeDeps(models, { fallbackQualityFloor: 0, roles: { ...optOut, smol: { thinking: "max" } } }, {
     getCatalog: async () => makeCatalog(["model-a", "model-b", "model-c"], ["max"]),
   });
   await runInTempDir(dir, () => runUpdater("manual", deps, { force: true }));
@@ -76,7 +80,7 @@ function providerCandidate(id: string, provider: string, thinking: string[]): { 
   const model = makeModel(id, 0, 1, 100);
   model.providerOffers = { [provider]: { catalogId: `org/${id}`, price: 1, thinking, input: ["text"] } };
   return {
-    ranked: { model, value: 1, q: 1, priceEff: 1, parts: {}, provider, providerBonus: 0.05, priceSource: "reference" },
+    ranked: { model, value: 1, q: 1, priceEff: 1, parts: {}, provider, priceSource: "reference" },
     catalogId: `org/${id}`,
   };
 }

@@ -2,14 +2,14 @@ import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { parse as parseYaml } from "yaml";
 import { enrichCatalogData, type CatalogEntry, type KeyAvailability, type ProbeVerdict } from "../src/availability.ts";
 import { writeProviderCatalogCache } from "../src/provider-catalog.ts";
 import { cardinalMetric, rankedRoutes, rankRole, roleLambda, SUFFIX_LEVELS, thinkingPriceFactor, type Model, type OpenRouterEndpointRecord, type RankData, type RoleDef } from "../src/engine.ts";
 import { startExplorer } from "../src/explorer/boot.ts";
-import { explainModel, inverseCardinal, METRIC_META, perTaskPrice, rankRows } from "../src/explorer/explain.ts";
+import { explainModel, inverseCardinal, METRIC_META, perTaskPrice, rankPathRows, rankRows } from "../src/explorer/explain.ts";
 import { createExplorerServer, type ExplorerOpts } from "../src/explorer/server.ts";
 import { readScopeRoles, type Scope } from "../src/explorer/scopes.ts";
 import { isRecord } from "../src/guards.ts";
@@ -29,9 +29,10 @@ function userScopeOpts(lockPath: string, getState: ExplorerOpts["getState"], ext
     listScopes: () => [scope],
     resolveScope: () => scope,
     getState,
+    getConfigPath: (scope) => join(dirname(scope.lockPath), "config.yml"),
     refresh: async () => {},
     // The default pool: nothing gated, nothing pruned — i.e. the raw dataset.
-    getPoolInputs: () => ({ catalog: [], tier: "billed", allowed: null, availability: NO_AVAILABILITY, providerPriority: [] }),
+    getPoolInputs: () => ({ catalog: [], tier: "billed", allowed: null, availability: NO_AVAILABILITY }),
     // The preview's scope-side inputs: empty by default, so a test that does not
     // exercise the preview needs no fixture.
     getPreviewInputs: () => ({
@@ -118,6 +119,46 @@ test("rankRows: missing lists weighted metrics with a null raw value", () => {
   assert.deepEqual(rows[0].missing, ["math"]);
   assert.equal(rows[0].baselineRank, null);
   assert.equal(rows[0].delta, null);
+});
+
+test("the merged row equals the model's best path (issue #154)", () => {
+  const def = { ...DEFAULT_ROLES.default };
+  const merged = rankRows(def, MODELS, []);
+  const paths = rankPathRows(def, MODELS, []);
+  for (const row of merged) {
+    const best = paths.find((p) => p.id === row.id);
+    assert.ok(best, `no path row for ${row.id}`);
+    assert.equal(row.q, best.q);
+    assert.equal(row.value, best.value);
+    assert.equal(row.priceEff, best.priceEff);
+    assert.equal(row.provider, best.provider);
+    assert.equal(row.priceSource, best.priceSource);
+    assert.equal(row.discount, best.discount);
+    assert.equal(row.throughput, best.throughput);
+    assert.equal(row.routeSlug, best.routeSlug);
+  }
+});
+
+test("a provider discount is carried on the path row and the merged row (issue #154)", () => {
+  const models = [makeModel("model-a", 90, 1, 100)];
+  const catalog = [...makeCatalog(["model-a"]), ...providerCatalog("flocta", ["model-a"], { input: 1, output: 5 })];
+  enrichCatalogData(models, catalog);
+  const def = { ...DEFAULT_ROLES.default };
+  const paths = rankPathRows(def, models, [], undefined, undefined, undefined, { flocta: 0.9 });
+  const flocta = paths.find((p) => p.provider === "flocta");
+  assert.ok(flocta);
+  assert.equal(flocta.discount, 0.9);
+  assert.equal(flocta.basePrice, 2);
+  assert.ok(Math.abs(flocta.priceEff - 0.2) < 1e-9);
+  const merged = rankRows(def, models, [], undefined, undefined, undefined, { flocta: 0.9 });
+  assert.equal(merged[0].discount, 0.9);
+});
+
+test("the unmerged ranks are 1..N by value and carry no frozen model rank (issue #154)", () => {
+  const rows = rankPathRows({ ...DEFAULT_ROLES.default }, MODELS, []);
+  assert.deepEqual(rows.map((r) => r.rank), rows.map((_, i) => i + 1));
+  for (let i = 1; i < rows.length; i++) assert.ok(rows[i - 1].value >= rows[i].value);
+  assert.ok(rows.every((r) => r.baselineRank === null && r.delta === null));
 });
 
 test("explainModel: contributions sum to q, capability fill included", () => {
@@ -865,7 +906,7 @@ function endpoint(id: string, providerSlug: string, price: number, tput: number)
 // pinned to the pricey slug prices alpha there and drops beta (no such route).
 const PIN_MODELS: Model[] = [
   { ...makeModel("alpha", 80, 5, 100), routes: [endpoint("alpha-cheap", "cheapco/fp8", 1, 100), endpoint("alpha-pricey", "priceyco/fp8", 9, 100)] },
-  { ...makeModel("beta", 60, 3, 100), routes: [endpoint("beta-cheap", "cheapco/fp8", 1, 100)] },
+  { ...makeModel("beta", 60, 3, 100), routes: [endpoint("beta-cheap", "cheapco/fp8", 0.5, 100)] },
 ];
 const PIN_RANK: RankData = { models: PIN_MODELS, fetchedAt: "2026-10-09T00:00:00.000Z", source: "test", orMatched: 2, orPriced: 2 };
 const PIN_DEF = { description: "", weights: { general: 0.5, price: 0.5 }, required: ["general", "price"] };
@@ -1315,7 +1356,7 @@ test("POST /api/pool switches the ranked pool and the bootstrap payload reports 
   const handle = await bootWithState(
     () => PIN_STATE,
     // Only alpha is tier-eligible, so the as-written gate drops beta.
-    { getPoolInputs: () => ({ catalog: makeCatalog(["alpha"]), tier: "billed", allowed: null, availability: NO_AVAILABILITY, providerPriority: [] }) },
+    { getPoolInputs: () => ({ catalog: makeCatalog(["alpha"]), tier: "billed", allowed: null, availability: NO_AVAILABILITY }) },
   );
   try {
     const before = await getJson(handle.url, "/api/bootstrap");
@@ -1365,7 +1406,7 @@ test("the as-written pool prunes the routes the account cannot use", async () =>
     () => PIN_STATE,
     // The account may only use priceyco, so alpha's cheap route must not lower
     // the price the explorer shows.
-    { getPoolInputs: () => ({ catalog: makeCatalog(["alpha", "beta"]), tier: "billed", allowed: new Set(["priceyco/fp8"]), availability: NO_AVAILABILITY, providerPriority: [] }) },
+    { getPoolInputs: () => ({ catalog: makeCatalog(["alpha", "beta"]), tier: "billed", allowed: new Set(["priceyco/fp8"]), availability: NO_AVAILABILITY }) },
   );
   const priceEffOf = async (id: string): Promise<unknown> => rowOf((await postJson(handle.url, "/api/rank", { role: "tiny", def })).body, id).priceEff;
   try {
@@ -1383,7 +1424,7 @@ test("a null whitelist degrades the as-written pool to the raw dataset", async (
     () => PIN_STATE,
     // The catalog covers both models (so the tier gate drops nothing) and the
     // whitelist harvest failed: no route is pruned.
-    { getPoolInputs: () => ({ catalog: makeCatalog(["alpha", "beta"]), tier: "billed", allowed: null, availability: NO_AVAILABILITY, providerPriority: [] }) },
+    { getPoolInputs: () => ({ catalog: makeCatalog(["alpha", "beta"]), tier: "billed", allowed: null, availability: NO_AVAILABILITY }) },
   );
   try {
     await postJson(handle.url, "/api/pool", { mode: "as-written" });
@@ -1405,7 +1446,7 @@ test("Export is unaffected by the pool mode", async () => {
   const rank: RankData = { models, fetchedAt: "2026-10-09T00:00:00.000Z", source: "test", orMatched: 2, orPriced: 2 };
   const handle = await bootWithState(
     () => ({ rank, roles: DEFAULT_ROLES, universe: {}, defaults: DEFAULT_ROLES, availability: NO_AVAILABILITY, features: {}, selection: NO_SELECTION }),
-    { getPoolInputs: () => ({ catalog: makeCatalog(["alpha", "beta"]), tier: "billed", allowed: new Set(["cheapco/fp8"]), availability: NO_AVAILABILITY, providerPriority: [] }) },
+    { getPoolInputs: () => ({ catalog: makeCatalog(["alpha", "beta"]), tier: "billed", allowed: new Set(["cheapco/fp8"]), availability: NO_AVAILABILITY }) },
   );
   try {
     await postJson(handle.url, "/api/pool", { mode: "as-written" });
@@ -1684,7 +1725,7 @@ function previewOpts(lockPath: string, over: Partial<ExplorerOpts> = {}): Explor
     {
       // The preview's pool inputs: a real catalog, so the catalog/tier gate
       // inside `previewSelection` has something to resolve against.
-      getPoolInputs: () => ({ catalog: makeCatalog(PREVIEW_MODELS.map((m) => m.id)), tier: "billed", allowed: null, availability: NO_AVAILABILITY, providerPriority: [] }),
+      getPoolInputs: () => ({ catalog: makeCatalog(PREVIEW_MODELS.map((m) => m.id)), tier: "billed", allowed: null, availability: NO_AVAILABILITY }),
       getPreviewInputs: () => ({
         currentSelectors: { previewrole: "openrouter/org/model-b" },
         pluginState: { managedRoles: ["previewrole"], pluginWrittenChainKeys: [], managedDisabledAgents: [] },
@@ -2081,25 +2122,22 @@ function providerCatalog(provider: string, ids: string[], cost: { input: number;
 
 const PROVIDER_ROLE: RoleDef = { description: "", weights: { general: 0.5, price: 0.5 }, required: ["general", "price"] };
 
-test("rankRows: rows carry the effective provider, price source and bonus", () => {
+test("rankRows: rows carry the effective provider and price source", () => {
   const models = [makeModel("alpha", 80, 1, 100)];
-  const catalog = [...makeCatalog(["alpha"]), ...providerCatalog("flocta", ["alpha"], { input: 1, output: 3 })];
+  const catalog = [...makeCatalog(["alpha"]), ...providerCatalog("flocta", ["alpha"], { input: 0.1, output: 0.3 })];
   enrichCatalogData(models, catalog);
-  const def: RoleDef = { ...PROVIDER_ROLE, providerPriority: ["flocta"], providerBonus: 0.05 };
-  const rows = rankRows(def, models, []);
+  const rows = rankRows(PROVIDER_ROLE, models, []);
   assert.equal(rows[0].provider, "flocta");
   assert.equal(rows[0].priceSource, "reference");
-  assert.equal(rows[0].providerBonus, 0.05);
-  // The provider's reference price is the basis: (3·1 + 3)/4 = 1.5.
-  assert.equal(rows[0].priceEff, 1.5);
+  // The provider's reference price is the basis: (3·0.1 + 0.3)/4 = 0.15.
+  assert.ok(Math.abs(rows[0].priceEff - 0.15) < 1e-12);
 });
 
 test("rankRows: a provider with no own price labels the OpenRouter blend as a proxy", () => {
   const models = [makeModel("alpha", 80, 1, 100)];
   const catalog = [...makeCatalog(["alpha"]), ...providerCatalog("flocta", ["alpha"])];
   enrichCatalogData(models, catalog);
-  const def: RoleDef = { ...PROVIDER_ROLE, providerPriority: ["flocta"], providerBonus: 0.05 };
-  const rows = rankRows(def, models, []);
+  const rows = rankRows(PROVIDER_ROLE, models, []);
   assert.equal(rows[0].provider, "flocta");
   assert.equal(rows[0].priceSource, "openrouter-proxy");
   assert.equal(rows[0].priceEff, 1);
@@ -2111,17 +2149,14 @@ test("explainModel: the eligible branch prices on the provider basis and carries
   const models = [makeModel("alpha", 80, 5, 100)];
   const catalog = [...makeCatalog(["alpha"]), ...providerCatalog("flocta", ["alpha"], { input: 1, output: 5 })];
   enrichCatalogData(models, catalog);
-  const def: RoleDef = { ...PROVIDER_ROLE, providerPriority: ["flocta"], providerBonus: 0.05 };
-  const ex = explainModel(def, models, "alpha");
+  const ex = explainModel(PROVIDER_ROLE, models, "alpha");
   if (!ex.eligible) throw new Error(`unexpected ineligible: ${ex.reasons.join(", ")}`);
   assert.equal(ex.provider, "flocta");
   assert.equal(ex.priceSource, "reference");
-  assert.equal(ex.providerBonus, 0.05);
   assert.equal(ex.priceEff, 2);
   assert.equal(ex.cost.billedPrice, 2);
   assert.equal(ex.providerLine, "flocta (reference price)");
-  assert.equal(ex.providerPreferenceLine, "+0.05 (selection only, not in value)");
-  // The value decomposition stays honest: the bonus is never folded into value.
+  // The value decomposition stays honest: the price is the only cost term.
   assert.ok(Math.abs(ex.value - (ex.q - ex.cost.penalty)) < 1e-12);
 });
 
@@ -2131,7 +2166,7 @@ test("rankRows and explainModel: the provider price delta vs the OpenRouter blen
   const models = [makeModel("alpha", 80, 5, 100)];
   const catalog = [...makeCatalog(["alpha"]), ...providerCatalog("flocta", ["alpha"], { input: 1, output: 5 })];
   enrichCatalogData(models, catalog);
-  const def: RoleDef = { ...PROVIDER_ROLE, providerPriority: ["flocta"], providerBonus: 0.05 };
+  const def: RoleDef = { ...PROVIDER_ROLE };
   const lambda = roleLambda(def);
   const rows = rankRows(def, models, []);
   assert.ok(Math.abs((rows[0].providerDelta as number) - -lambda * (2 - 5)) < 1e-12);
@@ -2139,9 +2174,11 @@ test("rankRows and explainModel: the provider price delta vs the OpenRouter blen
   if (!ex.eligible) throw new Error(`unexpected ineligible: ${ex.reasons.join(", ")}`);
   assert.deepEqual(ex.providerDelta, { providerPrice: 2, openRouterPrice: 5, valueDelta: -lambda * (2 - 5) });
   // The gateway itself has no delta.
-  const orRows = rankRows(PROVIDER_ROLE, models, []);
+  const gateway = [makeModel("alpha", 80, 5, 100)];
+  enrichCatalogData(gateway, makeCatalog(["alpha"]));
+  const orRows = rankRows(PROVIDER_ROLE, gateway, []);
   assert.equal(orRows[0].providerDelta, null);
-  const orEx = explainModel(PROVIDER_ROLE, models, "alpha");
+  const orEx = explainModel(PROVIDER_ROLE, gateway, "alpha");
   if (!orEx.eligible) throw new Error("unexpected ineligible");
   assert.equal(orEx.providerDelta, null);
 });
@@ -2170,15 +2207,39 @@ test("POST /api/merge switches the merge-providers toggle and the rank rows foll
     const merged = await postJson(handle.url, "/api/rank", { role: "tiny", def: TINY });
     assert.equal((merged.body.rows as unknown[]).length, 1);
     assert.equal((merged.body.rows as Array<{ path: string | null }>)[0].path, null);
+    // `eligible` is the active view's count; modelCount/pathCount are both.
+    assert.equal(merged.body.eligible, 1);
+    assert.equal(merged.body.modelCount, 1);
+    assert.equal(merged.body.pathCount, 2);
     const off = await postJson(handle.url, "/api/merge", { merge: false });
     assert.equal(off.body.mergeProviders, false);
     const unmerged = await postJson(handle.url, "/api/rank", { role: "tiny", def: TINY });
     assert.equal((unmerged.body.rows as unknown[]).length, 2);
     assert.ok((unmerged.body.rows as Array<{ path: string | null }>).every((r) => r.path !== null));
-    // `eligible` counts models, not paths (issue #137).
-    assert.equal(unmerged.body.eligible, 1);
+    // `eligible` counts paths in the unmerged view (issue #154).
+    assert.equal(unmerged.body.eligible, 2);
+    assert.equal(unmerged.body.modelCount, 1);
+    assert.equal(unmerged.body.pathCount, 2);
     const bad = await postJson(handle.url, "/api/merge", { merge: "yes" });
     assert.equal(bad.status, 400);
+  } finally {
+    await handle.close();
+  }
+});
+
+test("the merge toggle does not change the preview payload (issue #154)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "explorer-merge-preview-"));
+  const lockPath = join(dir, "omp-plugins.lock.json");
+  writeFileSync(lockPath, JSON.stringify({ plugins: { "omp-llm-role": { enabled: true } }, settings: {} }, null, 2));
+  const rank = { models: MODELS, fetchedAt: "2026-09-22T00:00:00.000Z", source: "test", orMatched: 2, orPriced: 2 };
+  const handle = await bootServer(
+    userScopeOpts(lockPath, () => ({ rank, roles: DEFAULT_ROLES, universe: {}, defaults: DEFAULT_ROLES, availability: NO_AVAILABILITY, features: {}, selection: NO_SELECTION })),
+  );
+  try {
+    const before = await postJson(handle.url, "/api/preview", { roles: { tiny: TINY } });
+    await postJson(handle.url, "/api/merge", { merge: false });
+    const after = await postJson(handle.url, "/api/preview", { roles: { tiny: TINY } });
+    assert.deepEqual(after.body, before.body);
   } finally {
     await handle.close();
   }
@@ -2211,7 +2272,7 @@ test("POST /api/merge leaves the authored settings and roles untouched (issue #1
   }
 });
 
-test("an unmerged Export writes the per-path chain to config.yml; a merged Export leaves it untouched (issue #137)", async () => {
+test("Export always writes the per-path chain; the merge toggle is view-only (issue #153)", async () => {
   const dir = mkdtempSync(join(tmpdir(), "explorer-export-chains-"));
   const lockPath = join(dir, "omp-plugins.lock.json");
   const configPath = join(dir, "config.yml");
@@ -2237,25 +2298,31 @@ test("an unmerged Export writes the per-path chain to config.yml; a merged Expor
   const handle = await bootServer(
     userScopeOpts(lockPath, () => ({ rank, roles: DEFAULT_ROLES, universe: {}, defaults: DEFAULT_ROLES, availability: NO_AVAILABILITY, features: {}, selection: NO_SELECTION }), {
       getConfigPath: () => configPath,
-      getPoolInputs: () => ({ catalog: makeCatalog(["alpha"]), tier: "billed", allowed: null, availability: NO_AVAILABILITY, providerPriority: [] }),
+      getPoolInputs: () => ({ catalog: makeCatalog(["alpha"]), tier: "billed", allowed: null, availability: NO_AVAILABILITY }),
     }),
   );
   try {
-    // Merged Export: lock only, config.yml untouched.
+    // The merge-providers toggle is view-only: both exports write the chain.
     const merged = await postJson(handle.url, "/api/export", { roles: { tiny: TINY } });
     assert.equal(merged.body.ok, true);
-    assert.equal(merged.body.chains, null);
-    assert.equal(existsSync(configPath), false);
-    // Unmerged Export: the per-path chain lands in config.yml.
+    const mergedChains = merged.body.chains;
+    assert.ok(mergedChains !== null && typeof mergedChains === "object" && "status" in mergedChains);
+    assert.equal(mergedChains.status, "written");
+    assert.equal(existsSync(configPath), true);
+    const afterMerged = readFileSync(configPath, "utf8");
+    // Toggling merge does not change the write.
     await postJson(handle.url, "/api/merge", { merge: false });
     const unmerged = await postJson(handle.url, "/api/export", { roles: { tiny: TINY } });
     assert.equal(unmerged.body.ok, true);
     const chains = unmerged.body.chains;
     assert.ok(chains !== null && typeof chains === "object" && "status" in chains);
-    assert.equal(chains.status, "written");
+    // The toggle does not change the write: the second export is a no-op and
+    // the file bytes are identical.
+    assert.equal(chains.status, "noop");
+    assert.equal(readFileSync(configPath, "utf8"), afterMerged);
     const doc = parseYaml(readFileSync(configPath, "utf8")) as { modelRoles: Record<string, string>; retry: { fallbackChains: Record<string, string[]> } };
     // The role selector is written too, so the chain key is not orphaned.
-    assert.match(doc.modelRoles.tiny, /^openrouter\/org\/alpha@r[12]:off$/);
+    assert.match(doc.modelRoles.tiny, /^openrouter\/org\/alpha:off$/);
     const keys = Object.keys(doc.retry.fallbackChains);
     assert.equal(keys.length, 1);
     assert.equal(keys[0], doc.modelRoles.tiny.replace(/:off$/, ""));
@@ -2283,7 +2350,7 @@ test("an unmerged Export preserves a custom role's chain and records the state (
   const handle = await bootServer(
     userScopeOpts(lockPath, () => ({ rank, roles: DEFAULT_ROLES, universe: { custom: { kind: "user", enabled: true, locked: false, def: customDef } }, defaults: DEFAULT_ROLES, availability: NO_AVAILABILITY, features: {}, selection: NO_SELECTION }), {
       getConfigPath: () => configPath,
-      getPoolInputs: () => ({ catalog: makeCatalog(["custom-model", "alpha"]), tier: "billed", allowed: null, availability: NO_AVAILABILITY, providerPriority: [] }),
+      getPoolInputs: () => ({ catalog: makeCatalog(["custom-model", "alpha"]), tier: "billed", allowed: null, availability: NO_AVAILABILITY }),
       getPreviewInputs: () => ({ currentSelectors: { custom: "openrouter/org/custom-model:off" }, pluginState: { managedRoles: [], pluginWrittenChainKeys: ["openrouter/org/custom-model"], managedDisabledAgents: [] }, agentPins: [] }),
     }),
   );
@@ -2323,7 +2390,7 @@ test("POST /api/explain with a path explains that path (issue #137)", async () =
   }));
   const rank = { models: [m], fetchedAt: "2026-09-22T00:00:00.000Z", source: "test", orMatched: 1, orPriced: 1 };
   const handle = await bootWithState(() => ({ rank, roles: DEFAULT_ROLES, universe: {}, defaults: DEFAULT_ROLES, availability: NO_AVAILABILITY, features: {}, selection: NO_SELECTION }), {
-    getPoolInputs: () => ({ catalog: makeCatalog(["alpha"]), tier: "billed", allowed: null, availability: NO_AVAILABILITY, providerPriority: [] }),
+    getPoolInputs: () => ({ catalog: makeCatalog(["alpha"]), tier: "billed", allowed: null, availability: NO_AVAILABILITY }),
   });
   try {
     const res = await postJson(handle.url, "/api/explain", { role: "tiny", def: TINY, modelId: "alpha", path: "openrouter@r1" });
@@ -2348,7 +2415,7 @@ test("explainModel: a model with no OpenRouter price but a provider price is eli
   model.metrics.price = null;
   const catalog = [...makeCatalog(["alpha"]), ...providerCatalog("flocta", ["alpha"], { input: 1, output: 5 })];
   enrichCatalogData([model], catalog);
-  const def: RoleDef = { ...PROVIDER_ROLE, providerPriority: ["flocta"], providerBonus: 0.05 };
+  const def: RoleDef = { ...PROVIDER_ROLE };
   const ex = explainModel(def, [model], "alpha");
   if (!ex.eligible) throw new Error(`unexpected ineligible: ${ex.reasons.join(", ")}`);
   assert.equal(ex.provider, "flocta");
@@ -2357,20 +2424,18 @@ test("explainModel: a model with no OpenRouter price but a provider price is eli
   assert.equal(ex.cost.billedPrice, 2);
 });
 
-test("rankRows and explainModel: an empty priority list reads openrouter with no bonus", () => {
+test("rankRows and explainModel: a model with no provider offer reads openrouter", () => {
   const models = [makeModel("alpha", 80, 1, 100)];
   enrichCatalogData(models, makeCatalog(["alpha"]));
   const rows = rankRows(PROVIDER_ROLE, models, []);
   assert.equal(rows[0].provider, "openrouter");
   assert.equal(rows[0].priceSource, "openrouter");
-  assert.equal(rows[0].providerBonus, 0);
   const ex = explainModel(PROVIDER_ROLE, models, "alpha");
   if (!ex.eligible) throw new Error(`unexpected ineligible: ${ex.reasons.join(", ")}`);
   assert.equal(ex.providerLine, "openrouter (OpenRouter price)");
-  assert.equal(ex.providerPreferenceLine, "0 (selection only, not in value)");
 });
 
-test("POST /api/preview routes a provider-priority pick to the provider's selector", async () => {
+test("POST /api/preview routes a provider-offer pick to the provider's selector", async () => {
   const dir = mkdtempSync(join(tmpdir(), "explorer-preview-provider-"));
   const lockPath = join(dir, "omp-plugins.lock.json");
   writeFileSync(lockPath, JSON.stringify({ plugins: { "omp-llm-role": { enabled: true } }, settings: {} }, null, 2));
@@ -2391,7 +2456,7 @@ test("POST /api/preview routes a provider-priority pick to the provider's select
         settings: PREVIEW_SETTINGS,
         raw: { roles: { previewrole: PREVIEW_ROLE } },
       }),
-      getPoolInputs: () => ({ catalog, tier: "billed", allowed: null, availability: NO_AVAILABILITY, providerPriority: ["flocta"] }),
+      getPoolInputs: () => ({ catalog, tier: "billed", allowed: null, availability: NO_AVAILABILITY }),
       getPreviewInputs: () => ({
         currentSelectors: {},
         pluginState: { managedRoles: ["previewrole"], pluginWrittenChainKeys: [], managedDisabledAgents: [] },
@@ -2400,37 +2465,11 @@ test("POST /api/preview routes a provider-priority pick to the provider's select
     }),
   );
   try {
-    const { body } = await postJson(handle.url, "/api/preview", { settings: { providerPriority: "flocta" }, roles: { previewrole: PREVIEW_ROLE } });
+    const { body } = await postJson(handle.url, "/api/preview", { settings: {}, roles: { previewrole: PREVIEW_ROLE } });
     const decision = decisionOf(body, "previewrole");
-    // The preview resolves the edited global priority into the role and writes
-    // the effective provider's selector — the same `previewSelection` the run uses.
+    // The preview writes the best path's selector — the same `previewSelection`
+    // the run uses. The flocta offer is a path and wins on value.
     assert.equal(decision.to, "flocta/org/model-a");
-  } finally {
-    await handle.close();
-  }
-});
-
-test("the bootstrap settings payload carries the provider priority and bonus", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "explorer-settings-provider-"));
-  const lockPath = join(dir, "omp-plugins.lock.json");
-  writeFileSync(lockPath, JSON.stringify({ plugins: { "omp-llm-role": { enabled: true } }, settings: {} }, null, 2));
-  const settings = {
-    authored: { providerPriority: "flocta", providerBonus: 0.1 },
-    resolved: { ...globalSettingsOf(DEFAULT_SETTINGS), providerPriority: ["flocta"], providerBonus: 0.1 },
-    defaults: globalSettingsOf(DEFAULT_SETTINGS),
-  };
-  const handle = await bootServer(
-    userScopeOpts(lockPath, () => ({ rank: PREVIEW_RANK, roles: {}, universe: {}, defaults: DEFAULT_ROLES, availability: NO_AVAILABILITY, features: {}, selection: NO_SELECTION, settings, raw: {} })),
-  );
-  try {
-    const boot = await getJson(handle.url, "/api/bootstrap");
-    assert.ok(isRecord(boot.settings));
-    const resolved = boot.settings.resolved as Record<string, unknown>;
-    assert.deepEqual(resolved.providerPriority, ["flocta"]);
-    assert.equal(resolved.providerBonus, 0.1);
-    const defaults = boot.settings.defaults as Record<string, unknown>;
-    assert.deepEqual(defaults.providerPriority, []);
-    assert.equal(defaults.providerBonus, 0.05);
   } finally {
     await handle.close();
   }
@@ -2463,7 +2502,7 @@ async function bootWithProviderCache(dir: string, cachePath: string, rank: RankD
   const lockPath = join(dir, "omp-plugins.lock.json");
   writeFileSync(
     lockPath,
-    JSON.stringify({ plugins: { "omp-llm-role": { enabled: true } }, settings: { "omp-llm-role": { providerPriority: "flocta", roles: { previewrole: PREVIEW_ROLE } } } }, null, 2),
+    JSON.stringify({ plugins: { "omp-llm-role": { enabled: true } }, settings: { "omp-llm-role": { roles: { previewrole: PREVIEW_ROLE } } } }, null, 2),
   );
   return startExplorer({
     webDir: join(process.cwd(), "web"),
@@ -2488,11 +2527,11 @@ test("the explorer merges the daily provider cache into the session catalog", as
   const dir = mkdtempSync(join(tmpdir(), "explorer-provider-cache-"));
   const cachePath = join(dir, "provider-catalog-fetched-data.json");
   writeProviderCatalogCache(new Date().toISOString().slice(0, 10), { flocta: [floctaRow("model-a")] }, cachePath);
-  const models = [makeModel("model-a", 90, 1, 100), makeModel("model-b", 80, 5, 60)];
+  const models = [makeModel("model-a", 90, 5, 100), makeModel("model-b", 80, 5, 60)];
   const rank: RankData = { models, fetchedAt: "2026-10-08T00:00:00.000Z", source: "test", orMatched: 2, orPriced: 2 };
   const handle = await bootWithProviderCache(dir, cachePath, rank);
   try {
-    const def: RoleDef = { ...PREVIEW_ROLE, providerPriority: ["flocta"] };
+    const def: RoleDef = { ...PREVIEW_ROLE };
     const rankBody = await postJson(handle.url, "/api/rank", { role: "previewrole", def });
     const row = rowOf(rankBody.body, "model-a");
     assert.equal(row.provider, "flocta");
@@ -2504,8 +2543,8 @@ test("the explorer merges the daily provider cache into the session catalog", as
     assert.equal(explainBody.body.provider, "flocta");
     assert.equal(explainBody.body.priceEff, 2);
 
-    // No `settings` edit: the preview resolves the scope's committed globals
-    // (providerPriority "flocta"), exactly as the run does.
+    // No `settings` edit: the preview resolves the scope's committed globals,
+    // exactly as the run does.
     const previewBody = await postJson(handle.url, "/api/preview", { roles: { previewrole: PREVIEW_ROLE } });
     assert.equal(decisionOf(previewBody.body, "previewrole").to, "flocta/org/model-a");
   } finally {
@@ -2522,7 +2561,7 @@ test("a stale provider cache leaves the session catalog untouched", async () => 
   const rank: RankData = { models, fetchedAt: "2026-10-08T00:00:00.000Z", source: "test", orMatched: 2, orPriced: 2 };
   const handle = await bootWithProviderCache(dir, cachePath, rank);
   try {
-    const def: RoleDef = { ...PREVIEW_ROLE, providerPriority: ["flocta"] };
+    const def: RoleDef = { ...PREVIEW_ROLE };
     const rankBody = await postJson(handle.url, "/api/rank", { role: "previewrole", def });
     const row = rowOf(rankBody.body, "model-a");
     assert.equal(row.provider, "openrouter");

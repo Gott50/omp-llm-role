@@ -33,7 +33,7 @@ import { dirname, extname, resolve, sep } from "node:path";
 import type { AgentPin } from "../agent-pins.ts";
 import { filterCatalog, pruneRoutesToAllowed, type KeyAvailability } from "../availability.ts";
 import { loadDeclaredSources } from "../benchmark-sources.ts";
-import { barSelection, pinnedRoute, SUFFIX_LEVELS, rankRole, roleLambda, thinkingPriceFactor, type RankData, type Ranked, type RoleDef, type SuffixLevel } from "../engine.ts";
+import { barSelection, pinnedRoute, SUFFIX_LEVELS, rankPaths, rankRole, roleLambda, thinkingPriceFactor, type RankData, type Ranked, type RoleDef, type SuffixLevel } from "../engine.ts";
 import { expandFeatures, FEATURES } from "../features.ts";
 import { isRecord } from "../guards.ts";
 import { applyGlobalSettings, validateRole, writeRoleSettings } from "../role-settings.ts";
@@ -101,7 +101,7 @@ export type ExplorerOpts = {
    * The inputs the `as-written` pool ranks with: the omp catalog, the key's
    * tier, the account's allowed-providers whitelist (`null` = no whitelist /
    * harvest failed, which leaves every route in place), and the scope's global
-   * provider priority list (spec #116). Re-derived per call, so a project's
+   * provider offers (spec #116). Re-derived per call, so a project's
    * whitelist and priority can never leak into another scope's view.
    */
   getPoolInputs(scope: Scope): PoolInputs;
@@ -236,6 +236,28 @@ function editedFeatures(settings: Record<string, unknown> | undefined, committed
   if (settings === undefined) return committed;
   const out: Record<string, boolean> = {};
   for (const feature of FEATURES) out[feature.id] = settings[`features.${feature.id}`] === true;
+  return out;
+}
+
+/** The edited global provider discounts: the working copy's `providerDiscounts`
+ * record (or its flat `providerDiscounts.<provider>` keys). An absent edited set
+ * keeps the scope's committed discounts; a posted set without the key clears
+ * them (the delete-then-write Export semantics). Invalid entries are dropped —
+ * the panel's own validation surfaces them before Export. */
+function effectiveDiscounts(settings: Record<string, unknown> | undefined, committed: Record<string, number>): Record<string, number> {
+  if (settings === undefined) return committed;
+  const out: Record<string, number> = {};
+  const record = settings.providerDiscounts;
+  if (isRecord(record)) {
+    for (const [provider, v] of Object.entries(record)) {
+      if (typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 1) out[provider] = v;
+    }
+    return out;
+  }
+  for (const [key, v] of Object.entries(settings)) {
+    if (!key.startsWith("providerDiscounts.")) continue;
+    if (typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 1) out[key.slice("providerDiscounts.".length)] = v;
+  }
   return out;
 }
 
@@ -382,36 +404,62 @@ async function handleRank(req: IncomingMessage, res: ServerResponse, opts: Explo
   // role against its effective def (shipped defaults merged with its overrides) so
   // selecting it still shows deltas, not an empty baseline.
   const baselineDef = state.roles[role] ?? state.universe[role]?.def ?? state.defaults[role];
-  const baseline = baselineDef ? rankRole(baselineDef, rank.models) : [];
+  const discounts = effectiveDiscounts(edited, state.settings?.resolved?.providerDiscounts ?? {});
+  const baseline = baselineDef ? rankRole(baselineDef, rank.models, discounts) : [];
   // The EFFECTIVE selection rule: the posted def's own `selection`/`qualityFloor`
   // wins over the scope's global. `cheapest` computes the bar over the same
   // ranking the rows show; `value` has no bar and marks the value leader, so the
   // SPA always has a pick to mark. An empty pool has neither.
-  const ranked = rankRole(def, rank.models);
+  // The header's pick/bar use the real per-path ranking (issue #154), not the
+  // merged view: the pick names the top path.
+  const paths = rankPaths(def, rank.models, discounts);
+  const pathRanked: Ranked[] = paths.map((p) => ({
+    model: p.model,
+    value: p.value,
+    q: p.q,
+    priceEff: p.priceEff,
+    parts: p.parts,
+    provider: p.provider,
+    priceSource: p.priceSource,
+    discount: p.discount,
+    basePrice: p.basePrice,
+    throughput: p.throughput,
+    routeSlug: p.routeSlug,
+  }));
   const mode = def.selection ?? state.selection.mode;
   const floor = def.qualityFloor ?? state.selection.qualityFloor;
-  const bar = mode === "cheapest" ? barSelection(ranked, floor) : null;
-  const pick = bar?.pick ?? ranked[0];
+  const bar = mode === "cheapest" ? barSelection(pathRanked, floor) : null;
+  const pick = bar?.pick ?? pathRanked[0];
+  const pickPath = pick === undefined ? null : (paths[pathRanked.indexOf(pick)] ?? null);
   // The anchor is the highest-`q` candidate — the same definition `barSelection`
   // uses. In `value` mode there is no bar, so report the max-`q` model rather
   // than the value leader: the anchor is a quality statement, not a price one.
-  const anchor = bar?.anchor ?? ranked.reduce<Ranked | undefined>((best, r) => (best === undefined || r.q > best.q ? r : best), undefined);
+  const anchor = bar?.anchor ?? pathRanked.reduce<Ranked | undefined>((best, r) => (best === undefined || r.q > best.q ? r : best), undefined);
+  const anchorPath = anchor === undefined ? null : (paths[pathRanked.indexOf(anchor)] ?? null);
   const profile = resolveTokenProfile(role, opts.getUsageRows?.(scope) ?? [], opts.tokenProfile ?? null);
   // The merge-providers toggle (issue #137): merged = one row per model (today);
   // unmerged = one row per (model, serving path).
   const rows = session.mergeProviders
-    ? rankRows(def, rank.models, baseline, state.availability, profile, bar)
-    : rankPathRows(def, rank.models, baseline, state.availability, profile, bar);
+    ? rankRows(def, rank.models, baseline, state.availability, profile, bar, discounts)
+    : rankPathRows(def, rank.models, baseline, state.availability, profile, bar, discounts);
+  const modelCount = new Set(rows.map((r) => r.id)).size;
+  const pathCount = paths.length;
   sendJson(res, 200, {
-    // The unmerged view has one row per path; `eligible` counts models, so the
-    // header's model count stays a model count (issue #137).
-    eligible: session.mergeProviders ? rows.length : new Set(rows.map((r) => r.id)).size,
+    // `eligible` is the active view's count: models in merged, paths in
+    // unmerged. `modelCount`/`pathCount` are always both (issue #154).
+    eligible: session.mergeProviders ? modelCount : pathCount,
+    modelCount,
+    pathCount,
     lambda: roleLambda(def),
     derivedLambda: roleLambda({ ...def, lambda: undefined }),
     selection: {
       mode,
       pick: pick?.model.id ?? "",
+      pickPath: pickPath?.path ?? "",
+      pickProvider: pickPath?.provider ?? "",
       anchor: anchor?.model.id ?? "",
+      anchorPath: anchorPath?.path ?? "",
+      anchorProvider: anchorPath?.provider ?? "",
       anchorQ: anchor?.q ?? 0,
       floor,
       bar: bar?.bar ?? null,
@@ -438,21 +486,22 @@ async function handleExplain(req: IncomingMessage, res: ServerResponse, opts: Ex
   // resolved, so the preview must apply the scope's global flags first — the
   // edited ones when the caller posted them.
   const def = expandFeatures(authored, editedFeatures(edited, state.features ?? {}));
+  const discounts = effectiveDiscounts(edited, state.settings?.resolved?.providerDiscounts ?? {});
   // A per-path row (issue #137) explains that path, not the model's effective
   // provider: the clicked path's price basis, throughput source and q.
   const path = typeof body.path === "string" ? body.path : null;
   if (path !== null) {
-    const explanation = explainPath(def, rank.models, body.modelId, path, state.availability);
+    const explanation = explainPath(def, rank.models, body.modelId, path, state.availability, discounts);
     return sendJson(res, 200, { ...explanation, errors: validateRole(body.role, authored) });
   }
-  const explanation = explainModel(def, rank.models, body.modelId, body.role, state.availability, resolveTokenProfile(body.role, opts.getUsageRows?.(scope) ?? [], opts.tokenProfile ?? null));
+  const explanation = explainModel(def, rank.models, body.modelId, body.role, state.availability, resolveTokenProfile(body.role, opts.getUsageRows?.(scope) ?? [], opts.tokenProfile ?? null), discounts);
   // The two price-lever readouts are role-level, so they ride beside the
   // per-model decomposition — computed on the active pool, so the readout and
   // the ranking above it agree.
   sendJson(res, 200, {
     ...explanation,
-    leaderFlip: leaderFlip(def, rank.models),
-    thinkingLevels: thinkingLevelEffect(def, rank.models),
+    leaderFlip: leaderFlip(def, rank.models, discounts),
+    thinkingLevels: thinkingLevelEffect(def, rank.models, discounts),
     errors: validateRole(body.role, authored),
   });
 }
@@ -484,9 +533,6 @@ function buildPreview(opts: ExplorerOpts, session: ExplorerSession, scope: Scope
     agentPins: inputs.agentPins,
     raw,
     tier: pool.tier,
-    // The preview follows the merge-providers toggle (issue #137): unmerged
-    // builds per-path primaries and per-path chains.
-    mergeProviders: session.mergeProviders,
   });
   return { preview, errors };
 }
@@ -525,11 +571,11 @@ async function handleExport(req: IncomingMessage, res: ServerResponse, opts: Exp
   // leaves the global half of the lock file untouched (the pre-#109 behaviour).
   const result = writeRoleSettings(scope.lockPath, dirty, editedSettings === undefined ? undefined : { settings: editedSettings });
   if (!result.ok) return sendJson(res, 200, { ok: false, errors: result.errors });
-  // Unmerged Export also writes the per-path fallback chains into the scope's
-  // config.yml (issue #137), reusing the updater's patch + atomic-write path.
-  // Merged Export stays lock-file-only.
+  // Export always writes the per-path selectors and fallback chains into the
+  // scope's config.yml (issue #153), reusing the updater's patch + atomic-write
+  // path. The merge-providers toggle is view-only.
   let chains: { status: string } | null = null;
-  if (!session.mergeProviders) {
+  {
     const configPath = opts.getConfigPath?.(scope);
     if (configPath === undefined) {
       return sendJson(res, 200, { ok: false, errors: ["unmerged export: no config path for this scope"], backupPath: result.backupPath, roles: result.roles, lockPath: scope.lockPath, chains: null });

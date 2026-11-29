@@ -86,7 +86,7 @@ test("keyed catalog: key-blocked candidates never appear in a written fallback c
   const blocked = models.slice(0, 12).map((m) => m.id);
   const allowed = new Set(models.slice(12).map((m) => m.id));
   const dir = setupAgentDir("other: 1\n");
-  const deps = fakeDeps(models, { fallbackChainDepth: 2 }, {
+  const deps = fakeDeps(models, { fallbackChainDepth: 2, fallbackQualityFloor: 0 }, {
     getKeyAvailability: async () => availability({ allowed, blocked: new Set(blocked) }),
     probeModel: async () => "ok",
   });

@@ -85,7 +85,7 @@ test("hysteresis intact when everything probes clean", async () => {
 
 test("fallback chains contain only probe-clean candidates", async () => {
   const dir = setupAgentDir('modelRoles:\n  default: "openrouter/org/model-b"\n');
-  const deps = fakeDeps(MODELS, { fallbackChainDepth: 2 }, { probeModel: blockedExcept(["org/model-a"]) });
+  const deps = fakeDeps(MODELS, { fallbackChainDepth: 2, fallbackQualityFloor: 0 }, { probeModel: blockedExcept(["org/model-a"]) });
   await runInTempDir(dir, () => runUpdater("manual", deps, { force: true }));
   const text = readFileSync(join(dir, "config.yml"), "utf8");
   assert.match(text, /openrouter\/org\/model-b:\n\s+- "openrouter\/org\/model-c"/);
@@ -111,7 +111,7 @@ const SIX = [makeModel("model-a", 90, 1, 100), makeModel("model-b", 80, 2, 90), 
 
 test("a kept role's chain is filled to full depth from the candidates below the kept model", async () => {
   const dir = setupAgentDir('modelRoles:\n  default: "openrouter/org/model-d"\n');
-  const deps = fakeDeps(SIX, { switchMargin: 1, fallbackChainDepth: 2, priceSwitchFraction: 0 }, { probeModel: blockedExcept([]) });
+  const deps = fakeDeps(SIX, { switchMargin: 1, fallbackChainDepth: 2, priceSwitchFraction: 0, fallbackQualityFloor: 0 }, { probeModel: blockedExcept([]) });
   await runInTempDir(dir, () => runUpdater("manual", deps, { force: true }));
   const text = readFileSync(join(dir, "config.yml"), "utf8");
   assert.match(text, /openrouter\/org\/model-d:\n\s+- "openrouter\/org\/model-e:off"\n\s+- "openrouter\/org\/model-f:off"/);
@@ -136,12 +136,12 @@ const ONLY_DEFAULT_ROLES = Object.fromEntries(
   ["smol", "slow", "vision", "plan", "commit", "tiny", "task", "advisor", "designer"].map((r) => [r, { enabled: false }]),
 );
 
-test("the chain reaches a cheaper candidate the walk never probes", async () => {
+test("the chain follows the per-path rank order", async () => {
   const dir = setupAgentDir("other: 1\n");
   const deps = fakeDeps(PROBE_WINDOW, { fallbackChainDepth: 2, roles: ONLY_DEFAULT_ROLES }, { probeModel: blockedExcept([]) });
   await runInTempDir(dir, () => runUpdater("manual", deps, { force: true }));
   const text = readFileSync(join(dir, "config.yml"), "utf8");
-  assert.match(text, /openrouter\/org\/model-a:\n\s+- "openrouter\/org\/model-d:off"\n\s+- "openrouter\/org\/model-b:off"/);
+  assert.match(text, /openrouter\/org\/model-a:\n\s+- "openrouter\/org\/model-b:off"\n\s+- "openrouter\/org\/model-c:off"/);
 });
 
 // Spec #116: a non-OpenRouter pick is availability-verified by catalog
@@ -167,7 +167,7 @@ test("a non-OpenRouter pick is not probe-verified", async () => {
     input: ["text"],
     cost: null,
   };
-  const deps = fakeDeps(models, { providerPriority: "flocta" }, {
+  const deps = fakeDeps(models, {}, {
     getCatalog: async () => [...makeCatalog(models.map((m) => m.id)), flocta],
     getProviderCatalog: async () => [flocta],
     refreshProviderCatalog: async (provider) => ({ provider, ok: true }),

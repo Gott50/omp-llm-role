@@ -31,7 +31,7 @@ the extension's `/refresh-roles`, `/explore-roles` and `/create-agent`.
 | `src/agent-pins.ts` | Agent → pinned-role derivation. Exports `parseAgentPin` (first `@<role>` in the `model:` frontmatter) and `discoverAgentPins` (scans the shipped, user and project agent dirs; project > user > plugin). Drives the `task.disabledAgents` sync. |
 | `src/availability.ts` | Key tier gate, catalog filter, variant resolution, the model probe, the auto-pin's route probe, the keyed-catalog availability primitive, and the allowed-providers whitelist harvest. The keyed source is the Bearer-authenticated `GET /api/v1/models` (the account setting "Filter the model catalog for API keys" makes it a per-key allowlist; set membership is the only signal), shared by the explorer and the updater's companion fast path. Exports `fetchKeyMeta`, `tierGate`, `filterCatalog`, `rankingIdOf`, `currentRankingId`, `resolveVariant`, `resolveProviderVariant` (the provider-scoped variant resolution: the OpenRouter tier path, or `providerCatalogIdFor` for a non-OpenRouter provider), `enrichCatalogData`, `probeModel`, `probeRoute` (the same one-token completion plus `provider: { only: [slug] }` — the auto-pin's routability gate; spec #90), `fetchAllowedProviders`, `providerAllowed`, `pruneRoutesToAllowed` (the one whitelist prune the updater, the as-written pool and the preview share), `computeKeyAvailability`, `fetchKeyAvailability`, `catalogFromOmpModelsJson`, `THINKING_LEVELS`, and the `CatalogEntry`/`KeyMeta`/`Tier`/`ProbeVerdict`/`KeyAvailability` types. |
 | `src/ranking-id.ts` | The ranking-row identity leaf (spec #116): `rankingIdOf` (suffix after the last `/`, minus `:free`, minus one `-latest`) and `DATED_RE` (the trailing `-MMDD`/`-YYYYMMDD` pattern). No imports, so `availability.ts` and `provider-priority.ts` share one implementation without a cycle. |
-| `src/provider-priority.ts` | The provider vocabulary (spec #116), pure (no I/O): the provider of a selector (`providerOf`), the deduped order with `openrouter` last (`providerOrder`), the per-model offers (`providerOffersFor`), the effective provider (`effectiveProvider`), the positional bonus (`providerBonusFor`), the price basis and its source (`priceBasisFor`), the provider-scoped catalog id (`providerCatalogIdFor`), the chain's cross-provider order (`chainProviderOrder`), and the role's capability gate (`requiredCapabilities` + `providerOrderForRole`: a role that requires image input drops every arm whose own row cannot take images, gateway included — `modelSupportsCapability` gates the OpenRouter arm on the model flag plus the OR row's `input` (`catalogInput`)). Exports the `ProviderOffer`/`PriceSource` types. Imports `availability.ts`/`engine.ts` for **types only** (a runtime import would close a cycle — `availability.ts` calls into this module). |
+| `src/provider-priority.ts` | The provider vocabulary (spec #116, per-path #150), pure (no I/O): the provider of a selector (`providerOf`), the per-model offers (`providerOffersFor`), the provider-scoped catalog id (`providerCatalogIdFor`), the role's capability gate (`requiredCapabilities` + `modelSupportsCapability`), the thinking gate (`openRouterThinkingLevel`, `thinkingSkipsFor`, `providerPassesGates`), and the provider's level suffix (`providerLevelSuffix`). Every provider offer is a serving path; there is no priority order, effective provider, bonus, or price-basis helper. Exports the `ProviderOffer`/`PriceSource` types. Imports `availability.ts`/`engine.ts` for **types only** (a runtime import would close a cycle — `availability.ts` calls into this module). |
 | `src/provider-catalog.ts` | The omp subprocess seams and the daily provider-catalog cache (spec #116): `refreshProviderCatalog` (`omp models refresh <provider>`), `getProviderCatalog` (`omp models ls --json`, filtered to the provider), `readProviderCatalogCache`/`writeProviderCatalogCache` (`cache/provider-catalog-fetched-data.json`, fresh while the UTC day), `providerCatalogCachePath`, and `providerDiscovery` (a line-oriented `models.yml` scan — no runtime YAML dependency). Every seam is best-effort and never throws. |
 | `src/config-edit.ts` | Surgical line-oriented YAML patch for `modelRoles` + `retry.fallbackChains` + `task.disabledAgents`, plus the atomic writer. Exports `parseConfig`, `patchConfig`, `writeConfigAtomic`, `ConfigEditError`, and the `ConfigPatch` type. No runtime YAML dependency. |
 | `src/state.ts` | State/history/lock files under the agent dir, and agent-dir resolution. Exports `agentDir`, `loadState`, `saveState`, `appendHistory`, `acquireLock`, `releaseLock`, `freshState`, and the `PluginState` type (which carries `managedDisabledAgents` — the `task.disabledAgents` names the plugin added). |
@@ -97,9 +97,9 @@ ranking id) → **newest dated id** (max trailing `-MMDD`/date suffix) → **bar
 id** → `~org/…-latest` alias (last resort — a valid selector beats no update).
 Never `:batch`; `:free` only on the free-tier branch of the tier gate. Ties
 break lexicographically. The emitted selector is `openrouter/<catalogId>` for
-the OpenRouter gateway; a candidate whose effective provider is a prioritized
-non-OpenRouter provider is written `<provider>/<catalogId>` instead (spec #116;
-writes-and-state.md, *Provider priority: selectors, chains and settings*).
+the OpenRouter gateway; a candidate whose best path is a non-OpenRouter provider
+is written `<provider>/<catalogId>` instead (spec #116; writes-and-state.md,
+*Provider paths: selectors, chains and settings*).
 
 ## Data flow
 
@@ -126,9 +126,9 @@ The omp extension injects the production `Deps`; tests inject fakes.
 4. **Tier gate.** `deps.getToken()` → `deps.getKeyMeta?.(token) ??
    fetchKeyMeta(token)` → `tierGate` → `"billed" | "free" | "none"`; `"none"`
    aborts.
-5. **Provider catalog refresh.** For each prioritized non-OpenRouter provider
-   (the global `providerPriority` plus every role's override), the run refreshes
-   the provider's catalog once per UTC day — a best-effort
+5. **Provider catalog refresh.** For each non-OpenRouter provider omp has set up
+   (`providerIds()` from `models.yml`), the run refreshes the provider's catalog
+   once per UTC day — a best-effort
    `omp models refresh <provider>` then `omp models ls --json` filtered to the
    provider (`providerMergedCatalog` in `src/updater.ts`, seams in
    `src/provider-catalog.ts`) — and replaces the session catalog's rows for that
@@ -192,13 +192,13 @@ The omp extension injects the production `Deps`; tests inject fakes.
    consulted; `priceSwitchFraction` (default `0.5`) is the only margin, and `0`
    disables the cost-side switch. The rule and its decision table are in
    scoring.md, *Selection rule — the cheapest model above the bar*.
-   **Provider priority (spec #116).** The ladder compares **effective** values
-   (`value + providerBonus`) in value mode, and `pickOrder` compares
-   `priceEff × (1 − providerBonus)` in cheapest mode, so a provider change is a
-   normal switch under the same margin. The candidate's effective provider
-   decides the selector: `openrouter/<catalog-id>[@<slug>][:<level>]` for the
-   gateway, `<provider>/<catalog-id>[:<level>]` for a non-OpenRouter provider
-   (scoring.md, *Provider priority*; writes-and-state.md, *Provider priority:
+   **Provider paths (per-path #150).** The ladder compares the merged rows'
+   honest `value` in value mode, and `pickOrder` compares `priceEff` in cheapest
+   mode, so a provider change is a normal switch under the same margin. The
+   candidate's best path decides the selector:
+   `openrouter/<catalog-id>[@<slug>][:<level>]` for the gateway,
+   `<provider>/<catalog-id>[:<level>]` for a non-OpenRouter provider
+   (scoring.md, *Provider paths*; writes-and-state.md, *Provider paths:
    selectors, chains and settings*).
 8. **Route pin (auto-pin).** With the `providerPinning` capability on and no
    manual `providerPin`, the chosen model's `rankedRoutes` order is walked and
@@ -208,9 +208,11 @@ The omp extension injects the production `Deps`; tests inject fakes.
    usable; a model whose every candidate is rejected (or whose probe budget ran
    out) drops the pin — the selector stays bare and `Decision.pinDropped` is set.
    Verdicts are cached per run by `catalogId@slug`; the walk spends at most
-   `ROUTE_PROBE_BUDGET = 12` new probes per role. It never runs for a manual pin,
-   a locked or disabled role, a non-OpenRouter selector or a model with no
-   candidate route. Contract:
+   `ROUTE_PROBE_BUDGET = 12` new probes per role. With the capability off, the
+   primary selector is bare (`openrouter/<id>[:level]`, no `@<slug>`) and no
+   route probe is spent; the ranking is per-path regardless. It never runs for a
+   manual pin, a locked or disabled role, a non-OpenRouter selector or a model
+   with no candidate route. Contract:
    [`writes-and-state.md`](writes-and-state.md), *The provider-pin
    auto-configuration*.
 9. **Suffix.** Append the **effective** level — `roles.<role>.thinking` clamped
@@ -220,21 +222,15 @@ The omp extension injects the production `Deps`; tests inject fakes.
    session default never applies.
 10. **Chains.** `buildChains(...)` in `src/selection.ts` (shared with the
    preview) computes, for every managed role, `chainUpserts` (bare key → the next
-   `fallbackChainDepth` fallback models drawn from the role's ranked candidate
-   list below the chosen model — the cheaper-or-equal candidates that retain at
-   least `fallbackQualityFloor` of its `q` first, then the pricier ones, each
-   bucket in value order, truncated to the depth — suffixed per target) and
-   `chainPrunes` (plugin-written keys no longer referenced). The list is the
-   ranked candidate list minus the key-blocked and probe-`blocked` candidates; an
-   unprobed candidate stays eligible, so the chain can reach a cheaper-or-equal
-   model below the probe window (writes-and-state.md, *Which models are
-   chained*). A key claimed by more than one role stays level-free.
-   **Provider priority (spec #116).** The primary's cross-provider entries come
-   first — the chosen model on its other offering providers, in priority order,
-   `openrouter/*` (the wildcard value) or the enumerated `openrouter/<id>`, then
-   `<provider>/<catalog-id>` — and the next-best candidates follow on their
-   effective providers (writes-and-state.md, *Provider priority: selectors,
-   chains and settings*).
+   `fallbackChainDepth` paths in the per-path rank order below the chosen path
+   whose own `q` is at least `fallbackQualityFloor × primary.q`, each value the
+   path's own selector) and `chainPrunes` (plugin-written keys no longer
+   referenced). The list is the per-path candidate list minus the key-blocked and
+   probe-`blocked` candidates; an unprobed candidate stays eligible, so the chain
+   can reach a path below the probe window (writes-and-state.md, *Chain shape*).
+   A key claimed by more than one role stays level-free. The same model on
+   another provider can precede a different model.
+
 11. **Config patch.** `writePatch` acquires the refresh lock, reads `config.yml`,
     `patchConfig` (surgical, self-checked), `writeConfigAtomic` (mtime-guarded
     tmp+rename, 3 conflict retries). Zero changes → no write, no mtime change.

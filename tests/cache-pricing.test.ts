@@ -100,8 +100,9 @@ test("a declared hit rate prices the role below the uncached pool when the cache
   const cached = rankRole(roleWith({ cacheHitRate: 0.9 }), [m]);
   const uncached = rankRole(roleWith({ cacheHitRate: 0 }), [m]);
   assert.equal(cached.length, 1);
-  assert.ok(Math.abs(cached[0].priceEff - 0.714) < 1e-9);
-  assert.equal(uncached[0].priceEff, 1.2);
+  // The merged row is the best path: route a, cache-priced to 0.3925.
+  assert.ok(Math.abs(cached[0].priceEff - 0.3925) < 1e-9);
+  assert.equal(uncached[0].priceEff, 1); // route a's listed price
   assert.ok(cached[0].priceEff < uncached[0].priceEff);
 });
 
@@ -110,8 +111,7 @@ test("an unset cacheHitRate leaves the ranking byte-identical to hitRate 0", () 
   const unset = rankRole(roleWith(), [m]);
   const zero = rankRole(roleWith({ cacheHitRate: 0 }), [m]);
   assert.deepEqual(unset, zero);
-  assert.equal(unset[0].priceEff, m.price); // no cache adjustment: the model's own blend
-  assert.equal(unset[0].priceEff, 1.2);
+  assert.equal(unset[0].priceEff, 1); // the best path's listed price
 });
 
 test("an endpoint filter and a hit rate compose: the pool is filtered, then cache-priced", () => {
@@ -125,12 +125,14 @@ test("an endpoint filter and a hit rate compose: the pool is filtered, then cach
   assert.ok(Math.abs(ranked[0].priceEff - 0.3925) < 1e-9); // route b is filtered out
 });
 
-test("maxPriceUsdPerM caps the cache-adjusted priceEff", () => {
+test("maxPriceUsdPerM caps each path's cache-adjusted priceEff", () => {
   const m = twoRouteModel();
-  const capped = rankRole(roleWith({ cacheHitRate: 0.9, filters: { maxPriceUsdPerM: 0.5 } }), [m]);
-  assert.equal(capped.length, 0); // 0.714 > 0.5
-  const kept = rankRole(roleWith({ cacheHitRate: 0.9, filters: { maxPriceUsdPerM: 0.8 } }), [m]);
+  // Route a is 0.3925 cached; route b is 2. A cap below route a drops the model.
+  const capped = rankRole(roleWith({ cacheHitRate: 0.9, filters: { maxPriceUsdPerM: 0.3 } }), [m]);
+  assert.equal(capped.length, 0);
+  const kept = rankRole(roleWith({ cacheHitRate: 0.9, filters: { maxPriceUsdPerM: 0.5 } }), [m]);
   assert.equal(kept.length, 1);
+  assert.ok(Math.abs(kept[0].priceEff - 0.3925) < 1e-9);
 });
 
 // --- the pinned route --------------------------------------------------------
@@ -152,8 +154,9 @@ test("explainModel mirrors the cache-adjusted price and carries the rate", () =>
   const ex = explainModel(roleWith({ cacheHitRate: 0.9 }), [twoRouteModel()], "m");
   assert.equal(ex.eligible, true);
   if (!ex.eligible) return;
-  assert.ok(Math.abs(ex.priceEff - 0.714) < 1e-9);
-  assert.ok(Math.abs(ex.cost.billedPrice - 0.714) < 1e-9);
+  // The merged row explains its best path (route a, cache-priced).
+  assert.ok(Math.abs(ex.priceEff - 0.3925) < 1e-9);
+  assert.ok(Math.abs(ex.cost.billedPrice - 0.3925) < 1e-9);
   assert.equal(ex.role.cacheHitRate, 0.9);
 });
 

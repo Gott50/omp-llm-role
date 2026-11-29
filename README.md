@@ -62,12 +62,12 @@ omp plugin install omp-llm-role@gott50-plugins
   following a fallback cooldown. An unpinned OpenRouter model's display is
   unchanged, and the suffix is display-only: it rides the model object's `name`,
   so attribution, usage recording and model comparison are unaffected.
-- **Provider catalog refresh.** When a provider priority is set, the day's run
-  also refreshes each prioritized non-OpenRouter provider's catalog through omp
-  (`omp models refresh <provider>` then `omp models ls --json`), once per UTC
-  day, and uses the fresh list for that run. It is best-effort: a failed refresh
-  or read falls back to the session catalog with a note, and a provider with no
-  `discovery` block is noted with the snippet to add.
+- **Provider catalog refresh.** The day's run refreshes every non-OpenRouter
+  provider omp has set up through omp (`omp models refresh <provider>` then
+  `omp models ls --json`), once per UTC day, and uses the fresh list for that
+  run. It is best-effort: a failed refresh or read falls back to the session
+  catalog with a note, and a provider with no `discovery` block is noted with
+  the snippet to add.
 - **Surgical writes.** Only managed role lines, managed chain keys, and the
   plugin-managed `task.disabledAgents` names change; comments, blank lines and
   unknown keys stay byte-identical, and a no-change run writes nothing.
@@ -143,14 +143,13 @@ Global knobs:
 | `priceSwitchFraction` | `0.5` | Inside the margin, adopt a challenger at least this fraction cheaper (0.5 = half the $/M); `0` disables |
 | `writeFallbackChains` | `true` | Write per-role fallback chains into `config.yml` |
 | `fallbackChainDepth` | `2` | Fallback models per role chain |
-| `fallbackQualityFloor` | `0.9` | A cheaper-or-equal fallback must retain at least this fraction of the chosen model's quality; `0` disables |
+| `fallbackQualityFloor` | `0.9` | A fallback path must retain at least this fraction of the chosen path's quality; `0` disables |
 | `activateDefaultOnEmptySession` | `true` | Reapply the new `default` selector to an empty session's active model |
 | `tokenProfile` | unset | `{ inputTokens, outputTokens }` per task for the explorer's `$/task` column, used when a role has no recorded usage. Display-only; the recorded usage takes precedence. Unset = the column reads `—` |
 | `errorReporting` | `off` | Opt-in reporting of **unexpected** plugin errors as GitHub issues on `Gott50/omp-llm-role`; one of `off`, `ask`, `auto` (see below) |
 | `selection` | `value` | Model selection rule: `value` picks the best-value model (today's behaviour); `cheapest` picks the cheapest model that clears `qualityFloor`. Opt-in — an upgrade changes nothing until you ask |
 | `qualityFloor` | `0.9` | In `cheapest` mode, the fraction of the pool's best model's quality a cheaper candidate must retain; `0` disables the bar, `1` requires the anchor's exact `q`. Inert in `"value"` mode |
-| `providerPriority` | `[]` (empty) | Ordered omp provider ids the plugin prefers (comma-separated in the lock file, e.g. `"flocta, openrouter"`). The first listed provider that offers a model is its **effective provider**; empty = no preference (today's behaviour) |
-| `providerBonus` | `0.05` | Soft provider preference (`0`–`1`): a value-unit nudge in `value` mode, a price-fraction discount in `cheapest` mode. Applied in the selection comparison only, never in `value`/`q`; `0` disables the pick preference (the chain still follows the priority order) |
+| `providerDiscounts` | `{}` | Provider id → fraction off (`0.9` = 90% off) applied to a provider path's own reference price; proxy and OpenRouter paths are never discounted |
 
 Per-role knobs (`roles.<name>.*`):
 
@@ -172,8 +171,6 @@ Per-role knobs (`roles.<name>.*`):
 | `lambda` | derived | Explicit λ ($ per quality point) override |
 | `selection` | global | Per-role selection rule (`value`/`cheapest`); overrides the global `selection` |
 | `qualityFloor` | global | Per-role quality floor for `cheapest` mode; overrides the global `qualityFloor` |
-| `providerPriority` | global | Per-role provider order (comma-separated omp provider ids); overrides the global `providerPriority` |
-| `providerBonus` | global | Per-role provider bonus (`0`–`1`); overrides the global `providerBonus` |
 | `locked` | `false` | Leave the role alone: rank it but never rewrite its selector or chain (explorer toggle) |
 
 **Capability flags** (`features.<id>` global, `roles.<role>.features.<id>` per
@@ -187,7 +184,7 @@ defaults.
 |---|---|---|
 | `endpointCeilings` | `filters.tools: true`, `filters.minOutputTokens: 16384` | Routes that cannot call tools and routes whose output ceiling is below 16 384 tokens leave the pool — a reasoning model is not cut off mid-thought |
 | `cachePricing` | `cacheHitRate: 0.5` | The role is priced on a cache-heavy agent loop's invoice (the endpoint's `cacheReadPrice` blended in) rather than the sticker price |
-| `providerPinning` | `preferOwnProvider: true`, `filters.preferredMinThroughput: 50` | Each request is bound to a provider route **that OpenRouter actually serves**: the updater walks the model's value-for-money route order (the `vfm` score, with a soft 50 tok/s floor that deprioritizes a pathologically slow route without dropping it) and **probes each candidate with a one-token request bound to it** (`provider: { only: [slug] }`), pinning the first route the request does not reject and **dropping the pin** (bare selector, OpenRouter's own routing) when no candidate is routable — so a role never 404s on a route the endpoints data still called healthy. The selector gains `@<slug>`, and the fallback chain carries the primary model on every gate-passing route except the pinned one, then each of the next `fallbackChainDepth` fallback models on every gate-passing route — each drawn from the role's own ranking below the primary, the cheaper-or-equal ones that keep at least `fallbackQualityFloor` of its quality first, then the pricier — so a down provider fails over to another provider of the same model before the chain switches models, and a failover never silently multiplies the spend or drops the role onto a much weaker model. The model is priced **and measured** on its score-max route (its billed price and p50 throughput, so `q` moves too), falling back to the default blend only when it has no candidate route |
+| `providerPinning` | `preferOwnProvider: true`, `filters.preferredMinThroughput: 50` | Each request is bound to a provider route **that OpenRouter actually serves**: the updater walks the model's value-for-money route order (the `vfm` score, with a soft 50 tok/s floor that deprioritizes a pathologically slow route without dropping it) and **probes each candidate with a one-token request bound to it** (`provider: { only: [slug] }`), pinning the first route the request does not reject and **dropping the pin** (bare selector, OpenRouter's own routing) when no candidate is routable — so a role never 404s on a route the endpoints data still called healthy. The selector gains `@<slug>`, and the fallback chain is the next `fallbackChainDepth` paths in the per-path rank order whose own `q` keeps at least `fallbackQualityFloor` of the primary's — so a down provider fails over to another provider of the same model before the chain switches models, and a failover never silently multiplies the spend or drops the role onto a much weaker model. With the capability off, the primary selector is bare and no route probe is spent. The model is priced **and measured** on its score-max route (its billed price and p50 throughput, so `q` moves too), falling back to the default blend only when it has no candidate route |
 | `costCap` | `filters.maxPriceUsdPerM: 10` | The priciest tail of the eligible pool leaves it, so the pick cannot be an expensive outlier |
 
 Precedence is one rule:
@@ -219,24 +216,20 @@ explorer's Features panel. An
 unknown flag id or a non-boolean value aborts the run with the offending key and
 no write.
 
-**Provider priority (`providerPriority` / `providerBonus`).** An opt-in soft
-preference for any omp provider — including OpenRouter — so the plugin picks
-models that provider actually offers, writes selectors that route to it, and
-falls back to the other providers. Set the ordered list globally (or per role)
-and tune the bonus; the first listed provider that offers a model is its
-**effective provider**, and the bonus decays by position
-(`providerBonus / (index + 1)`). The plugin writes
+**Provider paths.** Every provider offer is a serving path: the real ranking is
+one row per (model, provider/route) pair, each with its own `q` from its own
+throughput and its own `priceEff` from its own price. The merged view is the
+model's best path by value, and the plugin writes that path's selector —
 `<provider>/<model-id>[:<level>]` for a non-OpenRouter provider (no `@<slug>` —
 the provider is the route) and `openrouter/<model-id>[@<slug>]` for the gateway.
-The bonus is applied in the **selection comparison only** — a value-unit nudge
-in `value` mode, a price-fraction discount in `cheapest` mode — so the displayed
-value ranking stays honest and a much better model elsewhere can still win. The
-fallback chain carries the same model on its other providers first (omp's
-`provider/*` wildcard where it applies), then the next-best models, so a
-provider outage fails over without changing the model. A non-OpenRouter pick is
+The fallback chain is the next paths in the per-path rank order (gated by
+`fallbackQualityFloor`), so the same model on another provider can precede a
+different model and a provider outage fails over without changing the model. A
+non-OpenRouter pick is
 **not probe-verified** (the probe walk is OpenRouter-only); the chain's
-OpenRouter entries are the runtime safety net. The default is an empty list and
-a zero-effect bonus, so an upgrade changes nothing until you set it.
+OpenRouter entries are the runtime safety net. The legacy
+`providerPriority`/`providerBonus` keys are stripped on the next settings write;
+`providerDiscounts` is the replacement.
 
 *One-time setup for a custom provider.* Add
 `discovery: { type: openai-models-list }` to the provider's `models.yml` entry;

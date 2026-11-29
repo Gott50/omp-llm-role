@@ -6,9 +6,10 @@ per-issue work log below. It is refreshed by
 regenerating the report (`node src/cli/llm-role-rank.ts --all --out docs/llm-role-rankings.md`) and
 copying the new numbers here; release prose belongs in
 [`../../CHANGELOG.md`](../../CHANGELOG.md), not in this file. The model-level
-ranking numbers below are the 2026-11-29 measurement (regenerated for the 1.9.0
-cut; the counts and every leader are unchanged from the 2026-11-28 spec #128
-run). The pool held at 456 models; the daily caches moved the OpenRouter join —
+ranking numbers below are the 2026-11-29 measurement (regenerated for the
+per-path ranking, #150; the per-path scoring changed values and prices and
+moved some leaders). The pool held at 456 models; the daily caches moved the
+OpenRouter join —
 throughput 152 → 151 and priced 151 → 150 — and the eligible count 144 → 143 for
 the eight non-vision roles (cache drift, not the code). The image roles shrank
 further because of the capability gate (vision 83 → 81, designer 100 → 98): two
@@ -86,31 +87,24 @@ Neither is re-derived on read.
   (throughput 152 → 151, priced 151 → 150, eligible 144 → 143), not the code.
   `default`, `slow`, `vision`, `plan`, `task`, `advisor` and `designer` held.
 
-- Provider priority (2026-11-27, spec #116): an opt-in soft preference for any
-  omp provider. Two settings — `providerPriority` (an ordered list of omp
-  provider ids, global with a per-role override; default `[]`) and
-  `providerBonus` (`[0, 1]`, default `0.05`) — make the plugin pick models the
-  prioritized provider actually offers, price them on that provider's catalog
-  cost (a `reference` price, or the OpenRouter blend as a labelled
-  `openrouter-proxy` when the provider has no own price), write the effective
-  provider's selector (`<provider>/<catalog-id>[:<level>]` for a non-OpenRouter
-  provider, `openrouter/<catalog-id>[@<slug>]` for the gateway), and build the
-  fallback chain with the same model on its other providers first (omp's
-  `openrouter/*` wildcard where it applies) then the next-best models. The
-  bonus is applied in the **selection comparison only** (`value + providerBonus`
-  in value mode, `priceEff × (1 − providerBonus)` in cheapest mode), never in
-  `value`/`q`, so the displayed ranking stays honest. Each prioritized
-  non-OpenRouter provider's catalog is refreshed daily through omp
-  (`omp models refresh <provider>` + `omp models ls --json`, cached in
-  `cache/provider-catalog-fetched-data.json`), best-effort with a
+- Per-path ranking (2026-11-29, #150): the real ranking is one row per
+  (model, provider/route) pair, each with its own `q` from its own throughput
+  and its own `priceEff` from its own price; the merged view is the model's best
+  path by value. Every provider offer is a serving path, so the legacy
+  `providerPriority`/`providerBonus` settings are gone (stripped on the next
+  write; `providerDiscounts` replaces them in #151). A provider path prices on
+  its catalog cost (a `reference` price, or the OpenRouter blend as a labelled
+  `openrouter-proxy` when the provider has no own price); the selector is the
+  best path's (`<provider>/<catalog-id>[:<level>]` for a non-OpenRouter
+  provider, `openrouter/<catalog-id>[@<slug>]` for the gateway), and the
+  fallback chain is the next paths in the per-path rank order (gated by
+  `fallbackQualityFloor`). Each non-OpenRouter provider's catalog is refreshed
+  daily through omp (`omp models refresh <provider>` + `omp models ls --json`,
+  cached in `cache/provider-catalog-fetched-data.json`), best-effort with a
   session-catalog fallback. The explorer's rank/explain/preview and the CLI
-  report surface the effective provider, the price source and the bonus, and the
-  Settings panel and role editor expose the new keys. **The default install's
-  ranking is byte-identical** — an empty priority list and a zero bonus leave
-  every model's effective provider `openrouter`, the bonus `0` and every
-  selector, chain and ranking unchanged — and the report was regenerated for
-  spec #116: **456 models, 152 with OpenRouter throughput, 151 priced**; the
-  per-role eligible counts and leaders are below and in
+  report surface the best path's provider and price source. The report is
+  regenerated in #155: **456 models, 151 with OpenRouter throughput, 150
+  priced**; the per-role eligible counts and leaders are below and in
   `docs/llm-role-rankings.md`.
 
 - Release 1.6.0 (2026-10-25, cut `82b2a29`, tag `v1.6.0`): the spec #109 explorer
@@ -1001,19 +995,19 @@ Neither is re-derived on read.
 - Eligible per role: 143 (vision 81, designer 98, image-input filter — the
   OpenRouter row's own `input` gates the image roles as well as each
   provider offer).
-- Value-ranking leaders (this report's suggested `modelRoles`: the first
-  catalog-resolvable model per role at thinking-adjusted prices; the raw ranking
-  leader may differ when it has no OpenRouter catalog row): `default`
-  `openrouter/moonshotai/kimi-k3.1-pro:low`,
-  `smol` `openrouter/reflection/beam-1.0-501b-a23b:off`, `slow`
-  `openrouter/moonshotai/kimi-k3.1-pro:high`, `vision`
-  `openrouter/moonshotai/kimi-k3.1-pro:low`, `plan`
-  `openrouter/deepseek/deepseek-v4.1-flash-1017:low`, `commit`
-  `openrouter/reflection/beam-1.0-501b-a23b:off`, `tiny`
-  `openrouter/reflection/beam-1.0-501b-a23b:off`, `task`
-  `openrouter/deepseek/deepseek-v4.1-flash-1017:low`, `advisor`
-  `openrouter/reflection/beam-1.0-501b-a23b:medium`, `designer`
-  `openrouter/deepseek/deepseek-v4.1-flash-1017:low`.
+- Value-ranking leaders (2026-11-29, the regenerated report's suggested
+  `modelRoles`: the first catalog-resolvable model per role at
+  thinking-adjusted prices, carrying the best path's `@<slug>`): `default`
+  `openrouter/moonshotai/kimi-k3.1-pro@wafer/us:low`, `smol`
+  `openrouter/deepseek/deepseek-v4.1-flash-1017@nebius/fp4:off`, `slow`
+  `openrouter/moonshotai/kimi-k3.1-pro@wafer/us:high`, `vision`
+  `openrouter/moonshotai/kimi-k3.1-pro@relace/fp4:low`, `plan`
+  `openrouter/deepseek/deepseek-v4.1-flash-1017@nebius/fp4:low`, `commit`
+  `openrouter/deepseek/deepseek-v4.1-flash-1017@nebius/fp4:off`, `tiny`
+  `openrouter/deepseek/deepseek-v4.1-flash-1017@nebius/fp4:off`, `task`
+  `openrouter/deepseek/deepseek-v4.1-flash-1017@nebius/fp4:low`, `advisor`
+  `openrouter/deepseek/deepseek-v4.1-flash-1017@nebius/fp4:low`, `designer`
+  `openrouter/deepseek/deepseek-v4.1-flash-1017@nebius/fp4:low`.
 - Thinking-adjusted pricing landed (2026-09-27): the suffix table moved into
   `DEFAULT_ROLES` as a per-role `thinking` field, and the price axis scales by
   the level's factor for thinking-capable models — `slow` (`:max`, ×7.86)

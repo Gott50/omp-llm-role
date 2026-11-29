@@ -23,17 +23,6 @@ test("the rank table shows the effective provider and the price-source marker", 
   assert.match(app, /OpenRouter proxy: the provider has no own price, so the OpenRouter blend is used as a labelled proxy/);
 });
 
-test("the rank table's provider cell renders the preference term when non-zero", () => {
-  // The cell text is provider + price-source marker + the bonus term; a zero
-  // bonus adds nothing, so the empty-priority table is unchanged.
-  assert.match(app, /function providerCellText\(row\)/);
-  assert.match(app, /const mark = PRICE_SOURCE_MARK\[row\.priceSource\] \|\| ""/);
-  // A decayed bonus (0.05/3) is trimmed to 3 decimals, not a 17-digit float.
-  assert.match(app, /function fmtBonus\(value\) \{\s*\n\s*return Number\(value\.toFixed\(3\)\);/);
-  assert.match(app, /const bonus = row\.providerBonus > 0 \? " \+" \+ fmtBonus\(row\.providerBonus\) : ""/);
-  assert.match(app, /return row\.provider \+ mark \+ bonus \+ delta/);
-});
-
 test("the rank table's provider cell carries the honest value delta (issue #136)", () => {
   // The compact delta is appended only when the effective provider is not the
   // gateway and both prices exist (the server sends null otherwise).
@@ -63,7 +52,7 @@ test("an unmerged row shows its path as a sub-label and the bounded view notes t
   // The per-path explain panel names the path, price basis, throughput source and
   // the model's merged q/value (the server's `explainPath`; the path does not
   // re-rank, so there is no delta vs the merged row).
-  assert.match(app, /if \(ex\.path\) \{/);
+  assert.match(app, /if \(ex\.kind === "path"\) \{/);
   assert.match(app, /text: ex\.model\.org \+ " · path " \+ ex\.path/);
   assert.match(app, /text: "throughput: " \+ \(ex\.throughput === null \? "—" : fmt\(ex\.throughput, 0\)\) \+ " tok\/s \(" \+ ex\.throughputSource \+ "\)"/);
   assert.match(app, /text: "q " \+ fmt\(ex\.q, 3\) \+ " · value " \+ fmt\(ex\.value, 3\) \}\)\);/);
@@ -80,8 +69,9 @@ test("the merge toggle re-renders from state and never resets the SPA (issue #14
   assert.doesNotMatch(handler[0], /applyBootstrap/);
   assert.match(handler[0], /state\.mergeProviders = data\.mergeProviders !== false/);
   assert.match(handler[0], /await recompute\(\)/);
-  // Preview and Export follow the toggle, so the preview re-runs on the new mode.
-  assert.match(handler[0], /schedulePreview\(\)/);
+  // The toggle is view-only: Preview and Export always use the per-path
+  // ranking, so the preview does not re-run on a view switch.
+  assert.doesNotMatch(handler[0], /schedulePreview\(\)/);
 });
 
 test("the SPA reports a chain-write failure as a partial success (issue #137)", () => {
@@ -90,42 +80,22 @@ test("the SPA reports a chain-write failure as a partial success (issue #137)", 
   assert.match(app, /\(res\.chains \? " \(" \+ res\.chains\.status \+ "\)" : ""\)/);
 });
 
-test("the provider tooltip explains the preference term in the active mode", () => {
-  // The mode comes from the rank payload's selection block, not a client guess.
-  assert.match(app, /const mode = state\.selection\?\.mode/);
-  assert.match(app, /mode === "cheapest"/);
-  assert.match(app, /the provider preference is a price-fraction discount on the bar-clearing order/);
-  assert.match(app, /the provider preference is a value-unit nudge applied in the selection comparison only \(never in the honest value\)/);
-  // The term is appended only when the row carries a preference.
-  assert.match(app, /if \(row\.providerBonus > 0\) \{/);
-});
-
-test("the explain view shows the provider bonus as its own line", () => {
+test("the explain view shows the provider line", () => {
   assert.match(app, /text: "provider: " \+ ex\.providerLine/);
-  assert.match(app, /text: "provider preference: " \+ ex\.providerPreferenceLine/);
+  assert.doesNotMatch(app, /providerPreferenceLine/);
 });
 
-test("the settings panel exposes the global priority as text and the bonus as a number", () => {
-  // The global priority is a comma-separated list, so it renders as a text input.
-  assert.match(app, /if \(key === "providerPriority"\) \{\s*\n\s*out\.push\(\{ key, kind: "text", label: key, tip: GLOBAL_TIPS\.providerPriority \}\);/);
-  // The bonus is a bounded number input.
-  assert.match(app, /providerBonus: \{ min: 0, max: 1, step: 0\.001 \}/);
-});
-
-test("the role editor exposes the per-role overrides", () => {
-  assert.match(app, /text: "Provider priority" \}\)/, "the role editor has a Provider priority section");
-  assert.match(app, /providerFields\.append\(providerPriorityField\(def\)\)/);
-  assert.match(app, /providerFields\.append\(providerBonusField\(def\)\)/);
-  // A cleared field deletes the key, so the role inherits the global again.
-  assert.match(app, /if \(list\.length === 0\) delete def\.providerPriority;/);
-  assert.match(app, /if \(input\.value === ""\) delete def\.providerBonus;/);
+test("the settings panel exposes the provider-discounts editor", () => {
+  assert.match(app, /function providerDiscountsField\(\)/);
+  assert.match(app, /panel\.append\(providerDiscountsField\(\)\)/);
+  // The generic field loop skips the record; it has its own editor.
+  assert.match(app, /if \(key === "providerDiscounts"\) continue;/);
+  assert.match(app, /providerDiscounts: "Provider discounts:/);
 });
 
 test("the client validation mirrors resolveSettings", () => {
-  // The selector delimiters are rejected, matching the server's per-entry check.
-  assert.match(app, /must be a non-empty string without \\"@\\" or \\":\\"/);
-  assert.match(app, /must be a comma-separated string or an array of provider ids/);
-  // The bonus is a finite number in [0, 1] (the range table drives the check).
+  // The provider discounts are a record of finite numbers in [0, 1].
+  assert.match(app, /providerDiscounts\." \+ provider \+ ": must be a number in \[0, 1\]/);
   assert.match(app, /if \(typeof value !== "number" \|\| !Number\.isFinite\(value\)\) return key \+ ": must be a number";/);
 });
 

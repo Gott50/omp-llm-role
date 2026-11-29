@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { FEATURES, expandFeatures } from "../src/features.ts";
-import { DEFAULT_ROLES, DEFAULT_SETTINGS, deriveSettingsSchema, globalSettingsOf, isKnownMetric, resolveSettings, roleUniverse } from "../src/settings.ts";
+import { DEFAULT_ROLES, DEFAULT_SETTINGS, deriveSettingsSchema, globalSettingsOf, isKnownMetric, legacyProviderKeys, resolveSettings, roleUniverse } from "../src/settings.ts";
 
 test("opt-in roles: designer ships disabled and is dropped unless enabled", () => {
   const { settings, errors } = resolveSettings({});
@@ -108,11 +108,7 @@ test("no flag is a no-op: resolved roles equal the shipped defs", () => {
   const expectedNames = Object.keys(DEFAULT_ROLES).filter((n) => DEFAULT_ROLES[n].enabled !== false);
   assert.deepEqual(Object.keys(settings.roles).sort(), expectedNames.sort());
   for (const [name, def] of Object.entries(settings.roles)) {
-    assert.deepEqual(def, {
-      ...DEFAULT_ROLES[name],
-      providerPriority: DEFAULT_SETTINGS.providerPriority,
-      providerBonus: DEFAULT_SETTINGS.providerBonus,
-    });
+    assert.deepEqual(def, DEFAULT_ROLES[name]);
   }
   assert.deepEqual(settings.features, {});
 });
@@ -315,123 +311,46 @@ test("globalSettingsOf projects exactly the global keys (no roles)", () => {
   assert.equal(settings.features.costCap, true);
 });
 
-test("providerPriority accepts a comma-separated string or an array, defaulting to []", () => {
+test("providerDiscounts defaults to {} and accepts a record or a JSON string", () => {
   const unset = resolveSettings({});
   assert.deepEqual(unset.errors, []);
-  assert.deepEqual(unset.settings.providerPriority, []);
-
-  const fromString = resolveSettings({ providerPriority: "flocta, openrouter" });
-  assert.deepEqual(fromString.errors, []);
-  assert.deepEqual(fromString.settings.providerPriority, ["flocta", "openrouter"]);
-
-  const fromArray = resolveSettings({ providerPriority: ["flocta", "openrouter"] });
-  assert.deepEqual(fromArray.errors, []);
-  assert.deepEqual(fromArray.settings.providerPriority, ["flocta", "openrouter"]);
-
-  const empty = resolveSettings({ providerPriority: "" });
-  assert.deepEqual(empty.errors, []);
-  assert.deepEqual(empty.settings.providerPriority, []);
+  assert.deepEqual(unset.settings.providerDiscounts, {});
+  const record = resolveSettings({ providerDiscounts: { flocta: 0.9, other: 0 } });
+  assert.deepEqual(record.errors, []);
+  assert.deepEqual(record.settings.providerDiscounts, { flocta: 0.9, other: 0 });
+  const json = resolveSettings({ providerDiscounts: '{"flocta":0.9}' });
+  assert.deepEqual(json.errors, []);
+  assert.deepEqual(json.settings.providerDiscounts, { flocta: 0.9 });
+  // The global projection carries a copy.
+  const projected = globalSettingsOf(record.settings);
+  assert.deepEqual(projected.providerDiscounts, { flocta: 0.9, other: 0 });
+  projected.providerDiscounts.flocta = 0;
+  assert.equal(record.settings.providerDiscounts.flocta, 0.9);
 });
 
-test("providerBonus defaults to 0.05 and accepts the [0, 1] bounds", () => {
-  const unset = resolveSettings({});
-  assert.deepEqual(unset.errors, []);
-  assert.equal(unset.settings.providerBonus, 0.05);
-  for (const value of [0, 0.25, 1]) {
-    const { settings, errors } = resolveSettings({ providerBonus: value });
-    assert.deepEqual(errors, []);
-    assert.equal(settings.providerBonus, value);
+test("providerDiscounts rejects a non-record and an out-of-range value", () => {
+  const nonRecord = resolveSettings({ providerDiscounts: 5 });
+  assert.ok(nonRecord.errors.some((e) => e.startsWith("providerDiscounts: must be an object")));
+  const badJson = resolveSettings({ providerDiscounts: "not json" });
+  assert.ok(badJson.errors.some((e) => e.startsWith("providerDiscounts: must be an object")));
+  for (const value of [-0.1, 1.5, Number.NaN, "0.9"]) {
+    const { errors } = resolveSettings({ providerDiscounts: { flocta: value } });
+    assert.ok(
+      errors.some((e) => e.startsWith("providerDiscounts.flocta: must be a number in [0, 1]")),
+      `expected a providerDiscounts.flocta error for ${JSON.stringify(value)}`,
+    );
   }
 });
 
-test("a per-role providerPriority/providerBonus wins over the global one", () => {
-  const { settings, errors } = resolveSettings({
-    providerPriority: "flocta, openrouter",
-    providerBonus: 0.2,
-    "roles.default.providerPriority": "openrouter, flocta",
-    "roles.default.providerBonus": 0.5,
-  });
-  assert.deepEqual(errors, []);
-  assert.deepEqual(settings.roles.default.providerPriority, ["openrouter", "flocta"]);
-  assert.equal(settings.roles.default.providerBonus, 0.5);
-  // The global values stay on the resolved settings for the explorer.
-  assert.deepEqual(settings.providerPriority, ["flocta", "openrouter"]);
-  assert.equal(settings.providerBonus, 0.2);
-});
-
-test("a role that does not set the provider knobs inherits the global ones", () => {
-  const { settings, errors } = resolveSettings({ providerPriority: "flocta", providerBonus: 0.3 });
-  assert.deepEqual(errors, []);
-  for (const [name, def] of Object.entries(settings.roles)) {
-    assert.deepEqual(def.providerPriority, ["flocta"], `role ${name} did not inherit the global priority`);
-    assert.equal(def.providerBonus, 0.3, `role ${name} did not inherit the global bonus`);
-  }
-  // The inherited list is a copy: mutating one role cannot reach the global.
-  settings.roles.default.providerPriority?.push("openrouter");
-  assert.deepEqual(settings.providerPriority, ["flocta"]);
-});
-
-test("an empty priority list and the default bonus fill every role with the shipped defaults", () => {
-  const { settings, errors } = resolveSettings({});
-  assert.deepEqual(errors, []);
-  for (const [name, def] of Object.entries(settings.roles)) {
-    assert.deepEqual(def.providerPriority, [], `role ${name}`);
-    assert.equal(def.providerBonus, 0.05, `role ${name}`);
-  }
-});
-
-test("resolveSettings rejects a malformed providerPriority", () => {
-  const cases: Array<[unknown, string]> = [
-    [42, "providerPriority: must be a comma-separated string or an array of provider ids, got 42"],
-    [["flocta", 7], 'providerPriority: must be a comma-separated string or an array of provider ids, got ["flocta",7]'],
-    [{ flocta: true }, 'providerPriority: must be a comma-separated string or an array of provider ids, got {"flocta":true}'],
-  ];
-  for (const [bad, expected] of cases) {
-    const { errors } = resolveSettings({ providerPriority: bad });
-    assert.deepEqual(errors, [expected]);
-  }
-});
-
-test("resolveSettings rejects a provider id carrying a selector delimiter", () => {
-  const at = resolveSettings({ providerPriority: "flocta@fp8" });
-  assert.deepEqual(at.errors, ['providerPriority: provider id "flocta@fp8" must be a non-empty string without "@" or ":"']);
-  const colon = resolveSettings({ providerPriority: ["flocta", "openrouter:high"] });
-  assert.deepEqual(colon.errors, ['providerPriority: provider id "openrouter:high" must be a non-empty string without "@" or ":"']);
-});
-
-test("resolveSettings rejects a malformed providerBonus", () => {
-  const cases: Array<[unknown, string]> = [
-    [-0.1, "providerBonus: must be a number in [0, 1], got -0.1"],
-    [1.1, "providerBonus: must be a number in [0, 1], got 1.1"],
-    [Number.NaN, "providerBonus: must be a number in [0, 1], got null"],
-    [Number.POSITIVE_INFINITY, "providerBonus: must be a number in [0, 1], got null"],
-    ["0.5", 'providerBonus: must be a number in [0, 1], got "0.5"'],
-  ];
-  for (const [bad, expected] of cases) {
-    const { errors } = resolveSettings({ providerBonus: bad });
-    assert.deepEqual(errors, [expected]);
-  }
-});
-
-test("resolveSettings rejects malformed per-role provider knobs with the role prefix", () => {
-  const priority = resolveSettings({ "roles.default.providerPriority": 42 });
-  assert.deepEqual(priority.errors, [
-    "role default: providerPriority: must be a comma-separated string or an array of provider ids, got 42",
-  ]);
-  const entry = resolveSettings({ "roles.default.providerPriority": "flocta@fp8" });
-  assert.deepEqual(entry.errors, [
-    'role default: providerPriority: provider id "flocta@fp8" must be a non-empty string without "@" or ":"',
-  ]);
-  const bonus = resolveSettings({ "roles.default.providerBonus": 2 });
-  assert.deepEqual(bonus.errors, ["role default: providerBonus: must be a number in [0, 1], got 2"]);
-});
-
-test("globalSettingsOf carries providerPriority (copied) and providerBonus", () => {
-  const { settings, errors } = resolveSettings({ providerPriority: "flocta, openrouter", providerBonus: 0.3 });
-  assert.deepEqual(errors, []);
-  const global = globalSettingsOf(settings);
-  assert.deepEqual(global.providerPriority, ["flocta", "openrouter"]);
-  assert.equal(global.providerBonus, 0.3);
-  global.providerPriority.push("openrouter");
-  assert.deepEqual(settings.providerPriority, ["flocta", "openrouter"]);
+test("legacyProviderKeys finds the global, nested and flat legacy keys", () => {
+  assert.deepEqual(legacyProviderKeys({}), []);
+  assert.deepEqual(legacyProviderKeys({ providerPriority: "flocta", providerBonus: 0.1 }).sort(), ["providerBonus", "providerPriority"]);
+  assert.deepEqual(
+    legacyProviderKeys({ roles: { default: { providerPriority: ["flocta"], providerBonus: 0.2 } } }).sort(),
+    ["roles.default.providerBonus", "roles.default.providerPriority"],
+  );
+  assert.deepEqual(
+    legacyProviderKeys({ "roles.default.providerPriority": "flocta", "roles.slow.providerBonus": 0.1 }).sort(),
+    ["roles.default.providerPriority", "roles.slow.providerBonus"],
+  );
 });

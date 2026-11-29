@@ -11,9 +11,10 @@
  * against each other on a probe-clean fixture.
  */
 
-import { autoPinApplies, barSelection, computeRankings, effectiveThinkingLevel, endpointFilterDrops, pickOrder, providerPinDrops, rankedRoutes, rankPaths, rankRole, type Model, type PathRow, type Ranked, type RankData, type RoleDef, type SelectionMode } from "./engine.ts";
+import { autoPinApplies, barSelection, computeRankings, effectiveThinkingLevel, endpointFilterDrops, pickOrder, providerPinDrops, rankedRoutes, rankPaths, type Model, type PathRow, type ProviderDiscounts, type Ranked, type RankData, type RoleDef, type SelectionMode } from "./engine.ts";
 import { currentRankingId, resolveProviderVariant, resolveVariant, splitThinkingSuffix, type CatalogEntry, type KeyAvailability, type Tier } from "./availability.ts";
-import { chainProviderOrder, providerBonusFor, providerLevelSuffix, providerOf, providerOrder, providerOrderForRole, requiredCapabilities } from "./provider-priority.ts";
+import { openRouterThinkingLevel, providerLevelSuffix, providerOf, providerPassesGates, requiredCapabilities } from "./provider-priority.ts";
+import { providerPinOfSelector } from "./provider-display.ts";
 import { roleUniverse, type ResolvedSettings } from "./settings.ts";
 import type { AgentPin } from "./agent-pins.ts";
 
@@ -72,7 +73,7 @@ export type Candidate = { ranked: Ranked; catalogId: string; path?: string; rout
  * expanded def for `rankedRoutes`, and whether the pin was auto-derived).
  * `candidates` is the role's ranked candidate list minus the candidates no
  * chain entry may name (key-blocked, probe-blocked) — not the probe-clean pool
- * — so the chain can reach a cheaper-or-equal model ranked below the probe
+ * — so the chain can reach a path ranked below the probe
  * window. `pinnedSlug` is the route the auto-pin wrote — undefined for a manual
  * pin, for a dropped pin and with the capability off — so the chain builder can
  * exclude the pinned route by slug rather than by its position in the route
@@ -106,11 +107,10 @@ export type SelectionPreview = {
  */
 export function cheaperInsideMargin(best: Ranked, current: Ranked, settings: ResolvedSettings): boolean {
   if (settings.priceSwitchFraction <= 0 || current.priceEff <= 0) return false;
-  // The margin guard reads the effective values (issue #116): the provider bonus
-  // is a selection preference, so a challenger that only wins on the bonus is
-  // still inside the margin. The price-fraction test stays on the honest
-  // `priceEff` — the bonus is not a price claim.
-  if (best.value + (best.providerBonus ?? 0) < current.value + (current.providerBonus ?? 0) - settings.switchMargin) return false;
+  // The margin guard reads the honest values: a challenger that only wins on a
+  // provider preference is still inside the margin. The price-fraction test
+  // stays on `priceEff`.
+  if (best.value < current.value - settings.switchMargin) return false;
   return best.priceEff <= current.priceEff * (1 - settings.priceSwitchFraction);
 }
 
@@ -167,21 +167,17 @@ export function cheapestOrder(usable: readonly Candidate[], floor: number): Cand
  * selector with no margin check (US 29). This rebuilds the incumbent on the
  * selector's provider so a provider change is a normal switch.
  */
-export function incumbentOnProvider(model: Model, def: RoleDef, provider: string, catalog: readonly CatalogEntry[], tier: "billed" | "free"): Candidate | null {
-  const ranked = rankRole({ ...def, providerPriority: [provider] }, [model])[0];
-  if (ranked === undefined) return null;
-  // The role's capability gate can narrow the forced re-rank away from
-  // `provider` (a role that requires image input never routes to a text-only
-  // provider row). There is then no incumbent on that provider: keeping the
-  // current selector would bypass the gate, so the role switches instead.
-  if ((ranked.provider ?? "openrouter") !== provider) return null;
+export function incumbentOnProvider(model: Model, def: RoleDef, provider: string, catalog: readonly CatalogEntry[], tier: "billed" | "free", discounts: ProviderDiscounts = {}): Candidate | null {
+  // The incumbent is the model's serving path on `provider`, not the merged
+  // best path: the per-path ranking may prefer another provider's path.
+  const path = rankPaths(def, [model], discounts).find((p) => p.provider === provider);
+  if (path === undefined) return null;
   const catalogId = resolveProviderVariant(model.id, provider, catalog, tier);
   if (catalogId === null) return null;
-  // The forced re-rank prices the model on `provider`, but its bonus must be the
-  // one the run applies to that provider in the role's real order (index-decayed,
-  // 0 for an unlisted provider) — not the index-0 bonus the override implies.
-  const providerBonus = providerBonusFor(provider, providerOrder(def.providerPriority ?? []), def.providerBonus ?? 0);
-  return { ranked: { ...ranked, providerBonus }, catalogId };
+  return {
+    ranked: { model: path.model, value: path.value, q: path.q, priceEff: path.priceEff, parts: path.parts, provider: path.provider, priceSource: path.priceSource, discount: path.discount, basePrice: path.basePrice, throughput: path.throughput, routeSlug: path.routeSlug },
+    catalogId,
+  };
 }
 
 /**
@@ -200,17 +196,38 @@ export function incumbentCandidate(input: {
   def: RoleDef;
   catalog: readonly CatalogEntry[];
   tier: "billed" | "free";
+  /** The provider-discount overlay the run/preview ranks with, so the
+   * incumbent's value is on the same basis as the challenger's. */
+  discounts?: ProviderDiscounts;
   clean: (c: Candidate) => boolean;
 }): Candidate | null {
   if (input.currentId === null) return null;
-  const poolCurrent = input.usable.find((c) => c.ranked.model.id === input.currentId) ?? null;
-  if (poolCurrent === null) return null;
   const currentProvider = input.currentSelector === null ? null : providerOf(input.currentSelector);
+  const currentSlug = input.currentSelector === null ? null : providerPinOfSelector(input.currentSelector);
+  const sameModel = input.usable.filter((c) => c.ranked.model.id === input.currentId);
+  if (sameModel.length === 0) return null;
+  // The per-path incumbent: the exact route when the selector names one, else
+  // the model's best path on that provider (a legacy merged selector).
+  const poolCurrent =
+    sameModel.find((c) => (c.ranked.provider ?? "openrouter") === currentProvider && (currentSlug === null || c.routeSlug === currentSlug)) ??
+    sameModel.find((c) => (c.ranked.provider ?? "openrouter") === currentProvider) ??
+    sameModel[0];
   if (currentProvider === null || (poolCurrent.ranked.provider ?? "openrouter") === currentProvider) {
     return input.clean(poolCurrent) ? poolCurrent : null;
   }
-  const incumbent = incumbentOnProvider(poolCurrent.ranked.model, input.def, currentProvider, input.catalog, input.tier);
+  const incumbent = incumbentOnProvider(poolCurrent.ranked.model, input.def, currentProvider, input.catalog, input.tier, input.discounts ?? {});
   return incumbent !== null && input.clean(incumbent) ? incumbent : null;
+}
+
+/** Whether a per-path candidate is the path the current selector names. A
+ * legacy merged selector (no `@slug`) matches the model's best path on that
+ * provider. */
+export function matchesCurrentPath(c: Candidate, currentSelector: string, currentId: string): boolean {
+  if (c.ranked.model.id !== currentId) return false;
+  const provider = providerOf(currentSelector);
+  if ((c.ranked.provider ?? "openrouter") !== provider) return false;
+  const slug = providerPinOfSelector(currentSelector);
+  return slug === null || c.routeSlug === slug;
 }
 
 /**
@@ -260,18 +277,12 @@ export function ladderInputs(input: {
         pick.ranked.priceEff <= cur.ranked.priceEff * (1 - input.settings.priceSwitchFraction),
     };
   }
-  // The challenger is the effective-value leader of the probed pool (issue
-  // #116): `value + providerBonus`, so a preferred provider's model can be
-  // promoted over the honest value leader. With a zero bonus this is the honest
-  // value leader (`pool[0]`), byte-identical to the pre-#116 ladder.
-  const eff = (r: Ranked) => r.value + (r.providerBonus ?? 0);
-  const best = input.pool.reduce((a, b) => (eff(b.ranked) > eff(a.ranked) ? b : a));
+  // The challenger is the value leader of the probed pool.
+  const best = input.pool.reduce((a, b) => (b.ranked.value > a.ranked.value ? b : a));
   return {
     challenger: best,
     currentEntry: input.currentEntry,
-    // The ladder compares effective values (issue #116): the incumbent's own
-    // bonus included, under the existing `switchMargin`.
-    switched: (cur) => eff(best.ranked) - eff(cur.ranked) >= input.settings.switchMargin,
+    switched: (cur) => best.ranked.value - cur.ranked.value >= input.settings.switchMargin,
     costEscape: (cur) => cheaperInsideMargin(best.ranked, cur.ranked, input.settings),
   };
 }
@@ -363,6 +374,32 @@ export function pathSelector(p: PathRow, def: RoleDef, catalogId: string): strin
   return `${p.provider}/${catalogId}${suffix}`;
 }
 
+/** The selector a kept decision writes: the incumbent's current selector with
+ * its level normalized, so an unchanged primary is never rewritten to a
+ * different route (issue #153). */
+export function keptParts(currentSelector: string, def: RoleDef, chosen: Candidate, rowById: Map<string, CatalogEntry>): SelectorParts {
+  const { base } = splitThinkingSuffix(currentSelector);
+  const provider = providerOf(currentSelector);
+  const suffix = def.thinking;
+  if (provider !== "openrouter") {
+    const levels = chosen.ranked.model.providerOffers?.[provider]?.thinking;
+    const level = suffix === undefined ? undefined : effectiveThinkingLevel(suffix, levels, chosen.ranked.model.thinking);
+    const levelSuffix = level === undefined ? "" : providerLevelSuffix(level, levels ?? []);
+    return { selector: `${base}${levelSuffix}`, key: base, pin: "", suffix, pinnedSlug: undefined, autoPin: false };
+  }
+  const row = rowById.get(chosen.catalogId);
+  const level = suffix === undefined ? undefined : effectiveThinkingLevel(suffix, row?.thinking, chosen.ranked.model.thinking);
+  const slug = providerPinOfSelector(currentSelector);
+  return {
+    selector: `${base}${level === undefined ? "" : `:${level}`}`,
+    key: base,
+    pin: slug !== null ? `@${slug}` : "",
+    suffix,
+    pinnedSlug: slug ?? undefined,
+    autoPin: false,
+  };
+}
+
 /**
  * The chain plan for a decided role: the bare chain key (the selector minus its
  * trailing `:level` — chain keys are level-free), the candidates the chain's
@@ -417,8 +454,8 @@ export function buildChains(input: {
   rowById: Map<string, CatalogEntry>;
   keepKeys: readonly string[];
   writtenKeys: readonly string[];
-  /** The key's tier — the OpenRouter variant resolution for a cross-provider
-   *  primary entry needs it (a `:free` row is only valid on the free tier). */
+  /** The key's tier — kept for the shared signature; the per-path chain values
+   *  are already resolved selectors. */
   tier: "billed" | "free";
 }): { chainUpserts: Record<string, string[]>; chainPrunes: string[] } {
   const chainUpserts: Record<string, string[]> = {};
@@ -427,103 +464,28 @@ export function buildChains(input: {
     const claims: Record<string, number> = {};
     for (const { plan } of input.plans) claims[plan.key] = (claims[plan.key] ?? 0) + 1;
     for (const { plan } of input.plans) {
-      const suffix = claims[plan.key] === 1 ? plan.suffix : undefined;
-      // Cost-aware ordering with a quality floor: prefer fallbacks priced at or
-      // below the chosen model that still retain `fallbackQualityFloor` of its
-      // quality (a failover must not silently drop the role onto a much weaker
-      // model), then fill any remaining depth with the next-best by value. The
-      // floor and the `after` set both key off the chosen model — the leader on
-      // a fresh pick, the kept current candidate on a kept role — and the floor
-      // never filters the pricier set, so a cheap-but-weak candidate set cannot
-      // starve the chain.
+      // The per-path chain (issue #153): the primary is the chosen path; the
+      // fallbacks are the next paths in the per-path rank order whose own `q`
+      // clears `fallbackQualityFloor × primary.q`, truncated to
+      // `fallbackChainDepth`. The same model on another provider can precede a
+      // different model. Each value is the path's own selector (its level is
+      // already in the selector; the chain key stays level-free).
       const after = plan.candidates.slice(plan.chosenIdx + 1);
       const chosen = plan.candidates[plan.chosenIdx];
-      const chosenProvider = chosen.ranked.provider ?? "openrouter";
-      // The chain's cross-provider entries obey the same capability gate as the
-      // ranking: a provider whose own row cannot take the role's required input
-      // modalities is not a failover target for it.
-      const order = providerOrderForRole(chosen.ranked.model, providerOrder(plan.def.providerPriority ?? []), requiredCapabilities(plan.def.filters), plan.def.thinking);
-      const cheaper = after.filter((p) => p.ranked.priceEff <= chosen.ranked.priceEff && p.ranked.q >= chosen.ranked.q * input.settings.fallbackQualityFloor);
-      const pricier = after.filter((p) => p.ranked.priceEff > chosen.ranked.priceEff);
-      const chainPool = [...cheaper, ...pricier].slice(0, input.settings.fallbackChainDepth);
-      // A chain value's thinking level is the target's OWN effective level
-      // (clamped to that target's catalog row, never the primary's), so a
-      // failover runs at the role's effort. A bare role (`suffix` undefined)
-      // writes no level.
-      const levelFor = (catalogId: string, reasoning: boolean): string => {
-        if (suffix === undefined) return "";
-        const row = input.rowById.get(catalogId);
-        return `:${effectiveThinkingLevel(suffix, row?.thinking, reasoning)}`;
-      };
-      // A non-OpenRouter target's level comes from that provider's own catalog
-      // row (`providerOffers[provider].thinking`), never another provider's. The
-      // `:off` trap applies here too: a provider row without `off` gets a bare
-      // value, so omp emits no reasoning parameter.
-      const levelForOffer = (thinking: readonly string[], reasoning: boolean): string =>
-        suffix === undefined ? "" : providerLevelSuffix(effectiveThinkingLevel(suffix, thinking, reasoning), thinking);
-      const values: string[] = [];
-      // Primary cross-provider entries (issue #116): the chosen model on its
-      // other offering providers, in priority order, excluding the chosen
-      // provider. `openrouter/*` keeps the model id when the OpenRouter catalog
-      // id is the same as the chosen provider's — the wildcard is a chain VALUE,
-      // not a key, so the prune's key ownership is untouched; a differing
-      // OpenRouter id is enumerated. A non-OpenRouter entry is
-      // `<provider>/<catalog-id>` with that provider's own thinking level.
-      for (const provider of chainProviderOrder(chosen.ranked.model, order, chosenProvider)) {
-        if (provider === "openrouter") {
-          const orId = resolveVariant(chosen.ranked.model.id, [...input.rowById.values()], input.tier);
-          if (orId === null) continue;
-          const lvl = levelFor(orId, chosen.ranked.model.thinking);
-          values.push(orId === chosen.catalogId ? `openrouter/*${lvl}` : `openrouter/${orId}${lvl}`);
-        } else {
-          const offer = chosen.ranked.model.providerOffers?.[provider];
-          if (offer === undefined) continue;
-          values.push(`${provider}/${offer.catalogId}${levelForOffer(offer.thinking, chosen.ranked.model.thinking)}`);
-        }
-      }
-      if (chosenProvider === "openrouter" && plan.autoPin) {
-        // Auto-pin chain (spec #58, expanded by #69): every gate-passing route
-        // of the primary model except the pinned route, then every
-        // gate-passing route of each fallback model, in the role's
-        // value-for-money score order (`rankedRoutes`, spec #71) — every entry
-        // bound to its route's provider, so a down primary
-        // provider falls back to the same model on another provider rather
-        // than a different model. `rankedRoutes` already applies every gate
-        // (non-degraded, endpoint filters, usable billed price, the
-        // maxPriceUsdPerM cap, the allowed-providers whitelist), so the chain
-        // carries exactly the routes the role can use. The pin is excluded by
-        // slug, not by position: the route probe can pin a route other than
-        // the score leader, and with a dropped pin no route is excluded at
-        // all. The dedup below collapses two routes that share a provider slug
-        // (same chain value), so the chain length is (R_primary − 1) + Σ
-        // R_fallback over distinct gate-passing provider slugs (R_primary with
-        // no pin). Only the pinned route is probe-verified: one unroutable
-        // chain entry is survivable, omp fails over.
-        const chosenCandidate = plan.candidates[plan.chosenIdx];
-        for (const r of rankedRoutes(chosenCandidate.ranked.model, plan.def)) {
-          if (r.providerSlug === plan.pinnedSlug) continue;
-          values.push(`openrouter/${chosenCandidate.catalogId}@${r.providerSlug}${levelFor(chosenCandidate.catalogId, chosenCandidate.ranked.model.thinking)}`);
-        }
-        for (const p of chainPool) {
-          for (const r of rankedRoutes(p.ranked.model, plan.def)) {
-            values.push(`openrouter/${p.catalogId}@${r.providerSlug}${levelFor(p.catalogId, p.ranked.model.thinking)}`);
-          }
-        }
-      } else {
-        // Manual pin (every value carries it) or no pin (bare values), each
-        // fallback on its effective provider: OpenRouter keeps today's form, a
-        // non-OpenRouter candidate is `<provider>/<catalog-id>` with its own
-        // offer's thinking level.
-        for (const p of chainPool) {
-          const prov = p.ranked.provider ?? "openrouter";
-          if (prov === "openrouter") values.push(`openrouter/${p.catalogId}${plan.pin}${levelFor(p.catalogId, p.ranked.model.thinking)}`);
-          else {
-            const offer = p.ranked.model.providerOffers?.[prov];
-            values.push(`${prov}/${p.catalogId}${offer === undefined ? "" : levelForOffer(offer.thinking, p.ranked.model.thinking)}`);
-          }
-        }
-      }
-      chainUpserts[plan.key] = [...new Set(values)].filter((v) => v !== plan.key);
+      const chainPool = after
+        .filter((p) => p.ranked.q >= chosen.ranked.q * input.settings.fallbackQualityFloor)
+        .slice(0, input.settings.fallbackChainDepth);
+      // A key claimed by several roles stays level-free, exactly as the merged
+      // chain did: the shared key is model-oriented, so no role's level wins.
+      const shared = claims[plan.key] > 1;
+      const values = chainPool
+        .map((p) => p.selector)
+        .filter((s): s is string => s !== undefined)
+        .map((s) => (shared ? splitThinkingSuffix(s).base : s));
+      // Exclude the primary path itself: the written selector may be a
+      // different route than the chosen path (an auto-pin that skipped a
+      // blocked route), so compare the level-free base too.
+      chainUpserts[plan.key] = [...new Set(values)].filter((v) => v !== plan.key && splitThinkingSuffix(v).base !== plan.key);
       referenced.add(plan.key);
     }
     // Locked roles keep their current chain: the plugin neither rewrites nor
@@ -651,13 +613,8 @@ export function previewSelection(input: {
   /** The key's tier. Optional: recovered from `eligible` (which `filterCatalog`
    *  already narrowed to the tier) when the caller has only the filtered catalog. */
   tier?: Tier;
-  /** The explorer's merge-providers toggle (issue #137). `true`/absent = the
-   *  merged view (one candidate per model, today); `false` = one candidate per
-   *  serving path, with per-path primaries and per-path chains. */
-  mergeProviders?: boolean;
 }): SelectionPreview {
   const { settings, rank, eligible, availability, currentSelectors, state, agentPins, raw } = input;
-  const mergeProviders = input.mergeProviders !== false;
   // `resolveVariant` takes the billed/free tier; `none` yields an empty
   // `eligible`, so it never resolves a variant. When the caller has only the
   // tier-filtered catalog, the tier is recovered from it.
@@ -679,9 +636,6 @@ export function previewSelection(input: {
   );
   const decisions: Decision[] = [];
   const plans: { role: string; plan: ChainPlan }[] = [];
-  /** Per-path chains (issue #137): the unmerged view's chain values, keyed by
-   * the primary path's chain key. Merged into `chainUpserts` after `buildChains`. */
-  const pathChains: Record<string, string[]> = {};
   const skipped: { role: string; reason: string }[] = [];
   /** Roles whose `providerPin` matched no route: left unchanged, their current chain preserved. */
   const pinUnmatched: string[] = [];
@@ -690,29 +644,21 @@ export function previewSelection(input: {
       skipped.push({ role, reason: "locked" });
       continue;
     }
+    // Per-path candidates (issue #153): one per (model, serving path), in the
+    // real per-path ranking's order. Each row carries its own q/value.
+    // `rankPaths` already applies the model-level gates; the keyed prune is
+    // applied below.
     const candidates: Candidate[] = [];
-    if (mergeProviders) {
-      const rankings = computeRankings(rank.models, { [role]: def });
-      for (const ranked of rankings[role] ?? []) {
-        const catalogId = resolveProviderVariant(ranked.model.id, ranked.provider ?? "openrouter", providerCatalog, tier);
-        if (catalogId !== null) candidates.push({ ranked, catalogId });
-      }
-    } else {
-      // Per-path candidates (issue #137): one per (model, serving path), in the
-      // merged model order with each model's paths grouped under it (the path
-      // rows carry the model's merged q/value). `rankPaths` already applies the
-      // model-level gates; the keyed prune is applied below.
-      for (const p of rankPaths(def, rank.models)) {
-        const catalogId = p.provider === "openrouter" ? resolveProviderVariant(p.model.id, "openrouter", providerCatalog, tier) : (p.model.providerOffers?.[p.provider]?.catalogId ?? null);
-        if (catalogId === null) continue;
-        candidates.push({
-          ranked: { model: p.model, value: p.value, q: p.q, priceEff: p.priceEff, parts: p.parts, provider: p.provider, providerBonus: p.providerBonus, priceSource: p.priceSource },
-          catalogId,
-          path: p.path,
-          routeSlug: p.routeSlug,
-          selector: pathSelector(p, def, catalogId),
-        });
-      }
+    for (const p of rankPaths(def, rank.models, settings.providerDiscounts)) {
+      const catalogId = resolveProviderVariant(p.model.id, p.provider, providerCatalog, tier);
+      if (catalogId === null) continue;
+      candidates.push({
+        ranked: { model: p.model, value: p.value, q: p.q, priceEff: p.priceEff, parts: p.parts, provider: p.provider, priceSource: p.priceSource, discount: p.discount, basePrice: p.basePrice, routeSlug: p.routeSlug },
+        catalogId,
+        path: p.path,
+        routeSlug: p.routeSlug,
+        selector: pathSelector(p, def, catalogId),
+      });
     }
     if (candidates.length === 0) {
       // A pin that matches no route must never silently unpin: the ranking
@@ -745,7 +691,7 @@ export function previewSelection(input: {
       skipped.push({ role, reason: `no usable candidate (key-blocked: ${keyBlockedCount})` });
       continue;
     }
-    const currentIdx = currentId === null ? -1 : usable.findIndex((c) => c.ranked.model.id === currentId);
+    const currentIdx = currentId === null || currentSelector === null ? -1 : usable.findIndex((c) => matchesCurrentPath(c, currentSelector, currentId));
     const pool = probeWindow(usable, currentIdx, settings.fallbackChainDepth);
     const mode = def.selection ?? settings.selection;
     // The incumbent on the provider its current selector names: the pool row
@@ -759,6 +705,7 @@ export function previewSelection(input: {
       def,
       catalog: providerCatalog,
       tier,
+      discounts: settings.providerDiscounts,
       // Probe-optimistic: only the keyed verdict applies (a key-blocked
       // OpenRouter incumbent is not kept).
       clean: (c) => {
@@ -784,19 +731,23 @@ export function previewSelection(input: {
     // Probe-optimistic: the first gate-passing route is accepted, so the pin is
     // the route leader and no route is ever blocked. The unmerged view writes the
     // chosen path's own selector (its `@<slug>` is the path, not an auto-pin).
+    const kept = (reason === "kept-eligible" || reason === "kept-margin") && currentSelector !== null && currentId !== null && matchesCurrentPath(chosen, currentSelector, currentId);
+    const chosenProvider = chosen.ranked.provider ?? "openrouter";
     const parts =
-      !mergeProviders && chosen.selector !== undefined
-        ? (() => {
-            // The chain key is the selector minus its trailing `:level` — the
-            // same level-length slice the merged path uses, so a `:free` model
-            // id is never mistaken for a level (issue #137).
-            const levels = chosen.ranked.provider === "openrouter" ? chosen.ranked.model.thinkingLevels : chosen.ranked.model.providerOffers?.[chosen.ranked.provider]?.thinking;
-            const level = def.thinking === undefined ? undefined : effectiveThinkingLevel(def.thinking, levels, chosen.ranked.model.thinking);
-            const suffix = level === undefined ? "" : `:${level}`;
-            const key = suffix !== "" && chosen.selector.endsWith(suffix) ? chosen.selector.slice(0, -suffix.length) : chosen.selector;
-            return { selector: chosen.selector, key, pin: "", suffix: def.thinking, pinnedSlug: chosen.routeSlug ?? undefined, autoPin: false };
-          })()
-        : selectorFor({ chosen, def, rowById, autoPin: hasAutoRoutes, autoSlug: hasAutoRoutes ? autoRoutes[0].providerSlug : undefined });
+      kept && currentSelector !== null
+        ? keptParts(currentSelector, def, chosen, rowById)
+        : chosen.selector !== undefined && (chosenProvider !== "openrouter" || autoPinApplies(def))
+          ? (() => {
+              // The chain key is the selector minus its trailing `:level` — the
+              // same level-length slice the merged path uses, so a `:free` model
+              // id is never mistaken for a level (issue #137).
+              const levels = chosen.ranked.provider === "openrouter" ? chosen.ranked.model.thinkingLevels : chosen.ranked.model.providerOffers?.[chosen.ranked.provider]?.thinking;
+              const level = def.thinking === undefined ? undefined : effectiveThinkingLevel(def.thinking, levels, chosen.ranked.model.thinking);
+              const suffix = level === undefined ? "" : `:${level}`;
+              const key = suffix !== "" && chosen.selector.endsWith(suffix) ? chosen.selector.slice(0, -suffix.length) : chosen.selector;
+              return { selector: chosen.selector, key, pin: "", suffix: def.thinking, pinnedSlug: chosen.routeSlug ?? undefined, autoPin: false };
+            })()
+          : selectorFor({ chosen, def, rowById, autoPin: hasAutoRoutes, autoSlug: hasAutoRoutes ? autoRoutes[0].providerSlug : undefined });
     decisions.push({
       role,
       from: currentSelector,
@@ -819,20 +770,9 @@ export function previewSelection(input: {
     });
 
     if (settings.writeFallbackChains) {
-      if (!mergeProviders) {
-        // Per-path chain (issue #137): the chosen path is the primary; the next
-        // `fallbackChainDepth` other paths are the failovers, in rank order —
-        // the same depth the merged path uses, so the chain stays bounded.
-        const values = candidates
-          .filter((c) => c.selector !== undefined && c.selector !== chosen.selector)
-          .map((c) => c.selector as string)
-          .slice(0, settings.fallbackChainDepth);
-        pathChains[parts.key] = [...new Set(values)].filter((v) => v !== parts.key);
-      } else {
-        // The chain's fallback models come from the role's whole ranked candidate
-        // list; probe-optimistically only the key-blocked are dropped.
-        plans.push(chainPlanFor({ role, chosen, candidates, selector: parts, def, keep: (c) => !keyBlocked(c) }));
-      }
+      // The chain's fallback paths come from the role's whole per-path candidate
+      // list; probe-optimistically only the key-blocked are dropped.
+      plans.push(chainPlanFor({ role, chosen, candidates, selector: parts, def, keep: (c) => !keyBlocked(c) }));
     }
   }
 
@@ -844,11 +784,7 @@ export function previewSelection(input: {
     if (sel === undefined) continue;
     keepKeys.push(splitThinkingSuffix(sel).base);
   }
-  // The unmerged view's per-path chain keys count as referenced, so the prune
-  // keeps them (issue #137).
-  for (const key of Object.keys(pathChains)) keepKeys.push(key);
   const { chainUpserts, chainPrunes } = buildChains({ plans, settings, rowById, keepKeys, writtenKeys: state.pluginWrittenChainKeys, tier });
-  for (const [key, values] of Object.entries(pathChains)) chainUpserts[key] = values;
   const { agentDisableAdds, agentDisableRemoves } = agentDisablePatch(raw, settings, state.managedDisabledAgents, agentPins);
   // Roles the plugin managed on a previous run but no longer does (disabled via
   // `enabled: false` / `weights: null`, or removed from settings): delete their

@@ -6,8 +6,8 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { enrichCatalogData, type CatalogEntry } from "../src/availability.ts";
-import { computeRankings, type Model, type RoleDef } from "../src/engine.ts";
-import { formatModelRolesYaml, reportRoles } from "../src/cli/llm-role-rank.ts";
+import { computeRankings, rankPaths, type Model, type RoleDef } from "../src/engine.ts";
+import { formatModelRolesYaml, formatRankings, reportRoles } from "../src/cli/llm-role-rank.ts";
 import { DEFAULT_ROLES, readPluginSettingsMap, resolveSettings } from "../src/settings.ts";
 import { makeModel } from "./helpers.ts";
 
@@ -16,7 +16,7 @@ import { makeModel } from "./helpers.ts";
 // `formatModelRolesYaml(rankings, roles, catalog)`; the settings come from the
 // plugin lock file through `readPluginSettingsMap` + `resolveSettings`.
 
-function entry(provider: string, id: string, thinking: string[] = []): CatalogEntry {
+function entry(provider: string, id: string, thinking: string[] = [], cost: { input: number; output: number } | null = null): CatalogEntry {
   return {
     provider,
     id,
@@ -27,7 +27,7 @@ function entry(provider: string, id: string, thinking: string[] = []): CatalogEn
     reasoning: thinking.length > 0,
     thinking,
     input: ["text"],
-    cost: null,
+    cost,
   };
 }
 
@@ -63,7 +63,7 @@ const OPENROUTER = [entry("openrouter", "org/model-a"), entry("openrouter", "org
 
 test("a prioritized provider writes its own selector for the role's #1", () => {
   const catalog = [...OPENROUTER, entry("flocta", "model-a")];
-  const yaml = report({ providerPriority: "flocta" }, models(), catalog);
+  const yaml = report({}, models(), catalog);
   // The flocta row advertises no thinking levels, so the clamp runs the model
   // at `off`; the row does not advertise `off`, so the selector is bare (the
   // `:off` trap, issue #135).
@@ -73,9 +73,38 @@ test("a prioritized provider writes its own selector for the role's #1", () => {
   assert.doesNotMatch(yaml, /^ {2}\w+: "openrouter\//m);
 });
 
+test("the report row is the model's best path (provider, price, discount, q, value)", () => {
+  const m = makeModel("model-a", 90, 1, 100);
+  const catalog = [entry("openrouter", "org/model-a"), entry("flocta", "model-a", [], { input: 1, output: 5 })];
+  enrichCatalogData([m], catalog);
+  const roles = reportRoles(undefined, false);
+  const discounts = { flocta: 0.9 };
+  const ranked = computeRankings([m], roles, discounts).default;
+  const path = rankPaths(roles.default, [m], discounts)[0];
+  assert.equal(ranked[0].provider, "flocta");
+  assert.equal(ranked[0].priceSource, "reference");
+  assert.equal(ranked[0].discount, 0.9);
+  assert.equal(ranked[0].basePrice, 2);
+  assert.ok(Math.abs(ranked[0].priceEff - 0.2) < 1e-9);
+  assert.equal(ranked[0].q, path.q);
+  assert.ok(Math.abs(ranked[0].value - path.value) < 1e-12);
+  // The rendered table carries the best path's provider, discount and base price.
+  const table = formatRankings({ default: ranked }, roles, [m], 5, "2026-11-29T00:00:00.000Z", 1, 1);
+  assert.match(table, /\| flocta \|/);
+  assert.match(table, /−90%/);
+  assert.match(table, /\$2\.00/);
+});
+
 test("the thinking suffix comes from the provider's own offer list", () => {
-  const catalog = [...OPENROUTER, entry("flocta", "model-a", ["low", "medium", "high"])];
-  const yaml = report({ providerPriority: "flocta" }, models(), catalog);
+  // Both arms advertise the same levels, so the per-path tie breaks to the
+  // provider path (path id asc) and the suffix is the offer's own level.
+  const catalog = [
+    entry("openrouter", "org/model-a", ["low", "medium", "high"]),
+    entry("openrouter", "org/model-b"),
+    entry("openrouter", "org/model-c"),
+    entry("flocta", "model-a", ["low", "medium", "high"]),
+  ];
+  const yaml = report({}, models(), catalog);
   // `slow` pins `high`, which the flocta row advertises.
   assert.match(yaml, /^ {2}slow: "flocta\/model-a:high"$/m);
   // `default` pins `medium`, which the flocta row advertises.
@@ -96,7 +125,7 @@ test("a provider whose offer clamps below the model's OpenRouter level is skippe
     entry("openrouter", "org/model-c"),
     entry("flocta", "model-a", ["low"]),
   ];
-  const yaml = report({ providerPriority: "flocta" }, models(), catalog);
+  const yaml = report({}, models(), catalog);
   assert.match(yaml, /^ {2}slow: "openrouter\/org\/model-a:high"$/m);
   // The same fixture without the priority keeps the OpenRouter suffix.
   const defaults = defaultReport(models(), catalog);
@@ -108,39 +137,30 @@ test("a model the prioritized provider does not offer stays on OpenRouter", () =
   // (The provider-scoped join matches by ranking id, so a flocta row for a
   // different model id never claims model-a.)
   const catalog = [...OPENROUTER, entry("flocta", "model-b")];
-  const yaml = report({ providerPriority: "flocta" }, models(), catalog);
+  const yaml = report({}, models(), catalog);
   assert.match(yaml, /^ {2}default: "openrouter\/org\/model-a:off"$/m);
   assert.doesNotMatch(yaml, /flocta\//);
 });
 
-test("an empty priority list writes the OpenRouter selectors with the role's level", () => {
+test("the report writes each role's best path", () => {
   const catalog = [...OPENROUTER, entry("flocta", "model-a", ["high"])];
-  // No lock entry at all, and an explicit empty list, both produce this block.
   const expected = [
       "# Suggested settings.modelRoles (best-fit #1 per role, resolved via the omp catalog).",
-      "# Selectors are <provider>/<id> (openrouter unless a provider priority is set); the omp-llm-role plugin writes this block daily.",
+      "# Selectors are <provider>/<id> (openrouter/<id>@<slug> for a route, <provider>/<id> for a provider offer); the omp-llm-role plugin writes this block daily.",
       "modelRoles:",
       '  default: "openrouter/org/model-a:off"',
-      '  smol: "openrouter/org/model-a:off"',
+      '  smol: "flocta/model-a"',
       // The OpenRouter row advertises no thinking list, so `slow`'s `high` clamps to `off`.
       '  slow: "openrouter/org/model-a:off"',
       '  plan: "openrouter/org/model-a:off"',
-      '  commit: "openrouter/org/model-a:off"',
-      '  tiny: "openrouter/org/model-a:off"',
+      '  commit: "flocta/model-a"',
+      '  tiny: "flocta/model-a"',
       '  task: "openrouter/org/model-a:off"',
       '  advisor: "openrouter/org/model-a:off"',
     ].join("\n");
   assert.equal(report({}, models(), catalog), expected);
-  assert.equal(report({ providerPriority: "" }, models(), catalog), expected);
   // The no-settings path (the shipped defaults) writes the same block.
   assert.equal(defaultReport(models(), catalog), expected);
-});
-
-test("a role's own priority overrides the global list", () => {
-  const catalog = [...OPENROUTER, entry("flocta", "model-a"), entry("other", "model-a")];
-  const yaml = report({ providerPriority: "flocta", "roles.smol.providerPriority": "other" }, models(), catalog);
-  assert.match(yaml, /^ {2}default: "flocta\/model-a"$/m);
-  assert.match(yaml, /^ {2}smol: "other\/model-a"$/m);
 });
 
 test("a role whose #1 has no catalog row emits the next resolvable model's selector", () => {
@@ -162,18 +182,18 @@ test("a role with no resolvable model keeps the comment placeholder", () => {
 
 test("invalid plugin settings abort the report with the errors on stderr", () => {
   // The CLI reads the lock file from $HOME; a throwaway HOME carries an invalid
-  // `providerPriority` (a selector delimiter), which must abort before any fetch.
+  // `switchMargin`, which must abort before any fetch.
   const home = mkdtempSync(join(tmpdir(), "llm-role-cli-home-"));
   const plugins = join(home, ".omp", "plugins");
   mkdirSync(plugins, { recursive: true });
   writeFileSync(
     join(plugins, "omp-plugins.lock.json"),
-    JSON.stringify({ settings: { "omp-llm-role": { providerPriority: "flocta@x" } } }),
+    JSON.stringify({ settings: { "omp-llm-role": { switchMargin: "x" } } }),
   );
   const cli = join(dirname(fileURLToPath(import.meta.url)), "..", "src", "cli", "llm-role-rank.ts");
   const res = spawnSync(process.execPath, [cli], { env: { ...process.env, HOME: home }, encoding: "utf8" });
   assert.equal(res.status, 1);
-  assert.match(res.stderr, /^omp-llm-role settings invalid:\n {2}providerPriority: /m);
+  assert.match(res.stderr, /^omp-llm-role settings invalid:\n {2}switchMargin: /m);
   assert.equal(res.stdout, "");
 });
 
@@ -201,9 +221,6 @@ test("a tuned lock changes only the provider keys, never the role set or weights
   // The tuned defs would re-rank (a 1 $/M cap drops model-b/model-c, a 1M
   // context floor drops everything); the report must ignore them.
   assert.equal(report(tuned, models(), catalog), defaultReport(models(), catalog));
-  // The provider keys still come through: the global priority applies.
-  const yaml = report({ ...tuned, providerPriority: "flocta" }, models(), catalog);
-  assert.match(yaml, /^ {2}default: "flocta\/model-a"$/m);
   // The role set and weights are the shipped defaults, not the lock's.
   const roles = reportRoles(resolveSettings(lockSettings(tuned)).settings, false);
   assert.deepEqual(Object.keys(roles), Object.keys(DEFAULT_ROLES).filter((r) => DEFAULT_ROLES[r].enabled !== false));

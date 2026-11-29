@@ -15,16 +15,16 @@
 
 import { readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { autoPinApplies, computeRankings, effectiveThinkingLevel, endpointFilterDrops, loadRankData, providerPinDrops, rankedRoutes, type Model, type RankData, type RoleDef } from "./engine.ts";
+import { autoPinApplies, effectiveThinkingLevel, endpointFilterDrops, loadRankData, providerPinDrops, rankedRoutes, rankPaths, type Model, type RankData, type RoleDef } from "./engine.ts";
 import { providerOf } from "./provider-priority.ts";
 import { currentRankingId, enrichCatalogData, fetchAllowedProviders, fetchKeyAvailability, fetchKeyMeta, filterCatalog, probeModel, probeRoute, pruneRoutesToAllowed, resolveProviderVariant, splitThinkingSuffix, tierGate, type CatalogEntry, type KeyAvailability, type KeyMeta, type ProbeVerdict } from "./availability.ts";
-import { getProviderCatalog, providerCatalogCachePath, providerDiscovery, readProviderCatalogCache, refreshProviderCatalog, writeProviderCatalogCache, type ProviderRefresh } from "./provider-catalog.ts";
+import { getProviderCatalog, providerCatalogCachePath, providerDiscovery, providerIds, readProviderCatalogCache, refreshProviderCatalog, writeProviderCatalogCache, type ProviderRefresh } from "./provider-catalog.ts";
 import { ConfigEditError, parseConfig, patchConfig, writeConfigAtomic, type ConfigPatch } from "./config-edit.ts";
-import { PLUGIN_SETTINGS_PATH, projectLockPath, readPluginSettingsMap, resolveSettings, type ResolvedSettings } from "./settings.ts";
+import { PLUGIN_SETTINGS_PATH, legacyProviderKeys, projectLockPath, readPluginSettingsMap, resolveSettings, type ResolvedSettings } from "./settings.ts";
 import { discoverAgentPins } from "./agent-pins.ts";
 import { registerProject } from "./project-registry.ts";
 import { agentDir, acquireLock, appendHistory, loadState, releaseLock, saveState } from "./state.ts";
-import { agentDisablePatch, buildChains, chainPlanFor, cheapestOrder, decide, incumbentCandidate, ladderInputs, PROBE_BUDGET, selectorFor, type Candidate, type ChainPlan, type Decision, type DecisionReason } from "./selection.ts";
+import { agentDisablePatch, buildChains, chainPlanFor, cheapestOrder, decide, incumbentCandidate, keptParts, ladderInputs, matchesCurrentPath, pathSelector, PROBE_BUDGET, selectorFor, type Candidate, type ChainPlan, type Decision, type DecisionReason } from "./selection.ts";
 
 // The decision core lives in `src/selection.ts` (spec #109) so the explorer's
 // preview and the run share one implementation; re-exported here so every
@@ -92,7 +92,7 @@ export type Deps = {
   /**
    * DI seam like `probeModel`; production defaults to the real
    * `refreshProviderCatalog` (`omp models refresh <provider>`, best-effort).
-   * The daily run refreshes each prioritized non-OpenRouter provider once per
+   * The daily run refreshes each non-OpenRouter provider once per
    * UTC day (spec #116).
    */
   refreshProviderCatalog?(provider: string): Promise<ProviderRefresh>;
@@ -102,6 +102,12 @@ export type Deps = {
    * `null` degrades to the session catalog; `[]` means the provider has no rows.
    */
   getProviderCatalog?(provider: string): Promise<CatalogEntry[] | null>;
+  /**
+   * DI seam: the set-up provider ids the daily catalog refresh walks. Production
+   * defaults to `providerIds()` (every provider in `models.yml`); tests inject a
+   * controlled list so the refresh set is hermetic.
+   */
+  providerIds?(): string[];
   /**
    * DI seam: the daily provider-catalog cache path. Production uses the
    * repo-root `cache/provider-catalog-fetched-data.json`; tests point it at a
@@ -202,8 +208,8 @@ export function resolveProjectDir(): string | null {
 }
 
 /**
- * The run's catalog: the session catalog with each prioritized non-OpenRouter
- * provider's rows replaced by the daily fresh read (spec #116).
+ * The run's catalog: the session catalog with each set-up non-OpenRouter
+ * provider's rows replaced by the daily fresh read (spec #116, #151).
  *
  * Best-effort: a failed refresh or read keeps the session rows and notes why;
  * nothing here aborts the run. The fresh rows are cached per UTC day, so a
@@ -211,13 +217,13 @@ export function resolveProjectDir(): string | null {
  * `models.yml` entry has no `discovery` block is noted with the exact snippet
  * to add (the plugin never writes `models.yml`).
  */
-async function providerMergedCatalog(prioritized: readonly string[], today: string, deps: Deps, notes: string[]): Promise<CatalogEntry[]> {
+async function providerMergedCatalog(providers: readonly string[], today: string, deps: Deps, notes: string[]): Promise<CatalogEntry[]> {
   const catalog = await deps.getCatalog();
-  if (prioritized.length === 0) return catalog;
+  if (providers.length === 0) return catalog;
   const cachePath = deps.providerCatalogCachePath ?? providerCatalogCachePath();
   const cached = readProviderCatalogCache(today, cachePath) ?? {};
   let fetched = false;
-  for (const provider of prioritized) {
+  for (const provider of providers) {
     if (!(provider in cached)) {
       const refresh = await (deps.refreshProviderCatalog ?? refreshProviderCatalog)(provider);
       const rows = await (deps.getProviderCatalog ?? getProviderCatalog)(provider);
@@ -355,12 +361,18 @@ export async function runUpdater(trigger: Trigger, deps: Deps, opts?: { force?: 
     }
 
     const notes: string[] = [];
-    // Provider priority (spec #116): each prioritized non-OpenRouter provider's
-    // catalog is refreshed once per UTC day and its fresh rows replace the
-    // session catalog's rows for that provider. Best-effort — a failed refresh
-    // or read degrades to the session catalog with a note.
-    const prioritized = [...new Set([...settings.providerPriority, ...Object.values(settings.roles).flatMap((d) => d.providerPriority ?? [])])].filter((p) => p !== "openrouter");
-    const mergedCatalog = await providerMergedCatalog(prioritized, today, deps, notes);
+    // Legacy provider-preference keys (spec #116) are replaced by
+    // `providerDiscounts`: warn on load; the next settings write strips them.
+    const legacy = legacyProviderKeys(raw);
+    if (legacy.length > 0) {
+      notes.push(`legacy provider settings ignored: ${legacy.join(", ")} — use providerDiscounts instead (stripped on the next write)`);
+    }
+    // Every provider omp has set up (not the discount keys): each non-OpenRouter
+    // provider's catalog is refreshed once per UTC day and its fresh rows
+    // replace the session catalog's rows for that provider. Best-effort — a
+    // failed refresh or read degrades to the session catalog with a note.
+    const refreshProviders = (deps.providerIds?.() ?? providerIds()).filter((p) => p !== "openrouter");
+    const mergedCatalog = await providerMergedCatalog(refreshProviders, today, deps, notes);
     const eligible = filterCatalog(mergedCatalog, tier);
     // Keyed-catalog availability: fetched once per run and shared
     // across roles. Never throws — an unavailable allowlist degrades to the
@@ -440,11 +452,19 @@ export async function runUpdater(trigger: Trigger, deps: Deps, opts?: { force?: 
     for (const [role, def] of Object.entries(settings.roles)) {
       // Locked: no ranking, no probe, no decision, no selector/chain write.
       if (lockedRoles.has(role)) continue;
-      const rankings = computeRankings(rank.models, { [role]: def });
+      // Per-path candidates (issue #153): one per (model, serving path), in the
+      // real per-path ranking's order. Each row carries its own q/value.
       const candidates: Candidate[] = [];
-      for (const ranked of rankings[role] ?? []) {
-        const catalogId = resolveProviderVariant(ranked.model.id, ranked.provider ?? "openrouter", mergedCatalog, tier);
-        if (catalogId !== null) candidates.push({ ranked, catalogId });
+      for (const p of rankPaths(def, rank.models, settings.providerDiscounts)) {
+        const catalogId = resolveProviderVariant(p.model.id, p.provider, mergedCatalog, tier);
+        if (catalogId === null) continue;
+        candidates.push({
+          ranked: { model: p.model, value: p.value, q: p.q, priceEff: p.priceEff, parts: p.parts, provider: p.provider, priceSource: p.priceSource, discount: p.discount, basePrice: p.basePrice, routeSlug: p.routeSlug },
+          catalogId,
+          path: p.path,
+          routeSlug: p.routeSlug,
+          selector: pathSelector(p, def, catalogId),
+        });
       }
       // A non-OpenRouter candidate is availability-verified by catalog
       // membership (the daily snapshot), not by a probe: the probe walk and the
@@ -467,7 +487,7 @@ export async function runUpdater(trigger: Trigger, deps: Deps, opts?: { force?: 
 
       const currentSelector = current.modelRoles[role] ?? null;
       const currentId = currentSelector === null ? null : currentRankingId(currentSelector, new Set(mergedCatalog.map((c) => c.provider)));
-      const currentIdx = currentId === null ? -1 : candidates.findIndex((c) => c.ranked.model.id === currentId);
+      const currentIdx = currentId === null || currentSelector === null ? -1 : candidates.findIndex((c) => matchesCurrentPath(c, currentSelector, currentId));
 
       // Keyed-catalog fast path: when the account's OpenRouter
       // filter is on, membership in the keyed catalog is authoritative — an
@@ -592,6 +612,7 @@ export async function runUpdater(trigger: Trigger, deps: Deps, opts?: { force?: 
         def,
         catalog: mergedCatalog,
         tier,
+        discounts: settings.providerDiscounts,
         // The run's verdict: a key-blocked OpenRouter incumbent is not kept, and
         // a probe-blocked incumbent is not kept.
         clean: (c) => {
@@ -631,14 +652,28 @@ export async function runUpdater(trigger: Trigger, deps: Deps, opts?: { force?: 
       // clean candidate drops the pin: the selector stays bare and OpenRouter
       // routes the request itself instead of 404ing on an unroutable `@<slug>`.
       // A non-OpenRouter provider IS the route: no `@<slug>`, no auto-pin.
-      const autoRoutes = (chosen.ranked.provider ?? "openrouter") === "openrouter" && autoPinApplies(def) ? rankedRoutes(chosen.ranked.model, def) : [];
+      const chosenProvider = chosen.ranked.provider ?? "openrouter";
+      const chosenRouteSlug = chosen.routeSlug;
+      // A kept decision preserves the incumbent's current selector: no route
+      // probe, no rewrite to a different path (issue #153).
+      const kept = (reason === "kept-eligible" || reason === "kept-margin") && currentSelector !== null && currentId !== null && matchesCurrentPath(chosen, currentSelector, currentId);
+      // The per-path primary is a specific OpenRouter route: probe it (and the
+      // other gate-passing routes as fallbacks) regardless of the soft
+      // `preferOwnProvider` write policy. A manual `providerPin` is a hard gate
+      // and is never probed.
+      const autoRoutes = !kept && chosenProvider === "openrouter" && autoPinApplies(def) ? rankedRoutes(chosen.ranked.model, def) : [];
       // No gate-passing route means nothing to pin and nothing to drop: the bare
       // selector is default routing, not a dropped pin.
       const hasAutoRoutes = autoRoutes.length > 0;
       const routeBlockedSlugs: string[] = [];
       let autoSlug: string | undefined;
       let routeProbesSpent = 0;
-      for (const r of autoRoutes) {
+      // Probe the chosen path's route first, then the other gate-passing routes.
+      const orderedRoutes =
+        chosenRouteSlug !== null
+          ? [...autoRoutes.filter((r) => r.providerSlug === chosenRouteSlug), ...autoRoutes.filter((r) => r.providerSlug !== chosenRouteSlug)]
+          : autoRoutes;
+      for (const r of orderedRoutes) {
         const key = `${chosen.catalogId}@${r.providerSlug}`;
         let verdict = routeVerdicts.get(key);
         if (verdict === undefined) {
@@ -656,7 +691,21 @@ export async function runUpdater(trigger: Trigger, deps: Deps, opts?: { force?: 
         autoSlug = r.providerSlug;
         break;
       }
-      const parts = selectorFor({ chosen, def, rowById, autoPin: hasAutoRoutes, autoSlug });
+      // The per-path selector is the chosen path's own selector. An OpenRouter
+      // path whose route probe blocked it falls back to the auto-pin's next
+      // clean route (or a bare selector when none is clean).
+      const parts =
+        kept && currentSelector !== null
+          ? keptParts(currentSelector, def, chosen, rowById)
+          : chosen.selector !== undefined && (chosenProvider !== "openrouter" || autoSlug === chosenRouteSlug)
+            ? (() => {
+                const levels = chosenProvider === "openrouter" ? chosen.ranked.model.thinkingLevels : chosen.ranked.model.providerOffers?.[chosenProvider]?.thinking;
+                const level = def.thinking === undefined ? undefined : effectiveThinkingLevel(def.thinking, levels, chosen.ranked.model.thinking);
+                const suffix = level === undefined ? "" : `:${level}`;
+                const key = suffix !== "" && chosen.selector.endsWith(suffix) ? chosen.selector.slice(0, -suffix.length) : chosen.selector;
+                return { selector: chosen.selector, key, pin: "", suffix: def.thinking, pinnedSlug: chosenRouteSlug ?? undefined, autoPin: false };
+              })()
+            : selectorFor({ chosen, def, rowById, autoPin: hasAutoRoutes, autoSlug });
       decisions.push({
         role,
         from: currentSelector,
@@ -682,7 +731,7 @@ export async function runUpdater(trigger: Trigger, deps: Deps, opts?: { force?: 
       // matches the active model id, never a level) plus the candidate list the
       // chain's fallback models are drawn from. Values are built after the loop,
       // once every key claim is known. The chain's fallback models come from the
-      // role's whole ranked candidate list, so a cheaper-or-equal model ranked
+      // role's whole ranked candidate list, so a path ranked
       // below the probe window can be chained. Only the candidates the probe
       // walk would never accept are dropped — key-blocked (the account's key
       // cannot use them) and probe-verdict-blocked (present in the public

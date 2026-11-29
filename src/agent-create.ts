@@ -14,7 +14,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { AGENT_NAME_RE, RESERVED_AGENT_NAMES, isReadOnlyTools, projectAgentsDir, removeAgentFile, renderAgentFile, userAgentsDir, writeAgentFile } from "./agent-file.ts";
-import { CAPABILITY_FILL, cardinalMetric, rankRole, type Model, type RoleDef, type SuffixLevel } from "./engine.ts";
+import { CAPABILITY_FILL, cardinalMetric, rankRole, type Model, type ProviderDiscounts, type RoleDef, type SuffixLevel } from "./engine.ts";
 import { FEATURES, featureById } from "./features.ts";
 import { metricMeta } from "./explorer/explain.ts";
 import { ARCHETYPES, archetypeById, fitArchetype, type Archetype } from "./role-archetypes.ts";
@@ -1086,11 +1086,12 @@ export function differentiationWarning(
   newDef: RoleDef,
   defaultDef: RoleDef,
   models: readonly Model[],
+  discounts: ProviderDiscounts = {},
 ): string | null {
   if (models.length === 0) return null;
   const pool = models as Model[];
-  const next = rankRole(newDef, pool);
-  const base = rankRole(defaultDef, pool);
+  const next = rankRole(newDef, pool, discounts);
+  const base = rankRole(defaultDef, pool, discounts);
   if (next.length === 0 || base.length === 0) return null;
   if (next[0].model.id !== base[0].model.id) return null;
   return `the new role's leader (${next[0].model.id}) is also the default role's leader — the role adds nothing; raise its distinctive metric or drop it`;

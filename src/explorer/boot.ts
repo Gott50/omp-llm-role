@@ -23,7 +23,7 @@ import { DEFAULT_ROLES, PLUGIN_SETTINGS_PATH } from "../settings.ts";
 import { agentDir, loadState } from "../state.ts";
 import { readUsageRows, type TokenProfile } from "../usage-ledger.ts";
 import type { PoolInputs } from "./pool.ts";
-import { poolProviderPriority, readScopeConfig, readScopeRoles, resolveScope, resolveScopes, scopeDir, type Scope, type ScopeInputs } from "./scopes.ts";
+import { readScopeConfig, readScopeRoles, resolveScope, resolveScopes, scopeDir, type Scope, type ScopeInputs } from "./scopes.ts";
 import { createExplorerServer } from "./server.ts";
 
 /** Preferred loopback port; a busy port falls back to an OS-assigned one. */
@@ -75,7 +75,7 @@ export type ExplorerBootOpts = {
   /**
    * The daily provider-catalog cache the run wrote (default:
    * `providerCatalogCachePath()`). The explorer merges its fresh rows for the
-   * prioritized providers into the session catalog, so a model the run's daily
+   * providers into the session catalog, so a model the run's daily
    * refresh discovered is visible in the preview without a new session. A
    * missing/stale cache leaves the session catalog untouched.
    */
@@ -153,21 +153,15 @@ export async function startExplorer(opts: ExplorerBootOpts): Promise<ExplorerHan
   const listScopes = (): Scope[] => resolveScopes(scopeInputs);
 
   /** The catalog the explorer enriches and gates with: the session catalog plus
-   * the daily provider cache for every prioritized provider (the run's own
-   * merge, minus the subprocess). The prioritized set is the union across
-   * scopes, so a project's priority is covered too. A missing/stale cache
-   * leaves the session catalog untouched. */
+   * the daily provider cache for every provider it carries (the run's own
+   * merge, minus the subprocess). A missing/stale cache leaves the session
+   * catalog untouched. */
   const mergedCatalog = (): CatalogEntry[] => {
     const today = new Date().toISOString().slice(0, 10);
     const cached = readProviderCatalogCache(today, opts.providerCatalogCachePath ?? providerCatalogCachePath()) ?? {};
-    const prioritized = new Set<string>();
-    for (const scope of listScopes()) {
-      const { settings, roles } = readScopeRoles(scope, userLockPath);
-      for (const provider of poolProviderPriority(settings.resolved.providerPriority, roles)) prioritized.add(provider);
-    }
-    const fresh = new Set([...prioritized].filter((provider) => provider in cached));
+    const fresh = new Set(Object.keys(cached));
     if (fresh.size === 0) return opts.catalog;
-    return [...opts.catalog.filter((c) => !fresh.has(c.provider)), ...[...fresh].flatMap((provider) => cached[provider])];
+    return [...opts.catalog.filter((c) => !fresh.has(c.provider)), ...Object.values(cached).flat()];
   };
   let catalog = mergedCatalog();
   enrichCatalogData(rank.models, catalog);
@@ -216,19 +210,14 @@ export async function startExplorer(opts: ExplorerBootOpts): Promise<ExplorerHan
         }
       }
     },
-    // The scope's provider priority (spec #116) rides with the pool inputs, so
-    // the as-written pool keeps a provider-only model and the keyed prune stays
-    // OpenRouter-only. The list is the union of the global and every role's
-    // per-role override — a model only a role's priority offers must stay in the
-    // pool. Re-read per call, like the whitelist.
-    getPoolInputs: (scope): PoolInputs => {
-      const { settings, roles } = readScopeRoles(scope, userLockPath);
+    // The as-written pool keeps a provider-only model (any provider offer) and
+    // the keyed prune stays OpenRouter-only.
+    getPoolInputs: (): PoolInputs => {
       return {
         catalog,
         tier,
         allowed,
         availability,
-        providerPriority: poolProviderPriority(settings.resolved.providerPriority, roles),
       };
     },
     // The scope's `config.yml` — the file an unmerged Export writes the per-path

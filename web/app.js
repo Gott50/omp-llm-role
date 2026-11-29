@@ -198,7 +198,7 @@ function resolvedFromFlat(flat) {
       if (node[parts[i]] === null || typeof node[parts[i]] !== "object") node[parts[i]] = {};
       node = node[parts[i]];
     }
-    node[parts[parts.length - 1]] = key === "providerPriority" ? providerList(value) : value;
+    node[parts[parts.length - 1]] = value;
   }
   return out;
 }
@@ -207,64 +207,26 @@ function fmtDefault(value) {
   if (value === undefined || value === null) return "—";
   if (typeof value === "boolean") return value ? "true" : "false";
   if (Array.isArray(value)) return value.length === 0 ? "—" : value.join(", ");
+  if (typeof value === "object") return JSON.stringify(value);
   return String(value);
 }
 
-/** Coerce a `providerPriority` value to a provider-id list: the lock file's flat
- * form is a comma-separated string, the resolved form an array. Mirrors the
- * server's `coerceProviderPriority` so the panel and the run agree. */
-function providerList(value) {
-  if (Array.isArray(value)) return value.filter((v) => typeof v === "string");
-  if (typeof value === "string") return value.split(",").map((s) => s.trim()).filter((s) => s.length > 0);
-  return [];
+/** The edited global provider discounts: the working copy's record, else the
+ * shipped default `{}`. A non-record falls back to the default. */
+function effectiveGlobalDiscounts() {
+  const value = "providerDiscounts" in state.settingsEdited ? state.settingsEdited.providerDiscounts : defaultOf("providerDiscounts");
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return {};
+  return { ...value };
 }
 
-/** The edited global provider priority: the working copy's key, else the shipped
- * default. `setGlobal` deletes a cleared key, so an absent key is the default,
- * not the committed value. */
-function effectiveGlobalPriority() {
-  return providerList("providerPriority" in state.settingsEdited ? state.settingsEdited.providerPriority : defaultOf("providerPriority"));
-}
-
-/** The edited global provider bonus: the working copy's key, else the shipped
- * default. A non-number (a half-typed field) falls back to the default. */
-function effectiveGlobalBonus() {
-  const value = "providerBonus" in state.settingsEdited ? state.settingsEdited.providerBonus : defaultOf("providerBonus");
-  return typeof value === "number" && Number.isFinite(value) ? value : defaultOf("providerBonus");
-}
-
-/** The universe def is filled with the shipped provider defaults (spec #116), so
- * an inherit-equal value would look authored to the server. Strip it, so the
- * preview's `resolveSettings` fills the global and the editor's badge is honest.
- *
- * Authorship is read from the RESOLVED def (`state.resolvedRoles[name]`), not the
- * filled universe def: a role inherits when its resolved value equals the global
- * (a role that authors the same value is indistinguishable and harmless). A
- * disabled role has no resolved def, so the shipped-default fill is the signal. */
-function stripInheritedProviderKeys(def, name) {
-  const resolved = state.resolvedRoles?.[name];
-  const globalPriority = providerList(state.settingsResolved?.providerPriority);
-  const globalBonus = state.settingsResolved?.providerBonus;
-  if (resolved) {
-    if (JSON.stringify(providerList(resolved.providerPriority)) === JSON.stringify(globalPriority)) delete def.providerPriority;
-    if (resolved.providerBonus === globalBonus) delete def.providerBonus;
-    return;
-  }
-  if (Array.isArray(def.providerPriority) && def.providerPriority.length === 0) delete def.providerPriority;
-  if (def.providerBonus !== undefined && def.providerBonus === state.settingsDefaults?.providerBonus) delete def.providerBonus;
-}
-
-/** The def the rank/explain endpoints need: the AUTHORED def with the provider
- * keys resolved from the edited global. Those endpoints treat the posted def as
- * authored and do not merge the global, so an absent key must be filled here or
- * the global priority would be inert. After the bootstrap strip, a present key
- * is authored (an authored `[]` is a real opt-out), so only an absent key
- * inherits. */
-function resolvedDefForRank(def) {
-  const out = { ...def };
-  if (!("providerPriority" in def)) out.providerPriority = effectiveGlobalPriority();
-  if (!("providerBonus" in def)) out.providerBonus = effectiveGlobalBonus();
-  return out;
+/** Set (or clear) the global provider discounts. An empty record deletes the
+ * key, so Export never writes a redundant `{}`. Invalid in-progress values are
+ * kept so the panel's validation can render them; the server drops them from
+ * the ranking and rejects them on Export. */
+function setDiscounts(next) {
+  const entries = Object.entries(next);
+  if (entries.length === 0) delete state.settingsEdited.providerDiscounts;
+  else state.settingsEdited.providerDiscounts = Object.fromEntries(entries);
 }
 
 /** Set (or clear) one global key on the working copy. A value equal to the
@@ -283,14 +245,15 @@ function settingsDirty() {
 /** The server's own validation, mirrored so the panel can show the error as you
  * type. Returns null for a valid value (or a key with no range). */
 function validateGlobal(key, value) {
-  // The provider priority is a list, not a number: mirror the server's
-  // `coerceProviderPriority` + per-entry check (non-empty, no `@`/`:`).
-  if (key === "providerPriority") {
-    const list = Array.isArray(value) ? value : typeof value === "string" ? providerList(value) : null;
-    if (list === null) return key + ": must be a comma-separated string or an array of provider ids, got " + JSON.stringify(value);
-    for (const id of list) {
-      if (typeof id !== "string" || id.length === 0 || id.includes("@") || id.includes(":")) {
-        return key + ": provider id " + JSON.stringify(id) + " must be a non-empty string without \"@\" or \":\"";
+  // The provider discounts are a record, not a number: mirror the server's
+  // `validateProviderDiscounts` (each value a finite number in [0, 1]).
+  if (key === "providerDiscounts") {
+    if (value === null || typeof value !== "object" || Array.isArray(value)) {
+      return key + ": must be an object of provider id → fraction in [0, 1]";
+    }
+    for (const [provider, v] of Object.entries(value)) {
+      if (typeof v !== "number" || !Number.isFinite(v) || v < 0 || v > 1) {
+        return "providerDiscounts." + provider + ": must be a number in [0, 1], got " + JSON.stringify(v);
       }
     }
     return null;
@@ -344,17 +307,17 @@ const TIPS = {
   availability: "Whether your OpenRouter key can run each model, from the keyed catalog. Enable OpenRouter → Settings → \"Filter the model catalog for API keys\" so the keyed catalog is a per-model allowlist; otherwise every mark reads unknown.",
   key: "Key usability: usable = your OpenRouter key can run this model (in the keyed catalog); blocked = the public catalog has it but your key cannot; unknown = the keyed catalog is inactive or the model is in neither catalog.",
   hideBlocked: "Drop rows your OpenRouter key cannot run (key = blocked). Applied after the text filter and the top-n slice.",
-  mergeProviders: "Merge providers: on = one row per model (the effective provider, the blended OpenRouter price, the model-level q — today's view). Off = the same model order and rank, each model expanded into its serving paths as sub-rows (each OpenRouter route slug and each prioritized provider offer); the path rows carry the model's merged q and value and differ only in price, throughput and provider. Duplicate model names are allowed and the path is shown under the name. Session-only; Preview and Export follow it.",
+  mergeProviders: "Merge providers: on = one row per model (the model's best path by value, carrying that path's provider, price, q and value). Off = one row per (model, serving path), ranked 1..N by the path's own value, each with its own q and value. Duplicate model names are allowed and the path is shown under the name. Session-only view switch; Preview and Export always use the per-path ranking.",
   lock: "Plugin settings lock file that Export writes to (the active scope's lock file).",
   scope: "Role-config source: the user-level scope, or a project where /project-roles was used. Switching re-reads that scope's roles and universe from disk and points Export at its lock file. A project whose lock file is gone is unavailable.",
   pool: "Ranked pool. raw = the full cached dataset (account-agnostic), key-blocked models included with their key verdicts. as-written = the pool the updater ranks on: the catalog/tier gate, the allowed-providers whitelist prune, and the keyed-catalog prune — key-blocked models are dropped here, so switch to raw to see them and their verdicts. It is not the written selector: hysteresis can keep a different model than this pool's leader, and Export always writes the authored role. Best-effort: a failed whitelist fetch degrades to the raw pool.",
   refresh: "Refetch llm-stats and OpenRouter data (hits the network).",
-  rank: "Rank among this role's eligible models, by value, descending.",
+  rank: "Rank among this role's eligible paths (unmerged) or models (merged), by value, descending.",
   delta: "Rank change against the role's saved (effective) definition: + means this definition ranks the model higher than the plugin does today.",
   frontier: "Pareto frontier on (effective price, q): no other model is both cheaper and at least as good. Price is the thinking-adjusted effective price.",
   value: "Sort key: value = q − λ·$/M on the thinking-adjusted effective price. λ is the price of one quality point, in $/M.",
   q: "Quality q = Σ (wᵢ/(1−w_price))·tᵢ over the weighted quality metrics. Price is not blended in — it is the penalty axis.",
-  pick: "The prospective pick: the model the role's selection rule would choose — in cheapest mode the cheapest candidate at or above the bar, in value mode the value leader. A pure function of the pool and the role def, not the written selector: the plugin's hysteresis can still keep a different model, and Export always writes the authored role.",
+  pick: "The prospective pick: the top path (model + path + provider) the role's selection rule would choose — in cheapest mode the cheapest path at or above the bar, in value mode the value leader. A pure function of the pool and the role def, not the written selector: the plugin's hysteresis can still keep a different path, and Export always writes the authored role.",
   bar: "The quality floor: bar = qualityFloor × the anchor's q, where the anchor is the pool's highest-q model. Candidates under the bar are excluded from the cheapest pick. The fill shows the bar as a share of the anchor's q. Absent in value mode, which has no bar.",
   excluded: "Candidates the bar excluded: their q is under the bar, so the cheapest pick never considers them. The missing metrics are the weighted non-price metrics with no value for that model — they contribute 0 to its q.",
   price: "Effective price in $/M: OpenRouter standard-route blend (3:1 in:out) scaled by the role's thinking factor when the model supports thinking; unadjusted for bare/off roles.",
@@ -389,10 +352,9 @@ const TIPS = {
   focusCrossSource: "Cross-source: the zeroeval per-entry price/context compared against the plugin's own price/context for the models carrying the metric (the median relative divergence, within a 0.5 tolerance). The speed figure is informational only (rps vs tok/s). An annotation, never a gate — it never feeds the 1/price² blend; unknown means no model joined or the payload carried none of the four fields.",
   imageFilter: "Require image input (filters.image) — the gate that shrinks the vision role's eligible set.",
   providerPin: "Hard provider pin: the OpenRouter provider slug this role's requests are routed to (a tiered slug like deepinfra/fp8 is accepted verbatim). Setting it opts the role out of the automatic best-route pin; empty = default OpenRouter routing.",
-  provider: "Effective provider: the first prioritized provider that offers the model, else openrouter. The marker names the price source — ·ref = omp's reference hydration of the model's list price (not the provider's own rate); ·proxy = the OpenRouter blend used because the provider has no own price.",
-  providerBonus: "Soft provider preference: applied in the selection comparison only — a value-unit nudge in value mode, a price-fraction discount in cheapest mode. Never folded into value or q.",
-  providerPriority: "Ordered omp provider ids the role prefers (comma-separated). Empty = inherit the global list. The first listed provider that offers a model is its effective provider.",
-  providerDerived: "derived = this value comes from the global provider setting, not from an explicit key in the role. Set the field to make it authored.",
+  provider: "Serving provider: openrouter or a non-OpenRouter provider id. The marker names the price source — ·ref = omp's reference hydration of the model's list price (not the provider's own rate); ·proxy = the OpenRouter blend used because the provider has no own price.",
+  discount: "Provider discount applied to this path's reference price (fraction off). Empty for OpenRouter and proxy paths.",
+  counts: "The role's eligible models and serving paths. The active view's count is the header's eligible count.",
   autoPin: "Automatic provider pin (candidate): this model's best route by the role's value-for-money score — the first route the updater's daily run tries. The updater probes that route with a one-token request bound to it (provider: { only: [slug] }) and skips to the next route when OpenRouter does not serve it, dropping the pin entirely (bare selector, OpenRouter's own routing) when none is routable — so the pin that gets written can be a later route, or absent.",
   features: "Opt-in capability presets (issue #40). Each flag applies the plugin's recommended settings for that capability to this role; an explicit knob value always wins. Export writes the flag, not the expanded values, so a future change to the recommendation keeps reaching the role.",
   featureState: "inherit = use the global flag (features.<id> in the lock file); on/off = a per-role override (roles.<role>.features.<id>) that beats the global in either direction.",
@@ -440,11 +402,10 @@ const GLOBAL_TIPS = {
   priceSwitchFraction: "Adopt a challenger inside the margin when it is at least this fraction cheaper (0 disables).",
   writeFallbackChains: "Write per-role fallback chains into config.yml.",
   fallbackChainDepth: "Number of fallback models per role chain.",
-  fallbackQualityFloor: "Quality floor for a cheaper-or-equal fallback: the fraction of the chosen model's quality it must retain (0 disables).",
+  fallbackQualityFloor: "Quality floor for a fallback path: the fraction of the chosen path's quality it must retain (0 disables).",
   selection: "Model selection rule: value (best value) or cheapest (the cheapest model clearing qualityFloor).",
   qualityFloor: "In cheapest mode, the fraction of the pool's highest-q model's quality a cheaper candidate must retain (0 disables; inert in value mode).",
-  providerPriority: "Ordered omp provider ids the plugin prefers, comma-separated (e.g. flocta, openrouter). Empty = no preference (today's behavior).",
-  providerBonus: "Soft provider preference (0–1): a value-unit nudge in value mode, a price-fraction discount in cheapest mode. 0 disables the pick preference.",
+  providerDiscounts: "Provider discounts: provider id → fraction off (0.9 = 90% off, price × 0.1). Applied only to a provider path priced on its own reference price; OpenRouter and proxy paths are never discounted. The maxPriceUsdPerM cap still gates the undiscounted price.",
   activateDefaultOnEmptySession: "Reapply the new default selector to an empty session's active model. No visual impact.",
   errorReporting: "File unexpected plugin errors as GitHub issues (off, ask, auto). No visual impact.",
   "tokenProfile.inputTokens": "Input tokens per task for the per-task price (used when the role has no recorded usage).",
@@ -460,7 +421,6 @@ const GLOBAL_RANGES = {
   fallbackChainDepth: { min: 0, step: 1, integer: true },
   fallbackQualityFloor: { min: 0, max: 1, step: 0.001 },
   qualityFloor: { min: 0, max: 1, step: 0.001 },
-  providerBonus: { min: 0, max: 1, step: 0.001 },
   "tokenProfile.inputTokens": { min: 0, step: 1 },
   "tokenProfile.outputTokens": { min: 0, step: 1 },
 };
@@ -598,6 +558,8 @@ function renderMeta(data) {
     el("span", { class: "sep", text: "·" }),
     el("span", { "data-tip": TIPS.models, text: data.modelCount + " models" }),
     el("span", { class: "sep", text: "·" }),
+    el("span", { id: "counts", "data-tip": TIPS.counts, text: "" }),
+    el("span", { class: "sep", text: "·" }),
     el("span", { "data-tip": TIPS.fetched, text: "fetched " + data.fetchedAt.slice(0, 10) }),
     el("span", { class: "sep", text: "·" }),
     el("span", { "data-tip": TIPS.orJoin, text: "OpenRouter " + data.orMatched + " matched / " + data.orPriced + " priced" }),
@@ -699,7 +661,7 @@ async function recompute() {
   if (!state.role) return;
   let data;
   try {
-    data = await api("/api/rank", { role: state.role, def: resolvedDefForRank(state.defs[state.role]), settings: state.settingsEdited });
+    data = await api("/api/rank", { role: state.role, def: state.defs[state.role], settings: state.settingsEdited });
   } catch (err) {
     state.errors = [err.message];
     renderErrors();
@@ -707,6 +669,8 @@ async function recompute() {
   }
   state.rows = data.rows;
   state.selection = data.selection;
+  const counts = document.getElementById("counts");
+  if (counts) counts.textContent = data.modelCount + " models · " + data.pathCount + " paths";
   state.lambda = data.lambda;
   state.derivedLambda = data.derivedLambda;
   state.errors = data.errors;
@@ -859,33 +823,22 @@ function keyBadge(key) {
  * price and the OpenRouter proxy do, because they are not the provider's rate. */
 const PRICE_SOURCE_MARK = { openrouter: "", provider: "", reference: "·ref", "openrouter-proxy": "·proxy" };
 
-/** The provider-preference term, trimmed to 3 decimals: a decayed bonus
- * (`providerBonus / (index + 1)`, e.g. 0.05/3) would otherwise print a 17-digit
- * float in a compact cell. */
-function fmtBonus(value) {
-  return Number(value.toFixed(3));
-}
-
 /** A signed value delta, trimmed to 3 decimals: `+0.012` / `−0.012`. */
 function fmtDelta(value) {
   return (value >= 0 ? "+" : "−") + Math.abs(value).toFixed(3);
 }
 
-/** The provider cell's text: the effective provider, the price-source marker,
- * the soft preference term when non-zero (spec #116), and the honest value
- * delta vs the OpenRouter blend when the effective provider is not the gateway
- * (issue #136). A zero bonus and a gateway provider render exactly as before. */
+/** The provider cell's text: the serving provider, the price-source marker, and
+ * the honest value delta vs the OpenRouter blend when the provider is not the
+ * gateway (issue #136). */
 function providerCellText(row) {
   const mark = PRICE_SOURCE_MARK[row.priceSource] || "";
-  const bonus = row.providerBonus > 0 ? " +" + fmtBonus(row.providerBonus) : "";
   const delta = row.providerDelta != null ? " Δ" + fmtDelta(row.providerDelta) : "";
-  return row.provider + mark + bonus + delta;
+  return row.provider + mark + delta;
 }
 
-/** The provider column's tooltip: the effective provider, what the price basis
- * actually is, and — when the row carries a preference — how the term applies in
- * the active selection mode. The server owns the source and the mode; the client
- * only explains them. */
+/** The provider column's tooltip: the serving provider, what the price basis
+ * actually is, and the honest value delta vs the OpenRouter blend. */
 function providerTip(row) {
   const source = row.priceSource;
   let text;
@@ -893,13 +846,6 @@ function providerTip(row) {
   else if (source === "openrouter-proxy") text = "provider " + row.provider + " — OpenRouter proxy: the provider has no own price, so the OpenRouter blend is used as a labelled proxy";
   else if (source === "provider") text = "provider " + row.provider + " — the provider's own catalog price";
   else text = "provider " + row.provider + " — OpenRouter price: the model's own standard-route blend (3:1 in:out)";
-  if (row.providerBonus > 0) {
-    const mode = state.selection?.mode;
-    const term = mode === "cheapest"
-      ? "the provider preference is a price-fraction discount on the bar-clearing order"
-      : "the provider preference is a value-unit nudge applied in the selection comparison only (never in the honest value)";
-    text += " · +" + fmtBonus(row.providerBonus) + " — " + term;
-  }
   if (row.providerDelta != null) {
     text += " · Δ" + fmtDelta(row.providerDelta) + " — the honest value delta of this provider's price basis vs the OpenRouter blend (value = q − λ·priceEff; the math is unchanged)";
   }
@@ -922,6 +868,7 @@ function renderTable() {
       el("th", { class: "num", "data-tip": TIPS.value, text: "value" }),
       el("th", { class: "num", "data-tip": TIPS.q, text: "q" }),
       el("th", { class: "num", "data-tip": TIPS.price, text: "$/M" }),
+      el("th", { class: "num", "data-tip": TIPS.discount, text: "disc" }),
       el("th", { class: "num", "data-tip": TIPS.perTask, text: "$/task" }),
       el("th", { class: "num", "data-tip": TIPS.throughput, text: "tok/s" }),
       el("th", { class: "num", "data-tip": TIPS.context, text: "ctx" }),
@@ -961,7 +908,7 @@ function renderTable() {
     const rowKey = r.path ? r.id + "\u0000" + r.path : r.id;
     const classes = ["row"];
     if (rowKey === state.selectedId) classes.push("selected");
-    if (state.selection && r.id === state.selection.pick) classes.push("pick");
+    if (state.selection && r.id === state.selection.pick && (r.path === null || r.path === state.selection.pickPath)) classes.push("pick");
     if (r.excludedByBar === true) classes.push("excluded");
     // An unmerged row carries its serving path as a sub-label under the model
     // name (duplicate model names are allowed).
@@ -981,6 +928,7 @@ function renderTable() {
         el("td", { class: "num", text: fmt(r.value, 3) }),
         el("td", { class: "num", text: fmt(r.q, 3) }),
         el("td", { class: "num", text: fmt(r.priceEff, 2) }),
+        el("td", { class: "num", text: r.discount > 0 ? "−" + Math.round(r.discount * 100) + "%" : "" }),
         el("td", { class: "num", text: fmtUsd(r.perTask) }),
         el("td", { class: "num", text: r.throughput === null ? "—" : fmt(r.throughput, 0) }),
         el("td", { class: "num", text: r.context === null ? "—" : fmtCtx(r.context) }),
@@ -1009,15 +957,15 @@ function renderSelection() {
   exBox.textContent = "";
   const sel = state.selection;
   if (!sel || sel.mode !== "cheapest" || sel.bar === null) return;
-  const rowOf = (id) => state.rows.find((r) => r.id === id) || null;
+  const rowOf = (id, path) => state.rows.find((r) => r.id === id && (r.path === null || r.path === path)) || state.rows.find((r) => r.id === id) || null;
   const anchorQ = sel.anchorQ;
   const frac = anchorQ > 0 ? Math.max(0, Math.min(1, sel.bar / anchorQ)) : 0;
   const bar = el("div", { class: "bar", "data-tip": TIPS.bar });
   const fill = el("div", { class: "fill" });
   fill.style.width = frac * 100 + "%";
   bar.append(fill);
-  const anchor = rowOf(sel.anchor);
-  const pick = rowOf(sel.pick);
+  const anchor = rowOf(sel.anchor, sel.anchorPath);
+  const pick = rowOf(sel.pick, sel.pickPath);
   barBox.append(
     el("div", { class: "sel-line" }, [
       el("span", { class: "sel-title", text: "cheapest above the bar" }),
@@ -1029,7 +977,14 @@ function renderSelection() {
     ]),
     el("div", { class: "sel-line" }, [
       el("span", { class: "muted", text: "anchor: " + (anchor ? anchor.name : sel.anchor) + " (q " + fmt(anchorQ, 3) + ")" }),
-      el("span", { class: "muted", "data-tip": TIPS.pick, text: "pick: " + (pick ? pick.name : sel.pick) + (pick ? " (q " + fmt(pick.q, 3) + ")" : "") }),
+      el("span", {
+        class: "muted",
+        "data-tip": TIPS.pick,
+        text:
+          "pick: " +
+          (pick ? pick.name + (pick.path ? " @ " + pick.path : "") + (sel.pickProvider ? " (" + sel.pickProvider + ")" : "") : sel.pick) +
+          (pick ? " (q " + fmt(pick.q, 3) + ")" : ""),
+      }),
     ]),
   );
   const excluded = state.rows.filter((r) => r.excludedByBar === true);
@@ -1079,7 +1034,7 @@ async function loadExplain(rowKey) {
   // provider.
   const path = row && row.path ? row.path : null;
   try {
-    state.explain = await api("/api/explain", { role: state.role, def: resolvedDefForRank(state.defs[state.role]), modelId, path, settings: state.settingsEdited });
+    state.explain = await api("/api/explain", { role: state.role, def: state.defs[state.role], modelId, path, settings: state.settingsEdited });
   } catch (err) {
     state.explain = { eligible: false, reasons: [err.message] };
   }
@@ -1104,10 +1059,12 @@ function renderExplain() {
   // A per-path explanation (issue #137): the clicked path's own price basis and
   // throughput source, with the model's merged q and value (the path does not
   // re-rank).
-  if (ex.path) {
+  if (ex.kind === "path") {
     panel.append(el("h2", { text: ex.model.name }));
     panel.append(el("p", { class: "sub", text: ex.model.org + " · path " + ex.path }));
     panel.append(el("p", { class: "cost", "data-tip": TIPS.provider, text: "provider: " + ex.provider + " (" + ex.priceSource + ")" }));
+    panel.append(el("p", { class: "cost", "data-tip": TIPS.price, text: "price: $" + fmt(ex.priceEff, 2) + "/M" }));
+    if (ex.discount > 0) panel.append(el("p", { class: "cost", "data-tip": TIPS.discount, text: "discount: " + Math.round(ex.discount * 100) + "% off (reference " + fmt(ex.basePrice, 2) + " → " + fmt(ex.priceEff, 2) + ")" }));
     panel.append(el("p", { class: "cost", text: "throughput: " + (ex.throughput === null ? "—" : fmt(ex.throughput, 0)) + " tok/s (" + ex.throughputSource + ")" }));
     panel.append(el("p", { class: "cost", text: "q " + fmt(ex.q, 3) + " · value " + fmt(ex.value, 3) }));
     return;
@@ -1190,7 +1147,7 @@ function renderExplain() {
   // The provider basis (spec #116): the server's own lines, never recomputed
   // here, so the panel cannot drift from the ranking.
   panel.append(el("p", { class: "cost", "data-tip": TIPS.provider, text: "provider: " + ex.providerLine }));
-  panel.append(el("p", { class: "cost", "data-tip": TIPS.providerBonus, text: "provider preference: " + ex.providerPreferenceLine }));
+  if (ex.discount > 0) panel.append(el("p", { class: "cost", "data-tip": TIPS.discount, text: "discount: " + Math.round(ex.discount * 100) + "% off (reference " + fmt(ex.basePrice, 2) + " → " + fmt(ex.cost.priceEff, 2) + ")" }));
   // The honest value delta of the provider's price basis vs the OpenRouter blend
   // (issue #136): the server owns the numbers, the client only formats them.
   if (ex.providerDelta) {
@@ -1622,59 +1579,6 @@ function endpointFilterField(def, spec) {
   return cell;
 }
 
-/** The role's authored provider priority (spec #116): a comma-separated text
- * input. Empty = inherit the global list. The bootstrap strip removes an
- * inherited key, so a PRESENT key is authored (an authored `[]` is a real
- * opt-out); a non-empty global marks an absent key derived. */
-function providerPriorityField(def) {
-  const global = effectiveGlobalPriority();
-  const authored = providerList(def.providerPriority);
-  const isAuthored = "providerPriority" in def;
-  const derived = !isAuthored && global.length > 0;
-  const cell = el("span", { class: "knob endpoint-filter" + (derived ? " derived" : "") });
-  const input = el("input", { type: "text", class: "knob-input provider-input", "data-tip": TIPS.providerPriority, value: authored.join(", "), placeholder: global.length ? global.join(", ") : "e.g. flocta, openrouter" });
-  input.addEventListener("change", () => {
-    const list = providerList(input.value);
-    if (list.length === 0) delete def.providerPriority;
-    else def.providerPriority = list;
-    renderEditor();
-    renderRoles();
-    scheduleRecompute();
-  });
-  cell.append(input);
-  cell.append(el("span", { class: "knob-name", text: "providerPriority" }));
-  const badge = derived ? "derived " + global.join(", ") : isAuthored ? "authored" : "—";
-  cell.append(el("span", { class: "knob-badge " + (derived ? "derived" : isAuthored ? "authored" : "none"), "data-tip": TIPS.providerDerived, text: badge }));
-  return cell;
-}
-
-/** The role's authored provider bonus (spec #116): a number input. Empty =
- * inherit the global. The bootstrap strip removes an inherited key, so a
- * PRESENT key is authored; a non-default global marks an absent key derived. */
-function providerBonusField(def) {
-  const shipped = state.settingsDefaults?.providerBonus;
-  const global = effectiveGlobalBonus();
-  const authored = "providerBonus" in def ? def.providerBonus : undefined;
-  const derived = authored === undefined && global !== undefined && global !== shipped;
-  const cell = el("span", { class: "knob endpoint-filter" + (derived ? " derived" : "") });
-  const input = el("input", { type: "number", min: "0", max: "1", step: "0.001", class: "knob-input", "data-tip": TIPS.providerBonus, placeholder: global === undefined ? "—" : String(global) });
-  if (authored !== undefined) input.value = String(authored);
-  input.addEventListener("input", () => {
-    if (input.value === "") delete def.providerBonus;
-    else def.providerBonus = Number(input.value);
-    scheduleRecompute();
-  });
-  input.addEventListener("change", () => {
-    renderEditor();
-    renderRoles();
-  });
-  cell.append(input);
-  cell.append(el("span", { class: "knob-name", text: "providerBonus" }));
-  const badge = derived ? "derived " + global : authored !== undefined ? "authored" : "—";
-  cell.append(el("span", { class: "knob-badge " + (derived ? "derived" : authored !== undefined ? "authored" : "none"), "data-tip": TIPS.providerDerived, text: badge }));
-  return cell;
-}
-
 /** The per-role Features panel: one tri-state control per capability (inherit /
  * on / off) writing `def.features[id]`, the recommended bundle, and the
  * individual knobs the bundle fills, each marked derived or authored. */
@@ -1871,12 +1775,6 @@ function renderEditor() {
   });
   panel.append(el("div", { class: "row-controls" }, [pin]));
 
-  panel.append(el("h3", { "data-tip": TIPS.providerPriority, text: "Provider priority" }));
-  const providerFields = el("div", { class: "endpoint-filters" });
-  providerFields.append(providerPriorityField(def));
-  providerFields.append(providerBonusField(def));
-  panel.append(providerFields);
-
   renderFeatures(panel);
 
   panel.append(el("h3", { "data-tip": TIPS.thinking, text: "Thinking level" }));
@@ -1959,6 +1857,8 @@ function globalFields() {
   const out = [];
   for (const key of Object.keys(state.settingsDefaults)) {
     if (key === "features") continue;
+    // The provider discounts are a record with their own editor below.
+    if (key === "providerDiscounts") continue;
     if (key === "tokenProfile") {
       out.push({ key: "tokenProfile.inputTokens", kind: "number", label: "tokenProfile.inputTokens", tip: GLOBAL_TIPS["tokenProfile.inputTokens"] });
       out.push({ key: "tokenProfile.outputTokens", kind: "number", label: "tokenProfile.outputTokens", tip: GLOBAL_TIPS["tokenProfile.outputTokens"] });
@@ -1970,13 +1870,6 @@ function globalFields() {
     }
     if (key === "errorReporting") {
       out.push({ key, kind: "enum", values: ["off", "ask", "auto"], label: key, tip: GLOBAL_TIPS.errorReporting, noImpact: true });
-      continue;
-    }
-    // The priority is an ARRAY in the resolved/default shapes but a flat
-    // comma-separated string in the lock file; the generic type switch would
-    // render it as a number input, so it gets its own text kind.
-    if (key === "providerPriority") {
-      out.push({ key, kind: "text", label: key, tip: GLOBAL_TIPS.providerPriority });
       continue;
     }
     const def = state.settingsDefaults[key];
@@ -2016,22 +1909,6 @@ function globalField(field) {
     input.addEventListener("change", () => {
       setGlobal(key, input.value);
       commit();
-    });
-  } else if (field.kind === "text") {
-    // A list setting (providerPriority): the resolved/default shape is an array,
-    // the lock file's flat form a comma-separated string. Show the joined list;
-    // store the raw string (the server accepts the flat form) and let a cleared
-    // field delete the key (the setGlobal default-clearing rule).
-    input = el("input", { type: "text", class: "setting-input" });
-    const value = current();
-    input.value = Array.isArray(value) ? value.join(", ") : value === undefined || value === null ? "" : String(value);
-    input.addEventListener("input", () => {
-      setGlobal(key, input.value);
-      commit();
-    });
-    input.addEventListener("change", () => {
-      renderSettings();
-      renderExportState();
     });
   } else {
     const range = GLOBAL_RANGES[key] || {};
@@ -2089,6 +1966,101 @@ function globalField(field) {
   return row;
 }
 
+/** The provider-discounts editor: one row per provider id → fraction off, with
+ * add/remove, a dirty marker and a reset. The working copy is the record the
+ * server's `providerDiscounts` setting resolves; an empty record deletes the
+ * key (the shipped default is `{}`). */
+function providerDiscountsField() {
+  const row = el("div", { class: "setting setting-discounts" });
+  const badge = el("span", { class: "setting-badge" });
+  const errText = el("span", { class: "setting-error" });
+  const reset = el("button", { class: "setting-reset", text: "reset" });
+  const list = el("div", { class: "discount-rows" });
+  const add = el("button", { class: "setting-add", text: "add provider" });
+  const commit = () => {
+    for (const sync of settingsRowSyncs) sync();
+    onGlobalEdit("providerDiscounts");
+  };
+  const rebuild = () => {
+    list.textContent = "";
+    for (const [provider, fraction] of Object.entries(effectiveGlobalDiscounts())) {
+      const r = el("div", { class: "discount-row" });
+      const id = el("input", { type: "text", class: "knob-input discount-provider", value: provider, placeholder: "provider id" });
+      const frac = el("input", { type: "number", min: "0", max: "1", step: "0.001", class: "knob-input discount-fraction", value: String(fraction) });
+      const remove = el("button", { class: "setting-reset", text: "remove" });
+      const apply = () => {
+        const next = effectiveGlobalDiscounts();
+        delete next[provider];
+        const key = id.value.trim();
+        if (key !== "") next[key] = frac.value === "" ? Number.NaN : Number(frac.value);
+        setDiscounts(next);
+        rebuild();
+        commit();
+      };
+      id.addEventListener("change", apply);
+      // Update the record on input without rebuilding the row (a rebuild would
+      // steal focus); the row is rebuilt on change, when the value is committed.
+      frac.addEventListener("input", () => {
+        const next = effectiveGlobalDiscounts();
+        next[provider] = frac.value === "" ? Number.NaN : Number(frac.value);
+        setDiscounts(next);
+        for (const sync of settingsRowSyncs) sync();
+      });
+      frac.addEventListener("change", apply);
+      remove.addEventListener("click", () => {
+        const next = effectiveGlobalDiscounts();
+        delete next[provider];
+        setDiscounts(next);
+        rebuild();
+        commit();
+      });
+      r.append(id, frac, remove);
+      list.append(r);
+    }
+  };
+  add.addEventListener("click", () => {
+    const next = effectiveGlobalDiscounts();
+    let i = 1;
+    let key = "provider";
+    while (key in next) key = "provider" + ++i;
+    next[key] = 0.9;
+    setDiscounts(next);
+    rebuild();
+    commit();
+  });
+  reset.addEventListener("click", () => {
+    delete state.settingsEdited.providerDiscounts;
+    rebuild();
+    commit();
+  });
+  const sync = () => {
+    const isAuthored = "providerDiscounts" in state.settingsEdited;
+    const pending = isAuthored ? state.settingsEdited.providerDiscounts : undefined;
+    const committed = state.settingsAuthored.providerDiscounts;
+    const dirty = JSON.stringify(pending) !== JSON.stringify(committed);
+    row.className = "setting setting-discounts" + (dirty ? " dirty" : "");
+    badge.className = "setting-badge " + (isAuthored ? "authored" : "default");
+    badge.textContent = isAuthored ? "authored" : "default";
+    badge.dataset.tip = "committed " + fmtDefault(resolvedOf("providerDiscounts")) + " · shipped default " + fmtDefault(defaultOf("providerDiscounts"));
+    reset.disabled = !isAuthored;
+    const err = settingsErrors().providerDiscounts;
+    errText.textContent = err || "";
+    errText.className = "setting-error" + (err ? " show" : "");
+  };
+  row.append(el("label", { class: "setting-name", "data-tip": GLOBAL_TIPS.providerDiscounts, text: "providerDiscounts" }));
+  row.append(list);
+  row.append(add);
+  row.append(el("span", { class: "setting-default muted", text: "default " + fmtDefault(defaultOf("providerDiscounts")) }));
+  row.append(badge);
+  reset.dataset.tip = "reset to the shipped default (delete this key)";
+  row.append(reset);
+  row.append(errText);
+  settingsRowSyncs.push(sync);
+  rebuild();
+  sync();
+  return row;
+}
+
 /** One global capability toggle, writing `features.<id>`. */
 function featureToggle(feature) {
   const key = "features." + feature.id;
@@ -2142,6 +2114,8 @@ function renderSettings() {
   const grid = el("div", { class: "settings-grid" });
   for (const field of globalFields()) grid.append(globalField(field));
   panel.append(grid);
+  panel.append(el("h3", { "data-tip": GLOBAL_TIPS.providerDiscounts, text: "Provider discounts" }));
+  panel.append(providerDiscountsField());
   panel.append(el("h3", { "data-tip": TIPS.globalFeatures, text: "Global capabilities" }));
   if (state.featureRegistry.length === 0) {
     panel.append(el("p", { class: "muted", text: "No capability registry in the payload." }));
@@ -2162,7 +2136,7 @@ function onGlobalEdit(key) {
   // A capability flag changes the per-role expansion; the provider globals
   // change the role editor's derived badges and placeholders. Rebuild it so
   // both move with the re-ranked table.
-  if (key && (key.startsWith("features.") || key === "providerPriority" || key === "providerBonus")) renderEditor();
+  if (key && (key.startsWith("features.") || key === "providerDiscounts")) renderEditor();
   scheduleRecompute();
 }
 
@@ -2331,13 +2305,6 @@ function applyBootstrap(data) {
   state.settingsResolved = settings.resolved || null;
   state.settingsDefaults = settings.defaults || null;
   state.settingsEdited = structuredClone(state.settingsAuthored);
-  // The universe def is filled with the shipped provider defaults (spec #116);
-  // strip an inherit-equal value so the preview's resolveSettings fills the
-  // global and the editor's authored/derived badge is honest.
-  for (const name of Object.keys(state.defs)) {
-    stripInheritedProviderKeys(state.defs[name], name);
-    stripInheritedProviderKeys(state.effective[name], name);
-  }
   state.preview = null;
   state.previewErrors = [];
   state.rows = [];
@@ -2391,10 +2358,9 @@ async function boot() {
     try {
       const data = await api("/api/merge", { merge: e.target.checked });
       state.mergeProviders = data.mergeProviders !== false;
+      // The toggle is view-only: only the table re-renders. Preview and Export
+      // always use the per-path ranking, so the preview does not re-run.
       await recompute();
-      // Preview and Export follow the toggle, so the preview must re-run on the
-      // new session mode (it is computed server-side from `mergeProviders`).
-      schedulePreview();
     } catch (err) {
       alert("Merge toggle failed: " + err.message);
       e.target.checked = state.mergeProviders;

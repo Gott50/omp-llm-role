@@ -8,6 +8,56 @@ Entry and version-bump policy: [`docs/dev/releasing.md`](docs/dev/releasing.md).
 
 ## [Unreleased]
 
+### Added
+
+- **Provider discounts** — a global `providerDiscounts` record (provider id →
+  fraction off, `0.9` = 90% off) replaces the price effect of provider priority.
+  It applies only to a provider path priced on its own reference price; proxy
+  and OpenRouter paths are never discounted, and `maxPriceUsdPerM` still gates
+  the undiscounted price. The explorer's Settings panel has a provider-discounts
+  editor, and the daily provider-catalog refresh now walks every provider omp
+  has set up. Legacy `providerPriority`/`providerBonus` keys load with a warning
+  and are stripped on the next settings write. (issue #151)
+
+### Changed
+
+- **Per-path scoring is the real ranking** — each (model, provider/route) pair
+  now recomputes its own `q` from its own throughput and its own `priceEff` from
+  its own price, with `value = q − λ·priceEff`; the merged view is the model's
+  best path by value. A pinned role has exactly one serving path (the pinned
+  route), and `preferOwnProvider` is now a write policy rather than a ranking
+  basis. `rankPaths`/`rankRole` accept a provider-discount map (wired to a
+  setting in #151). (issue #150)
+- **Every config path writes the per-path ranking** — Preview, Export and the
+  headless updater now build per-path candidates and write the chosen path's
+  selector and the next `fallbackChainDepth` paths (gated by
+  `fallbackQualityFloor`) as the chain. The explorer's merge-providers toggle is
+  view-only; Export always writes the per-path selectors and chains. A kept
+  decision preserves the incumbent's current selector (no forced rewrite), and
+  a pinned role keeps its pinned route. (issue #153)
+- **The explorer shows the per-path ranking and discounts** — the merged view is
+  the model's best path (carrying that path's provider, price, throughput, `q`,
+  `value`, price source and discount); the unmerged view is one row per path,
+  ranked 1..N by value with no frozen model rank. The table gains a discount
+  column, the explain panel shows the applied discount and the undiscounted
+  reference price, and the header shows `N models · M paths` with the pick/bar
+  readout naming the top path. The merge toggle is view-only. (issue #154)
+- **The CLI report is the merged best-path-per-model view** — `rankRole` returns
+  the best path per model; the report shows that path's provider, price,
+  discount, `q` and `value`, and the generated `modelRoles` block carries the
+  best path's `@<slug>` route. The report stays merged (the human summary); the
+  per-path ranking is the real ranking. (issue #155)
+
+### Removed
+
+- **`providerPriority` and `providerBonus`** — removed end to end. The per-path
+  ranking makes every provider offer a serving path, so there is no priority
+  list or bonus to configure; `providerDiscounts` is the replacement. The keys
+  are gone from the role def, the shipped defaults, the settings schema, the
+  explorer Settings panel and role editor, the CLI report, and the README;
+  `resolveSettings` no longer reads them, and the next settings write strips the
+  global, flat per-role, and nested `roles.<name>` forms. (issue #152)
+
 ## [1.9.1] - 2026-11-29
 
 ### Fixed

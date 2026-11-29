@@ -151,6 +151,39 @@ function mapLine(line: string): { indent: number; key: string } | null {
   return { indent, key };
 }
 
+/** Every provider id omp has set up in `models.yml`: the keys of the top-level
+ * `providers:` map, or the top-level keys when the file has no `providers:`
+ * block. Never throws: an absent/unreadable file yields `[]`. The daily catalog
+ * refresh uses this set (every set-up provider), not the discount keys. */
+export function providerIds(modelsYmlPath?: string): string[] {
+  let text: string;
+  try {
+    text = readFileSync(modelsYmlPath ?? join(agentDir(), "models.yml"), "utf8");
+  } catch {
+    return [];
+  }
+  const top = text.split("\n").map(mapLine);
+  const providersLine = top.findIndex((l) => l !== null && l.indent === 0 && l.key === "providers");
+  const underProviders = providersLine !== -1;
+  const out: string[] = [];
+  if (underProviders) {
+    const firstChild = top.slice(providersLine + 1).find((l) => l !== null);
+    const childIndent = firstChild?.indent;
+    if (childIndent === undefined) return [];
+    for (let i = providersLine + 1; i < top.length; i++) {
+      const line = top[i];
+      if (line === null) continue;
+      // The providers block ends at the next top-level key.
+      if (line.indent === 0) break;
+      // A provider is a direct child of `providers:` (the first indent level).
+      if (line.indent === childIndent) out.push(line.key);
+    }
+  } else {
+    for (const line of top) if (line !== null && line.indent === 0) out.push(line.key);
+  }
+  return [...new Set(out)];
+}
+
 /** Whether the provider's `models.yml` entry carries a `discovery` block. Never throws:
  * an absent/unreadable file or an unlisted provider is `"unknown"`.
  *

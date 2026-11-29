@@ -63,18 +63,13 @@ passing.
 6. **Chain pruning + the quality floor** (`chain-pruning.test.ts`,
    `chain-quality-floor.test.ts`) — plugin-written stale keys removed;
    owner-written keys preserved; `writeFallbackChains: false`; a role that left
-   the managed set is pruned; the chain prefers candidates at or below the chosen
-   price. The floor (spec #95): a cheaper rank-4 candidate that clears the floor
-   becomes the first fallback where the pricier rank 2/3 do not, even though the
-   probe walk never reaches it; a cheap primary whose cheaper-or-equal candidates
-   are all below the floor keeps the next-best-by-value models;
-   `fallbackQualityFloor: 0` admits any cheaper-or-equal candidate and `1` only an
-   exactly-equal-quality one; an equal-priced sub-floor candidate is in neither
-   bucket and is dropped; a key-blocked cheaper candidate never enters the chain;
-   the chain stops at `fallbackChainDepth` in the cheaper set's value order; the
-   manual-pin path and the auto-pin chain shape are unchanged; an out-of-range
-   floor is a settings error that writes nothing; and a `kept-margin` role's chain
-   is built from the kept model's `q` and the candidates below it, with the
+   the managed set is pruned. The per-path chain (issue #153): the primary is
+   the chosen path; the fallbacks are the next `fallbackChainDepth` paths in
+   rank order whose own `q` clears `fallbackQualityFloor × primary.q`; the same
+   model on another provider can precede a different model; a shared key stays
+   level-free; the primary path is excluded from its own chain; an out-of-range
+   floor is a settings error that writes nothing; and a `kept-margin` role's
+   chain is built from the kept path's `q` and the paths below it, with the
    selector and the decision reason unaffected.
 7. **Chain suffixes** (`chain-suffix.test.ts`) — chain values carry the target's
    own effective level, the key stays bare; an entry without thinking support
@@ -83,15 +78,9 @@ passing.
    → blocked; any other failure → usable; blocked best → next adopted; blocked
    current → replaced; a probe-`blocked` candidate never enters a chain
    (`fallback chains contain only probe-clean candidates`); verdicts cached across
-   roles; all-blocked → role untouched with a note. Spec #95 changed what the
-   chain's model set is built from: "blocked candidates beyond a kept current do
-   not count toward chain depth" was **deleted** (it encoded the removed
-   probe-window membership rule), "walk fills a kept role's chain to full depth
-   with probe-clean entries" was **renamed** to "a kept role's chain is filled to
-   full depth from the candidates below the kept model", and a new "the chain
-   reaches a cheaper candidate the walk never probes" pins that an **unprobed**
-   cheap candidate is chained while the walk still stops at
-   `1 + fallbackChainDepth` clean candidates.
+   roles; all-blocked → role untouched with a note. The chain follows the
+   per-path rank order; a kept role's chain is filled from the paths below the
+   kept path; the walk still stops at `1 + fallbackChainDepth` clean candidates.
 9. **Keyed catalog** (`keyed-catalog.test.ts`) — key-blocked candidates pruned
    from the walk; only candidates in neither catalog are probed; key-blocked
    never in a chain; no-filter/unavailable degrade to the probe walk.
@@ -210,14 +199,20 @@ passing.
     and the full one in `raw`; the bootstrap payload carries `poolMode` and
     `tokenProfile`; the explain response carries `leaderFlip`/`thinkingLevels`.
     The auto-pin indicator (spec #90): `explainModel`'s `autoPin` is the route the
-    updater's walk pins when every route probes clean, and it deliberately differs
-    from the written pin when the walk skips a blocked leader — the panel names
-    the *candidate*. The selection surface (spec #103): the rank payload's
+    updater's walk pins when the `preferOwnProvider` capability is on and every
+    route probes clean, and it deliberately differs from the written pin when the
+    walk skips a blocked leader — the panel names the *candidate*. The selection surface (spec #103): the rank payload's
     `selection` names the prospective pick and the bar (`anchor`/`anchorQ`/`floor`/
     `bar`) in `cheapest` mode, marks the value leader as `pick` with `bar: null` in
     `value` mode (the anchor stays the highest-`q` model in either mode), and a
     per-role `selection`/`qualityFloor` beats the scope's global; each row's
-    `excludedByBar` flags the candidates under the bar. The settings surface
+    `excludedByBar` flags the candidates under the bar. The per-path surface
+    (issue #154): the merged row equals the model's best path (same `q`, `value`,
+    `priceEff`, provider, price source and discount); the unmerged ranks are
+    1..N by value with no frozen model rank (`baselineRank`/`delta` null); a
+    provider discount is carried on the path row and the merged row; the rank
+    payload's `eligible` is the active view's count with `modelCount`/`pathCount`
+    always both; and the merge toggle does not change the preview payload. The settings surface
     (spec #109 — the spec's second seam, the explorer HTTP surface, driven with a
     fake `ExplorerOpts`): `readScopeRoles` returns the scope's
     authored/resolved/default global settings and the merged raw map; `scopeDir`
@@ -235,10 +230,10 @@ passing.
     `config.yml` and agents dir, and the user scope's preview harvests the
     session cwd's project agent pins and reads its `config.yml`/state from the
     agent dir (not the ledger dir); `POST /api/export` writes a global key and a
-    role key in one lock file, and — unmerged — also writes the per-path role
-    selectors and chains into the scope's `config.yml` (a merged Export leaves
-    it untouched; a chain-write failure is reported as a partial success); an
-    out-of-range `switchMargin` is refused with
+    role key in one lock file, and also writes the per-path role selectors and
+    chains into the scope's `config.yml` (a merged Export writes the same chain —
+    the toggle is view-only; a chain-write failure is reported as a partial
+    success); an out-of-range `switchMargin` is refused with
     `switchMargin: must be a number in [0, 1]` and no write; `startExplorer`
     serves the preview from the scope's lock file and `config.yml` and writes
     nothing.
@@ -426,16 +421,15 @@ passing.
     implementation. The preview's
     HTTP surface (the spec's second seam) is covered in the Explorer seam (23).
 
-39. **Provider priority** (`provider-priority.test.ts`, `provider-catalog.test.ts`,
+39. **Provider paths** (`provider-priority.test.ts`, `provider-catalog.test.ts`,
     `provider-enrichment.test.ts`, `cli-report.test.ts`, `explorer-spa.test.ts`,
-    spec #116) — the pure provider module with fixtures: an empty list is
-    byte-identical to today; a single provider, a multi-provider list, a model
-    offered by several providers (its highest-priority provider's bonus), a model
+    spec #116) — the pure provider module with fixtures: an empty list adds no
+    provider paths (OpenRouter routes only); a single provider, a multi-provider
+    list, a model offered by several providers (its best path by value), a model
     offered by none (stays in the OpenRouter pool); a provider with a known price
     (`reference`), an unknown price (the `openrouter-proxy`), and no routable row;
-    the positional bonus decay; the dated-id match; the `auto` exclusion; and the
-    provider-scoped thinking join (a provider's level never leaks into another
-    provider's selector). The catalog seams (`provider-catalog.test.ts`):
+    the dated-id match; the `auto` exclusion; and the provider-scoped thinking
+    join (a provider's level never leaks into another provider's selector). The catalog seams (`provider-catalog.test.ts`):
     `refreshProviderCatalog`/`getProviderCatalog` with an injected exec (a
     non-zero exit / unparseable payload → `null`, an empty array is a valid "no
     rows"), the daily cache (`readProviderCatalogCache` fresh only on the same
@@ -444,36 +438,43 @@ passing.
     `"static"`, an absent file/provider → `"unknown"`). The enrichment
     (`provider-enrichment.test.ts`): `enrichCatalogData` keeps
     `thinkingLevels` OpenRouter-only and attaches `providerOffers` for every
-    non-OpenRouter catalog provider; `rankRole` picks the effective provider's
+    non-OpenRouter catalog provider; `rankRole` picks the best path's provider
     list.
-    The CLI report (`cli-report.test.ts`): the suggested YAML uses the effective
-    provider's selector (`<provider>/<catalog-id>` for a non-OpenRouter provider,
-    `openrouter/<catalog-id>` for the gateway) and the module's entry guard
-    (`main()` only when run directly). The SPA (`explorer-spa.test.ts`): the
-    provider column with its price-source marker, the explain provider lines, and
+    The CLI report (`cli-report.test.ts`): the suggested YAML uses the merged
+    row's provider selector (`<provider>/<catalog-id>` for a non-OpenRouter
+    provider, `openrouter/<catalog-id>@<slug>` for the gateway route) and the
+    module's entry guard (`main()` only when run directly); the report row is
+    the model's best path (provider, price, discount, `q`, `value`). The SPA
+    (`explorer-spa.test.ts`): the provider column with its price-source marker,
+    the explain provider lines, and
     the settings/role-editor inputs. The updater's daily refresh (once per day,
     best-effort, the fresh-catalog use, the session-catalog fallback, the
     static-provider and no-rows notes) is covered by the updater seam (item 31's
     fake-deps harness). **The provider-priority agreement fixture** in
     `selection-preview.test.ts` extends the preview-vs-run agreement (item 38) to
     a provider-priority case, so the preview and the run cannot drift on the
-    effective provider, the selector or the chain.
+    provider, the selector or the chain. **The provider-discounts seam**
+    (`provider-discounts.test.ts`, issue #151) covers the 0.9 → 10% reference
+    price, the unchanged proxy path, the undiscounted `maxPriceUsdPerM` cap, and
+    the legacy warn/strip; `settings.test.ts` covers the record/JSON-string
+    validation and `provider-catalog.test.ts` covers `providerIds`.
 
-40. **Per-serving-path candidates** (`per-path.test.ts`, issues #137/#142) — the
-    unmerged view: `rankPaths` iterates the merged ranking in order and expands
-    each eligible model into its gate-passing OpenRouter routes
-    (`openrouter@<slug>`) and its non-OpenRouter provider offers, grouped under
-    the model. Every path row carries the model's merged `q` and `value` (no
-    per-path recompute, no dedup, no re-sort), so the model sequence and rank
-    numbers are identical with the toggle on and off; only the path-specific
-    price basis, throughput and provider fields differ. The merged view is
-    pinned by a golden fixture (one row per model, effective provider, blended
-    OpenRouter price, model-level `q`), so a change to the merged path fails.
-    `rankPathRows` carries `path`, `routeSlug` and the model's merged rank. The
-    explorer toggle (`POST /api/merge`, the SPA checkbox, the per-path
-    table/explain, the bounded view) and the unmerged Export's chain write (the
-    per-path selectors and chains into the scope's `config.yml`, a merged Export
-    leaving it untouched, a custom role's chain preserved, a chain-write failure
+40. **Per-path ranking** (`per-path.test.ts`, issues #137/#150) — the real
+    ranking: `rankPaths` expands each eligible model into its gate-passing
+    OpenRouter routes (`openrouter@<slug>`) and its non-OpenRouter provider
+    offers, plus one blend path when no route passes. Every path row carries its
+    own `q` (from its own throughput) and `value = q − λ·priceEff` (from its own
+    price), sorted value desc → `priceEff` asc → model id asc → path id asc with
+    no dedup. The merged view (`rankRole`) is the model's best path by value,
+    pinned by a golden fixture; a test asserts the merged row equals the best
+    path. A pinned role has exactly one path (the pinned route, no provider
+    offers); a pinned image role whose gateway row is text-only is ineligible.
+    The discount map applies only to a `reference` path and can flip the merged
+    provider. `rankPathRows` carries `path`, `routeSlug` and the path's own rank.
+    The explorer toggle (`POST /api/merge`, the SPA checkbox, the per-path
+    table/explain, the bounded view) and the Export's chain write (the per-path
+    selectors and chains into the scope's `config.yml`, a merged Export writing
+    the same chain, a custom role's chain preserved, a chain-write failure
     reported as a partial success) are covered in the Explorer seam (23) and the
     SPA seam (39). The toggle's state preservation (issue #143) is covered by a
     server test that `POST /api/merge` returns the same authored settings/roles
@@ -484,13 +485,13 @@ passing.
 
 ## Live checks
 
-- **Merge-providers toggle (issues #142/#143)** — boot the explorer
+- **Merge-providers toggle (issues #142/#143/#150)** — boot the explorer
   (`omp --mode rpc`, send `/explore-roles --no-open --port <n>`), then
   `POST /api/merge {merge:false}` and `POST /api/rank` for a role, and again with
-  `{merge:true}`: the model id sequence and every model's `rank` must be
-  identical, path rows contiguous under their model, each path row's `q`/`value`
-  equal to the model's merged values, and the `/api/merge` response's
-  `settings`/`roles` equal to `/api/bootstrap` (unsaved edits survive).
+  `{merge:true}`: the unmerged view is the per-path ranking (ranks 1..N by
+  value, each path row's `q`/`value` its own), the merged row equals the model's
+  best path, and the `/api/merge` response's `settings`/`roles` equal
+  `/api/bootstrap` (unsaved edits survive).
 - **`/refresh-roles` options (issue #140)** — `omp -p "/refresh-roles --help"`
   prints `Usage: /refresh-roles [--no-margin] [--dry-run] [--help]`; `--dry-run`
   reports `no changes … (dry run)`; `--bogus` returns `unknown flag "--bogus"`;

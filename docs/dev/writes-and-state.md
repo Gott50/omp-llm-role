@@ -186,10 +186,10 @@ the setting is ignored for that role.
 
 ## The provider-pin auto-configuration (spec #58, routability-verified by #90)
 
-When a role's **expanded** def sets `preferOwnProvider: true` (the
-`providerPinning` capability's recommended bundle) and carries **no** manual
-`providerPin`, the updater binds the role's requests to one provider route by
-writing that route's slug as the selector's `@<slug>` suffix:
+For any non-pinned OpenRouter primary, the updater binds the role's requests to
+the primary path's route by writing that route's slug as the selector's
+`@<slug>` suffix. The soft `preferOwnProvider` policy is no longer the gate —
+the per-path ranking's primary is a specific route:
 
 ```
 openrouter/<id>@<slug>:<level>
@@ -245,109 +245,73 @@ itself chooses; clearing the manual pin resumes the automatic choice.
 
 **Chain shape.** The primary's chain key is the selector minus the trailing
 `:level` — so it **includes** the pin (`openrouter/<id>@<slug>`, or the bare
-`openrouter/<id>` when the pin was dropped). Its values, in order:
+`openrouter/<id>` when the pin was dropped). The chain is the **per-path rank
+order** (issue #153): the primary is the chosen path; the fallbacks are the next
+paths in the per-path rank order (value desc → priceEff asc → model id → path
+id) whose own `q` is at least `fallbackQualityFloor × primary.q`, truncated to
+`fallbackChainDepth`. The same model on another provider can precede a different
+model. The old cheaper-or-equal bucketing is gone — price is already inside the
+per-path value ordering — and the floor is the only quality gate. The chain is
+drawn from the role's whole per-path candidate list, **not** from the probe
+window, so it can reach a path ranked below the `1 + fallbackChainDepth` window
+the walk probes. Two classes of candidate are excluded, with the same predicates
+the probe walk uses: **key-blocked** models (the account's key cannot use them)
+and models whose probe verdict is `blocked`. An **unprobed** candidate stays —
+the chain's deeper entries are never probe-verified. `after` is the per-path
+list **below the chosen path** — the value leader on a fresh pick in `value`
+mode, the bar-clearing pick on a fresh pick in `cheapest` mode, the kept current
+candidate on a kept role (`kept-eligible` / `kept-margin`) — so candidates
+ranked above the chosen are never chained. `fallbackQualityFloor` (a number in
+`[0, 1]`, default `0.9`; `0` disables the floor, `1` requires an exact quality
+match — validated, never silently clamped) is documented in the README's
+settings table. The floor gates **chain membership only**: the primary choice,
+the hysteresis decision, the ranking, the probe walk's stop condition and
+budget, the chain key, the thinking levels, the dedup and the
+prune-on-pin-change are all unchanged.
 
-1. the same model on **every** gate-passing route except the pinned route, in
-   score order (the `vfm` route score desc — see scoring.md, *Route ordering*),
-2. then, for each of the `fallbackChainDepth` fallback models, that model on
-   **every** gate-passing route, in score order.
+The chain values are the fallback paths' own selectors (their `@<slug>` is the
+path, not an auto-pin). The primary pin is the only probed route — chain entries
+are not probed (one unroutable entry is survivable, omp fails over). The gates
+are the engine's `rankedRoutes` set: non-degraded (`status === 0`), the endpoint
+capability filters (`tools` / `minContextTokens` / `minOutputTokens`), a usable
+billed price, and the `maxPriceUsdPerM` cap (thinking-adjusted). The soft
+`filters.preferredMinThroughput` floor is a **preference, not a gate** — it sorts
+below-floor routes last but never drops them. The allowed-providers whitelist is
+not a `rankedRoutes` filter: the updater prunes each model's route pool to
+allowed providers before ranking, which is what makes `rankedRoutes`
+whitelist-aware. The probe walk target is `1 + fallbackChainDepth` — it counts
+per-path candidates, not models.
 
-**Which models are chained (spec #95).** The `fallbackChainDepth` fallback
-**models** come from the role's whole **ranked candidate list** — the
-tier-eligible ranking rows, in value order — not from the probe window (which is
-`1 + fallbackChainDepth` models, the same size as the chain, so a reorder of it
-can never reach a cheaper model at rank 4 or deeper). Two classes of candidate
-are excluded, with the same predicates the probe walk uses: **key-blocked**
-models (the account's key cannot use them) and models whose probe verdict is
-`blocked`. An **unprobed** candidate stays — the chain's deeper entries are
-never probe-verified (they are not a new class: chain entries are already
-route-level unprobed, and omp fails over on an unroutable entry). `after` is
-that list **below the chosen model** — the value leader on a fresh pick in
-`value` mode, the bar-clearing pick on a fresh pick in `cheapest` mode, the kept
-current candidate on a kept role (`kept-eligible` / `kept-margin`) — so the
-`after` set and the floor both key off the model the selector actually names —
-the previous `pool.slice(chosenIdx + 1)` keyed off the same index in the
-probe-clean pool — and candidates ranked above the chosen are never chained. The
-set is then split:
-
-```
-cheaper = after where priceEff <= chosen.priceEff AND q >= chosen.q · fallbackQualityFloor
-pricier = after where priceEff > chosen.priceEff            (never floor-filtered)
-chain   = [...cheaper, ...pricier].slice(0, fallbackChainDepth)
-```
-
-so a cheaper-or-equal fallback keeps the role's quality (the floor is a fraction
-of the chosen model's **own** `q`, so it reads the same on every role's quality
-scale) and a cheap-but-weak candidate set cannot starve the chain (the pricier
-bucket always fills any remaining depth with the next-best by value). Both
-buckets keep value order, so a cheaper candidate deep in the ranking is reached
-only when fewer than `fallbackChainDepth` cheaper-or-equal candidates clear the
-floor — a bounded search, not a cheapest-first sort. A candidate priced exactly
-at the chosen model's price whose `q` is below the floor is in **neither** bucket
-and drops out. `fallbackQualityFloor` (a number in `[0, 1]`, default `0.9`; `0`
-disables the floor, `1` requires an exact quality match — validated, never
-silently clamped) is documented in the README's settings table. The floor gates
-**chain membership only**: the primary choice, the hysteresis decision, the
-ranking, the probe walk's stop condition and budget, the chain key, the route
-expansion, the thinking levels, the dedup and the prune-on-pin-change are all
-unchanged.
-
-The exclusion is **by pinned slug, not by position**: the probe can pin a route
-other than the score leader (so the leader rides as a fallback entry while the
-pinned route does not), and with a **dropped pin** (the auto-pin applied, but no
-candidate was routable) **no** route is excluded — the primary contributes every
-gate-passing route. Length = `(R_primary − 1) + Σ R_fallback`, or `R_primary + Σ
-R_fallback` with a dropped pin, where `R` is the number of distinct gate-passing
-provider slugs for that model — data-driven, not a fixed cap. Entries dedup by
-chain value, so two routes sharing a provider slug collapse to one. Every entry
-carries the same `@<slug>` suffix (and the target's own effective thinking level,
-clamped to that target's catalog row — never the primary's).
-**Chain entries are not probed** — only the primary pin is: the chain carries
-many routes and one unroutable entry is survivable (omp fails over), so probing
-it would multiply the request cost for no benefit (out of scope, spec #90). A
-model with no gate-passing route contributes nothing. The gates are the engine's
-`rankedRoutes` set: non-degraded
-(`status === 0`), the endpoint capability filters (`tools` / `minContextTokens` /
-`minOutputTokens`), a usable billed price, and the `maxPriceUsdPerM` cap
-(thinking-adjusted). The soft `filters.preferredMinThroughput` floor is a
-**preference, not a gate** — it sorts below-floor routes last but never drops
-them, so a below-floor route still appears in the chain. The allowed-providers
-whitelist is not a `rankedRoutes` filter: the updater prunes each model's route
-pool to allowed providers before ranking, which is what makes `rankedRoutes`
-whitelist-aware. The probe walk target is unchanged (`1 + fallbackChainDepth` —
-it counts models, not routes).
-
-**Outside the auto-pin.** The chosen model contributes nothing when the auto-pin
-does not apply: with a manual `providerPin` (`autoPinApplies` is false, so the
-route probe does not run either) or with the capability off, the chain carries
-**one entry per `fallbackChainDepth` fallback model** —
-`openrouter/<fallbackId>@<manualSlug>` with a manual pin, the bare
-`openrouter/<fallbackId>` with none — each with the target's own effective
-thinking level (clamped to that target's catalog row), and no route of the
-chosen model at all.
+**Outside the auto-pin.** The per-path primary is a specific OpenRouter route.
+The soft `preferOwnProvider` policy gates the written `@<slug>`: with the
+capability on (and no manual pin), the updater route-probes the chosen path and
+writes its `@<slug>`; with the capability off, the primary selector is bare
+(`openrouter/<id>[:level]`, no `@<slug>`) and no route probe is spent. The
+ranking is per-path regardless. The chain is the next `fallbackChainDepth` paths
+in rank order (see *The chain values* above). A manual `providerPin` is a hard
+gate: the selector carries the manual slug and the route probe is not consulted.
 
 **Prune on a pin change.** Because the chain key includes the pin, a pin change
 changes the key; the updater's chain prune (`state.pluginWrittenChainKeys`) drops
 the old key so a stale pinned chain does not linger.
 
-**No-ops.** The auto-pin writes nothing — and **the route probe is never
-consulted** — when: the capability is off (`preferOwnProvider` not `true`); a
-manual `providerPin` is set; the role is locked or disabled; the selector is not
-an OpenRouter selector; the model has no route data; no route passes the role's
-endpoint filters; or no candidate has a usable billed price (the last three leave
-`rankedRoutes` empty, so there is no candidate to probe, and `pinDropped` stays
-false — the pin is simply absent). The case where the model *has* candidates but
-none is routable is different: that is the **dropped pin** above — still no pin,
-but recorded (`pinDropped`). With the capability off the written config is
-byte-identical to before.
+**No-ops.** The route probe is never consulted when: a manual `providerPin` is
+set; the role is locked or disabled; the selector is not an OpenRouter selector;
+the model has no route data; no route passes the role's endpoint filters; or no
+candidate has a usable billed price (the last three leave `rankedRoutes` empty,
+so there is no candidate to probe, and `pinDropped` stays false — the pin is
+simply absent). The case where the model *has* candidates but none is routable
+is different: that is the **dropped pin** above — still no pin, but recorded
+(`pinDropped`). A kept decision preserves the incumbent's current selector and
+skips the route probe.
 
-## Provider priority: selectors, chains and settings (spec #116)
+## Provider paths: selectors, chains and settings
 
-The write path's view of the provider priority (the math is scoring.md,
-*Provider priority*; the catalog source is data-sources.md, *omp catalog —
+The write path's view of the provider paths (the math is scoring.md,
+*Provider paths*; the catalog source is data-sources.md, *omp catalog —
 provider availability*).
 
-**The non-OpenRouter selector.** A candidate whose effective provider is not
+**The non-OpenRouter selector.** A candidate whose best path's provider is not
 `openrouter` is written as
 
 ```
@@ -370,40 +334,52 @@ parameter. A provider whose wire vocabulary has no `off` (flocta rejects
 `off`, `:off` is written. OpenRouter keeps `:off` (it is the reference and
 accepts it). The same rule applies to a non-OpenRouter **chain value**
 (`<provider>/<catalog-id>` with no suffix). The thinking gate (scoring.md,
-*Provider priority*) means this case only arises for an `off` role or a
+*Provider paths*) means this case only arises for an `off` role or a
 non-thinking model — a provider that would clamp below the model's OpenRouter
 level is skipped before the selector is built.
 
-**The chain values.** The primary's cross-provider entries are the chosen model
-on its other offering providers, in priority order, excluding the chosen
-provider:
+**The chain values.** The primary is the chosen path; the fallbacks are the
+next `fallbackChainDepth` paths in the per-path rank order whose own `q` clears
+`fallbackQualityFloor × primary.q`, excluding the primary path. Each value is
+the path's own selector:
 
-- `openrouter/*[:<level>]` — omp's "keep the current model id and try it through
-  this provider" wildcard — when the model's OpenRouter catalog id equals the
-  chosen provider's catalog id;
-- the enumerated `openrouter/<catalog-id>[:<level>]` when the OpenRouter id
-  differs (no `@<slug>` — the cross-provider entry is not pinned);
-- `<provider>/<catalog-id>:<level>` for a non-OpenRouter provider, with that
+- `openrouter/<catalog-id>@<slug>[:<level>]` for an OpenRouter route;
+- `<provider>/<catalog-id>[:<level>]` for a non-OpenRouter provider, with that
   provider's own effective thinking level.
 
-The next-best candidates then follow on their **effective** providers (the
-OpenRouter auto-pin expansion is unchanged for an OpenRouter primary). The
-`openrouter/*` wildcard is a chain **value**, not a key: the pruner's key
-ownership (`state.pluginWrittenChainKeys`) is unchanged, so the wildcard is
-never pruned as a stale key and never claimed as one.
+The same model on another provider can precede a different model. A chain key
+claimed by several roles stays level-free. A kept decision preserves the
+incumbent's current selector (no route probe, no rewrite); a fresh write or a
+switch adopts the per-path selector. The pruner's key ownership
+(`state.pluginWrittenChainKeys`) is unchanged.
 
-**The settings.** `providerPriority` (global, ordered omp provider ids; default
-`[]`) and `providerBonus` (global, `[0, 1]`; default `0.05`), each overridable
-per role (`roles.<role>.providerPriority` / `roles.<role>.providerBonus`). The
-flat lock-file form of the priority is a **comma-separated string**
-(`providerPriority: "flocta, openrouter"`, the `required` precedent); the reader
-accepts an array too. `resolveSettings` fills each role's effective values from
-the global when the role does not set them (authored-wins), and the global values
-stay on the resolved settings for the explorer's Settings panel. Validation: the
-priority is an array of non-empty strings without `@` or `:` (the selector
-delimiters); the bonus is a finite number in `[0, 1]`. A malformed value is an
-error (the run aborts, no write). `mergeSettings` writes the per-role keys as
-`roles.<name>.providerPriority` (comma-joined) and `roles.<name>.providerBonus`.
+**The settings.** `providerPriority`/`providerBonus` are **legacy** (issue
+#150): the per-path ranking makes every provider offer a path, so there is no
+priority list or bonus to configure. `resolveSettings` no longer reads them;
+`mergeSettings` strips the global keys and any flat
+`roles.<name>.providerPriority`/`providerBonus` keys on the next write (see
+*Legacy provider keys* below). `providerDiscounts` (#151) is the replacement.
+
+**Provider discounts (issue #151).** `providerDiscounts` (global, default `{}`)
+is a record of provider id → fraction off (`0.9` = 90% off, price × 0.1). The
+lock file may carry it as a nested object (the explorer's editor) or as a JSON
+string (omp's `/settings` tab, whose schema row is a string); `resolveSettings`
+accepts both and validates each value as a finite number in `[0, 1]`
+(`providerDiscounts.<provider>: must be a number in [0, 1]`). The ranking applies
+it only to a provider path priced on its own `reference` price; a proxy path and
+every OpenRouter path are never discounted, and `maxPriceUsdPerM` gates the
+undiscounted price. The daily provider-catalog refresh walks every provider omp
+has set up (`providerIds()` from `models.yml`), not the discount keys.
+
+**Legacy provider keys.** `providerPriority`/`providerBonus` (global and
+per-role) are deprecated by `providerDiscounts`. A lock file carrying them loads
+with a warning on the run's notes line (`legacy provider settings ignored: … —
+use providerDiscounts instead (stripped on the next write)`); the next settings
+write (`applyGlobalSettings`, shared by Export and the preview) deletes the
+global keys and any flat `roles.<name>.providerPriority`/`providerBonus` keys,
+and `mergeRolesInto` no longer writes the per-role keys. The resolver no longer
+accepts them; a lock file carrying them loads with the warning and the next
+write removes them.
 
 **The explorer's unmerged Export (issue #137).** The explorer's Export writes
 the lock file as today; when the merge-providers toggle is off, it also writes
@@ -447,10 +423,9 @@ rule: `selection` (`"value"` default, or
 overrides the global. The rule and its math are in scoring.md, *Selection rule —
 the cheapest model above the bar*; this section is the write path's view.
 
-`"value"` mode (the default) is unchanged apart from the provider bonus: the
-challenger is the **effective-value leader** (`value + providerBonus`) and the
-hysteresis ladder is `switchMargin`-first on the effective values; with a zero
-bonus it reduces to the value leader. `"cheapest"` mode replaces the
+`"value"` mode (the default): the challenger is the **value leader** (the
+per-path ranking's top path) and the hysteresis ladder is `switchMargin`-first
+on the values. `"cheapest"` mode replaces the
 objective with the cheapest candidate at or above `qualityFloor × anchor.q`
 (anchor = the pool's highest-`q` candidate). The decision table itself lives
 there (a fact has one home); the write-path-specific facts are:

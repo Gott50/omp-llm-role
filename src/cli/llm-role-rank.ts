@@ -35,7 +35,7 @@ import { cachedSourceInfo, loadDeclaredSources } from "../benchmark-sources.ts";
 import { computeRankings, effectiveThinkingLevel, loadRankData, paretoFrontier, roleLambda, type Model, type Ranked, type RoleDef } from "../engine.ts";
 import { focusMetricsOf } from "../explorer/explain.ts";
 import { providerLevelSuffix } from "../provider-priority.ts";
-import { DEFAULT_ROLES as ROLES, DEFAULT_SETTINGS, readPluginSettingsMap, resolveSettings, type ResolvedSettings } from "../settings.ts";
+import { DEFAULT_ROLES as ROLES, readPluginSettingsMap, resolveSettings, type ResolvedSettings } from "../settings.ts";
 
 const execFileP = promisify(execFile);
 
@@ -101,7 +101,7 @@ function focusLine(metric: string, a: FocusMetricAssessment): string {
   return `focus: ${metric} — coverage ${coverage}; dispersion ${dispersion}; composition ${composition}; freshness ${freshness}; trust ${trust}; modality ${modality}; maintenance ${maintenance}; provenance ${provenance}; cross-source ${crossSource}`;
 }
 
-function formatRankings(
+export function formatRankings(
   rankings: Record<string, Ranked[]>,
   roles: Record<string, RoleDef>,
   models: Model[],
@@ -182,7 +182,10 @@ function formatRankings(
         "q",
         "model",
         "org",
+        "prov",
         "$/M",
+        "disc",
+        "base",
         "tok/s",
         "ctx",
         ...metricKeys.map((k) => `${metricAbbr(k)} ${Number(((def.weights[k] / qW) * 100).toFixed(1))}%`),
@@ -206,7 +209,10 @@ function formatRankings(
         r.q.toFixed(3),
         `${frontier.has(m.id) ? "★ " : ""}${(weightsWebsite && m.designElo == null) || (weightsWriting && m.writingBench == null) ? "~ " : ""}${m.name}`,
         m.org,
+        r.provider,
         price,
+        r.discount > 0 ? `−${Math.round(r.discount * 100)}%` : "—",
+        r.discount > 0 ? `$${r.basePrice.toFixed(2)}` : "—",
         tokS,
         ctx,
         ...metricKeys.map((k) => {
@@ -216,14 +222,14 @@ function formatRankings(
         ...(weightsWebsite ? [m.designEloAgents?.toFixed(0) ?? "—"] : []),
       ]);
     }
-    // Columns 2 (model) and 3 (org) hold text: left-align. All others: right-align.
+    // Columns 3 (model), 4 (org) and 5 (prov) hold text: left-align. All others: right-align.
     const widths = rows[0].map((_, c) => Math.max(...rows.map((row) => row[c].length)));
     const padded = rows.map((row) =>
-      row.map((v, c) => (c === 3 || c === 4 ? v.padEnd(widths[c]) : v.padStart(widths[c]))),
+      row.map((v, c) => (c === 3 || c === 4 || c === 5 ? v.padEnd(widths[c]) : v.padStart(widths[c]))),
     );
     lines.push(`| ${padded[0].join(" | ")} |`);
     lines.push(
-      `| ${widths.map((w, c) => (c === 3 || c === 4 ? "-".repeat(w) : `${"-".repeat(w - 1)}:`)).join(" | ")} |`,
+      `| ${widths.map((w, c) => (c === 3 || c === 4 || c === 5 ? "-".repeat(w) : `${"-".repeat(w - 1)}:`)).join(" | ")} |`,
     );
     for (let ri = 1; ri < padded.length; ri++) lines.push(`| ${padded[ri].join(" | ")} |`);
     // A role's focus metrics (the benchmarks it was ranked on) carry the same
@@ -240,7 +246,7 @@ function formatRankings(
  * through the same catalog/variant resolution the plugin uses (tier "billed"),
  * emitted as the effective provider's selector (issue #116):
  * `openrouter/<catalogId>` for the gateway, `<provider>/<catalogId>` for a
- * prioritized non-OpenRouter provider. The walk mirrors the plugin's candidate
+ * non-OpenRouter provider. The walk mirrors the plugin's candidate
  * building — a model with no routable catalog row is skipped and the next
  * ranked model is tried — so the block matches what the plugin would write; the
  * ranking table above stays the honest raw ranking. The thinking suffix follows
@@ -251,7 +257,7 @@ function formatRankings(
 export function formatModelRolesYaml(rankings: Record<string, Ranked[]>, roles: Record<string, RoleDef>, catalog: CatalogEntry[]): string {
   const lines: string[] = [
     "# Suggested settings.modelRoles (best-fit #1 per role, resolved via the omp catalog).",
-    "# Selectors are <provider>/<id> (openrouter unless a provider priority is set); the omp-llm-role plugin writes this block daily.",
+    "# Selectors are <provider>/<id> (openrouter/<id>@<slug> for a route, <provider>/<id> for a provider offer); the omp-llm-role plugin writes this block daily.",
     "modelRoles:",
   ];
   for (const role of Object.keys(roles)) {
@@ -278,7 +284,9 @@ export function formatModelRolesYaml(rankings: Record<string, Ranked[]>, roles: 
       if (catalogId === null) continue;
       const row = catalog.find((c) => c.provider === "openrouter" && c.id === catalogId);
       const level = suffix === undefined ? undefined : effectiveThinkingLevel(suffix, row?.thinking, r.model.thinking);
-      line = `  ${role}: "openrouter/${catalogId}${level === undefined ? "" : `:${level}`}"`;
+      // The best path's route slug is the real per-path selector (issue #155).
+      const pin = r.routeSlug !== null ? `@${r.routeSlug}` : "";
+      line = `  ${role}: "openrouter/${catalogId}${pin}${level === undefined ? "" : `:${level}`}"`;
       break;
     }
     lines.push(line ?? `  ${role}: # no catalog match for ${ranked[0].model.id}`);
@@ -288,32 +296,12 @@ export function formatModelRolesYaml(rankings: Record<string, Ranked[]>, roles: 
 
 /**
  * The roles the report ranks: the shipped defaults (the `--all` filter keeps
- * every role, otherwise the enabled ones), with ONLY the provider keys overlaid
- * from the resolved plugin settings. The role set and every other knob stay the
- * shipped defaults — the committed report is a shipped artifact, so a machine's
- * tuned defs (`cacheHitRate`, price caps, endpoint filters) must never leak into
- * it. `settings.roles[name]` is the resolved def, so its provider keys are the
- * authored value or the global fill; a role absent from it (e.g. `designer`
- * when the lock does not enable it) takes the global.
+ * every role, otherwise the enabled ones). The committed report is a shipped
+ * artifact, so a machine's tuned defs (`cacheHitRate`, price caps, endpoint
+ * filters) must never leak into it.
  */
-export function reportRoles(settings: ResolvedSettings | undefined, all: boolean): Record<string, RoleDef> {
-  const globalPriority = settings?.providerPriority ?? [];
-  const globalBonus = settings?.providerBonus ?? DEFAULT_SETTINGS.providerBonus;
-  return Object.fromEntries(
-    Object.entries(ROLES)
-      .filter(([, d]) => all || d.enabled !== false)
-      .map(([name, def]) => {
-        const authored = settings?.roles?.[name];
-        return [
-          name,
-          {
-            ...def,
-            providerPriority: authored?.providerPriority ?? globalPriority,
-            providerBonus: authored?.providerBonus ?? globalBonus,
-          },
-        ];
-      }),
-  );
+export function reportRoles(_settings: ResolvedSettings | undefined, all: boolean): Record<string, RoleDef> {
+  return Object.fromEntries(Object.entries(ROLES).filter(([, d]) => all || d.enabled !== false));
 }
 
 // ---------------------------------------------------------------------------
@@ -344,8 +332,8 @@ async function main(): Promise<number> {
   // Shipped defaults rank the omp built-in roles only; `--all` adds opt-in roles
   // (designer) — which also pulls in their exclusive sources (Design Arena).
   // The plugin settings (the lock file's `omp-llm-role` map) supply ONLY the
-  // provider priority/bonus, so the report's suggested selectors match the
-  // plugin's run. The role set and every other knob stay the shipped defaults:
+  // provider discounts, so the report's suggested selectors match the plugin's
+  // run. The role set and every other knob stay the shipped defaults:
   // the committed report is a shipped artifact, so a machine's tuned defs
   // (cacheHitRate, price caps, endpoint filters) must never leak into it. No
   // lock entry keeps today's behavior exactly: the shipped defaults and an
@@ -375,7 +363,7 @@ async function main(): Promise<number> {
   }
   enrichCatalogData(models, catalog);
 
-  const rankings = computeRankings(models, roles);
+  const rankings = computeRankings(models, roles, resolved?.settings.providerDiscounts ?? {});
 
   let report: string;
   if (asJson) {
@@ -400,6 +388,11 @@ async function main(): Promise<number> {
               paretoFrontier: frontier.has(r.model.id),
               priceBlendedUsdPerM: r.model.price,
               priceEffUsdPerM: r.priceEff,
+              provider: r.provider,
+              priceSource: r.priceSource,
+              discount: r.discount,
+              basePriceUsdPerM: r.basePrice,
+              routeSlug: r.routeSlug,
               throughputTokS: r.model.throughput,
               contextTokens: r.model.context,
             })),

@@ -100,8 +100,8 @@ Endpoints:
 | `POST /api/scope` | `{scope}` | switch the active scope, then the bootstrap payload (404 unknown id, 409 non-present) |
 | `POST /api/pool` | `{mode}` | switch the ranked pool (`"raw"` \| `"as-written"`), then the bootstrap payload (400 on any other mode) |
 | `POST /api/merge` | `{merge}` | switch the merge-providers toggle (`true` = one row per model, `false` = one row per serving path), then the bootstrap payload (400 on a non-boolean) |
-| `POST /api/rank` | `{role, def, settings?}` | `{eligible, lambda, derivedLambda, selection, rows, errors}` — each row carries the display-only `perTask`, the `excludedByBar` flag, and the provider fields (`provider`, `priceSource`, `providerBonus`, `providerDelta`) |
-| `POST /api/explain` | `{role, def, modelId, settings?}` | `explainModel(...)` spread + `leaderFlip` + `thinkingLevels` + `errors` — the explanation carries `provider`, `priceSource`, `providerBonus`, `providerLine`, `providerPreferenceLine`, `providerDelta` and `providerSkips` |
+| `POST /api/rank` | `{role, def, settings?}` | `{eligible, modelCount, pathCount, lambda, derivedLambda, selection, rows, errors}` — `eligible` is the active view's count (models merged, paths unmerged); each row carries the display-only `perTask`, the `excludedByBar` flag, the provider fields (`provider`, `priceSource`, `providerDelta`), and the applied `discount`/`basePrice` |
+| `POST /api/explain` | `{role, def, modelId, settings?}` | `explainModel(...)` spread + `leaderFlip` + `thinkingLevels` + `errors` — the explanation carries `kind` (`"model"`), `path` (the best path), `discount`, `basePrice`, `provider`, `priceSource`, `providerLine`, `providerDelta` and `providerSkips` |
 | `POST /api/preview` | `{settings?, roles}` | `{preview, errors}` — the `SelectionPreview` the updater would write (read-only, probe-optimistic) |
 | `POST /api/export` | `{roles, settings?}` | `{ok:true, backupPath, roles, lockPath}` or `{ok:false, errors}` |
 | `POST /api/refresh` | — | `await opts.refresh()` (re-ranks and re-derives the availability overlay) then the bootstrap payload |
@@ -121,17 +121,11 @@ Endpoints:
   present (`settings[`features.${id}`] === true` for each `FEATURES` row), else
   from `state.features` — so an edited-but-unexported flag re-ranks the table.
 
-- **Provider priority (spec #116).** Each rank row carries the model's effective
-  `provider`, its `priceSource` (`openrouter` / `reference` / `openrouter-proxy`;
-  `provider` is reserved for an exact rate) and its `providerBonus` — the bonus
-  is **never** folded into `value` or `q`, so the value column stays honest. The
-  explain view adds `providerLine` (e.g. `flocta (reference price)`) and
-  `providerPreferenceLine` (e.g. `+0.05 (selection only, not in value)`). The
-  edited global `providerPriority`/`providerBonus` **do** re-rank the table: the
-  SPA fills an unauthored def's provider keys from the edited global before
-  posting, so the table follows the Settings panel (unlike the deliberately
-  narrow `selection`/`qualityFloor` block below). The as-written pool keeps a
-  model that only a prioritized provider offers (the provider gate is the
+- **Provider paths (per-path #150).** Each rank row carries the model's best
+  path's `provider` and its `priceSource` (`openrouter` / `reference` /
+  `openrouter-proxy`; `provider` is reserved for an exact rate). The explain
+  view adds `providerLine` (e.g. `flocta (reference price)`). The as-written
+  pool keeps a model that only a provider offers (the provider gate is the
   catalog membership, not the OpenRouter tier gate).
 - **The provider price delta (issue #136).** The honest `value = q − λ·priceEff`
   is unchanged; the explorer only **explains** the rank the provider basis
@@ -143,41 +137,39 @@ Endpoints:
   `provider delta: flocta reference 0.525 vs OpenRouter 0.225 → value −0.012`.
   Both are `null` when the effective provider is `openrouter` or either price is
   missing, so the gateway rows are byte-identical to before.
-- **The merge-providers toggle (issue #137, frozen by #142).** A session-only
-  checkbox beside `hide key-blocked` (default on = today's one-row-per-model
-  view; no lock-file setting). The server holds it as session state (like the
-  pool mode) and `POST /api/merge` switches it. Unchecked, `POST /api/rank`
-  returns `rankPathRows` — the **same model order and rank numbers** as the
-  merged view, with each model expanded into its serving paths as sub-rows under
-  it: each gate-passing OpenRouter route slug (`openrouter@<slug>`) and each
-  non-OpenRouter provider offer in the role's narrowed order. Every path row
-  carries the model's merged `rank`, `delta`, `q` and `value`; only the
-  path-specific fields differ (`path`, `routeSlug`, `provider`, `priceEff`,
-  `throughput`, `priceSource`, `providerBonus`, `providerDelta`). There is **no
-  dedup and no re-sort by per-path value** — unchecking the toggle never changes
-  a model's rank. The SPA shows the path as a sub-label under the model name
+- **The merge-providers toggle (issue #137, per-path by #150).** A session-only
+  checkbox beside `hide key-blocked` (default on = one-row-per-model view; no
+  lock-file setting). The server holds it as session state (like the pool mode)
+  and `POST /api/merge` switches it. Unchecked, `POST /api/rank` returns
+  `rankPathRows` — the **real per-path ranking**: one row per serving path, in
+  value order (value desc → `priceEff` asc → model id → path id), rank 1..N.
+  Each gate-passing OpenRouter route slug (`openrouter@<slug>`) and each
+  non-OpenRouter provider offer in the role's narrowed order is its own row.
+  Every path row carries its own `rank`, `q` and `value` (from its own
+  throughput and price); `delta` is measured against the baseline ranking. There
+  is **no dedup**. The SPA shows the path as a sub-label under the model name
   and, above ~2000 rows, keeps the first 5 paths per model with a `showing N of
-  M` note. The merged view (`rankRole`) is unchanged — one row per model,
-  effective provider, blended OpenRouter price, model-level `q`.
+  M` note. The merged view (`rankRole`) is one row per model, the model's best
+  path by value, carrying that path's provider, price, `q` and `value`.
   **The toggle is a pure view switch (issue #143):** the SPA takes only the
   returned `mergeProviders` flag and re-renders the table from the current
   state, so unsaved role defs, edited global settings, the selected role,
   filters/top-n/hide-blocked and the preview survive. Unlike the pool switch it
   does not confirm-discard.
-  **Preview and Export follow the toggle:** `POST /api/preview` passes the
-  session's `mergeProviders` to `previewSelection`, so unmerged builds per-path
-  primaries (the first path's own selector, its `@<slug>` being the path) and
-  per-path chains (the next `fallbackChainDepth` other paths as failovers, in
-  the frozen model order). `POST /api/export` writes the lock file as today, and — when
-  unmerged — also writes the per-path **role selectors and chains** into the
-  active scope's `config.yml` through the updater's own
+  **Preview and Export are always per-path (issue #153):** `POST /api/preview`
+  always builds per-path primaries (the first path's own selector, its `@<slug>`
+  being the path) and per-path chains (the next `fallbackChainDepth` paths as
+  failovers, in the per-path rank order). `POST /api/export` writes the lock
+  file as today and always writes the per-path **role selectors and chains**
+  into the active scope's `config.yml` through the updater's own
   `writePatch`/`patchConfig` path (`ExplorerOpts.getConfigPath`; the lock dir is
   `dirname(configPath)`, so a project scope locks its own dir). The role
   selectors are written because the chain key is the route-pinned selector minus
   its level (`openrouter/<id>@<slug>`) and omp looks the chain up by the role's
-  selector minus its level — chains alone would be orphaned. The response
+  selector minus its level — chains alone would be orphaned. The merge toggle is
+  view-only. The response
   carries `chains: {status}`; a chain-write conflict, lock or refusal is
-  reported as `ok: false`, never as success. Merged Export stays lock-file-only.
+  reported as `ok: false`, never as success.
   The updater then preserves a kept role's chain (writes-and-state.md,
   *Preserve, never revert*).
 - **The thinking gate (issue #135).** The explain view carries `providerSkips`,
@@ -292,10 +284,9 @@ Pure, no I/O; all ranking math is delegated to `src/engine.ts`.
   gates — `perTask` (the display-only dollars-per-task, or `null`), and
   `excludedByBar` (the `cheapest` selection's bar excludes the row; always
   `false` in `value` mode, which has no bar). Each row also carries the
-  provider-priority fields (spec #116): `provider` (the effective provider),
-  `priceSource` (`openrouter` / `provider` / `reference` / `openrouter-proxy`)
-  and `providerBonus` (the soft preference, never folded into `value`), and
-  `thinking` — the effective (clamped) level the row is priced at
+  provider fields (per-path #150): `provider` (the best path's provider) and
+  `priceSource` (`openrouter` / `provider` / `reference` / `openrouter-proxy`),
+  and `thinking` — the effective (clamped) level the row is priced at
   (`effectiveThinkingLevel`, or `off` for a non-thinking model / a bare role),
   rendered as the table's `thinking` column.
   `perTask` is `null` for a non-OpenRouter provider: its offer carries only the
@@ -338,8 +329,9 @@ Pure, no I/O; all ranking math is delegated to `src/engine.ts`.
   supplied or the model has no usable route price), `gapAbove`/`gapToTop`/`above`, `closing` (the
   per-metric raw target that would close the gap, via `inverseCardinal`, with
   unreachable/extrapolated notes), `dominators` (models both cheaper and at
-  least as good on `q`, top 3), `ownProvider` (true when the model was priced on
-  the soft best route rather than the blend), `autoPin` (the **candidate** route's
+  least as good on `q`, top 3), `ownProvider` (true when the auto-pin applies and
+  the best path is an OpenRouter route — the soft best-route basis, not the
+  blend), `autoPin` (the **candidate** route's
   provider slug — `bestRoute(model, def)?.providerSlug`, the max-`vfm`
   route (scoring.md, *Route ordering*), when the role sets
   `preferOwnProvider` and carries no manual `providerPin`, else `null` — the
@@ -350,11 +342,9 @@ Pure, no I/O; all ranking math is delegated to `src/engine.ts`.
   availability overlay `key`/`keyReason`
   (the same verdict as `rankRows`, plus the reason it reads that way). It mirrors
   `rankRole`'s capability fill so the contributions sum exactly to `q`.
-  It also mirrors `rankRole`'s **provider basis** (spec #116): the effective
-  provider (`provider`), the price basis (`priceSource`), the soft preference
-  (`providerBonus`), and the two rendered lines `providerLine` (e.g.
-  `flocta (reference price)`) and `providerPreferenceLine` (e.g.
-  `+0.05 (selection only, not in value)`). The eligibility gates read the same
+  It also mirrors `rankRole`'s **best path** (per-path #150): the provider
+  (`provider`), the price basis (`priceSource`), and the rendered line
+  `providerLine` (e.g. `flocta (reference price)`). The eligibility gates read the same
   basis `rankRole` does — the required-metric gate and the `maxPriceUsdPerM` cap
   use `basis.price`, and the price gate is `basis.price == null` (no OpenRouter
   route **and** no provider price), so a model the run ranks on a provider price
@@ -508,9 +498,10 @@ The explorer is a settings editor, not only a role editor, and it previews the
 **decision** the updater would make, not only the ranking.
 
 - **The Settings panel** renders one control per global setting (number /
-  boolean / enum / the two `tokenProfile` fields, plus a **text input** for the
-  comma-separated `providerPriority` and a **number input** for `providerBonus`)
-  plus a toggle per capability flag, each with the effective value, the shipped
+  boolean / enum / the two `tokenProfile` fields)
+  plus a **provider-discounts editor** (provider id → fraction off, add/remove
+  rows, dirty marker, reset, effective/default values) and a toggle per
+  capability flag, each with the effective value, the shipped
   default, a dirty marker and a reset. It is reachable with no role selected.
   `activateDefaultOnEmptySession` and `errorReporting` are labelled **no visual
   impact** — they change a session behaviour and a side channel, not the ranking
@@ -520,9 +511,7 @@ The explorer is a settings editor, not only a role editor, and it previews the
 - **The per-role editor** renders the five endpoint filters (`filters.tools`,
   `filters.minContextTokens`, `filters.minOutputTokens`,
   `filters.maxPriceUsdPerM`, `filters.preferredMinThroughput`) as first-class
-  fields, plus the per-role provider overrides (`providerPriority` as a
-  comma-separated text field, `providerBonus` as a number field; a value equal to
-  the global is marked **derived** and cleared on Export), and `bundleKnobs`
+  fields, and `bundleKnobs`
   **skips** the four keys a capability bundle also recommends, so one def key has
   exactly one input. `cacheHitRate` and `preferOwnProvider` stay bundle-only.
 - **The Preview panel** lists every managed role's decision (from → to, reason,
@@ -595,9 +584,12 @@ a scraped third-party site, so the DOM is built with
   and it is **not** the written selector (hysteresis can keep a different model;
   Export always writes the authored role).
 - **Settings panel**: `renderSettings()` renders one row per key of
-  `state.settingsDefaults` (excluding `features`) — `tokenProfile` as two number
+  `state.settingsDefaults` (excluding `features` and `providerDiscounts`) —
+  `tokenProfile` as two number
   fields, `selection` and `errorReporting` as enum pickers, the rest number or
-  boolean by their default's type — plus one toggle per capability flag
+  boolean by their default's type — plus the `providerDiscounts` editor (one row
+  per provider id → fraction, add/remove, dirty marker, reset) and one toggle
+  per capability flag
   (`features.<id>`). Each row shows the effective value (authored, else the
   shipped default), the shipped default, an `authored`/`default` badge, a dirty
   marker and a reset; `activateDefaultOnEmptySession` and `errorReporting` carry
@@ -639,21 +631,18 @@ a scraped third-party site, so the DOM is built with
   is unchanged (it already compares the authored def against the authored
   baseline), so a role whose only change is a flag exports just
   `roles.<name>.features.<id>`.
-- **Provider column and explain lines** (spec #116): the table gains a
-  **provider** column showing each row's effective provider with a compact
-  price-source marker (`·ref` for a reference price, `·proxy` for the
+- **Provider column, discount column and explain lines** (spec #116, #154): the
+  table gains a **provider** column showing each row's effective provider with a
+  compact price-source marker (`·ref` for a reference price, `·proxy` for the
   OpenRouter proxy; the gateway's own blend and an exact provider rate carry no
-  marker) and, when the row's `providerBonus` is non-zero, the
-  provider-preference term (`flocta·ref +0.05`, trimmed to 3 decimals). The
-  cell's tooltip explains the term per mode: in `value` mode it is a value-unit
-  nudge applied in the selection comparison only (never in the honest `value`);
-  in `cheapest` mode it is a price-fraction discount on the bar-clearing order.
-  The explain
-  panel adds the provider line and the provider-preference line
-  (`+0.05 (selection only, not in value)`). The Settings panel's
-  `providerPriority`/`providerBonus` inputs and the role editor's overrides feed
-  the same `resolvedDefForRank` path, so an edited global provider priority
-  re-ranks the table.
+  marker) and a **disc** column showing the applied provider discount (`−90%`,
+  empty for OpenRouter/proxy paths). The explain panel adds the provider line
+  and, when a discount applies, `discount: 90% off (reference 2 → 0.2)`. The
+  Settings panel's provider-discounts editor feeds the same
+  `effectiveDiscounts`/`expandFeatures` path, so an edited discount re-ranks the
+  table. The header shows
+  `N models · M paths` from the rank payload's `modelCount`/`pathCount`; the
+  pick/bar readout names the top path (`pick` + `pickPath`).
 - **Recompute**: `selectRole` → `renderRoles`/`renderEditor`/`renderExplain` +
   `recompute()`. `recompute()` → `POST /api/rank {role, def, settings:
   state.settingsEdited}` → `state.rows`, `lambda`, `derivedLambda`, `selection`,
@@ -685,10 +674,7 @@ a scraped third-party site, so the DOM is built with
   `renderExplain()` (composition table, cost line, **per-task price** line, "why
   not higher", dominators, the **Price levers** section, and the availability
   line). A **provider line** renders the explanation's `providerLine` (e.g.
-  `provider: flocta (reference price)`) and a **provider-preference line** its
-  `providerPreferenceLine` (e.g. `provider preference: +0.05 (selection only,
-  not in value)`), so the value decomposition stays honest — the bonus is never
-  folded into `value`. The cost line appends `· best route`
+  `provider: flocta (reference price)`). The cost line appends `· best route`
   when the model was priced on the soft best route (`ownProvider`), and a
   **pin line** shows the pin in force: `pin: <slug> (manual)` when the edited def
   carries a `providerPin`, else `auto pin (candidate): <slug>` from the

@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { runUpdater, type RunResult } from "../src/updater.ts";
-import { fakeDeps, makeModel, runInTempDir, setupAgentDir } from "./helpers.ts";
+import { fakeDeps, makeCatalog, makeModel, runInTempDir, setupAgentDir } from "./helpers.ts";
 
 // `RunResult.defect` marks an unexpected exception abort (a bug) and is unset on
 // every enumerated environment abort (a condition). The extension reads it to
@@ -146,9 +146,23 @@ test("a getKeyMeta failure is an enumerated abort, not a defect", async () => {
 // refresh or read degrades to the session catalog and the run still writes.
 test("a failed provider catalog refresh is not a defect", async () => {
   const dir = setupAgentDir("other: 1\n");
-  const deps = fakeDeps(MODELS, { providerPriority: "flocta" }, {
+  const flocta = {
+    provider: "flocta",
+    id: "org/model-a",
+    selector: "flocta/org/model-a",
+    name: "model-a",
+    contextWindow: 200000,
+    maxTokens: 8192,
+    reasoning: true,
+    thinking: [],
+    input: ["text"],
+    cost: null,
+  };
+  const deps = fakeDeps(MODELS, {}, {
+    getCatalog: async () => [...makeCatalog(MODELS.map((m) => m.id)), flocta],
     getProviderCatalog: async () => null,
     refreshProviderCatalog: async (provider) => ({ provider, ok: false, reason: "provider flocta not found" }),
+    providerIds: () => ["flocta"],
     providerCatalogCachePath: join(dir, "provider-catalog-cache.json"),
   });
   const result = await runInTempDir(dir, () => runUpdater("manual", deps, { force: true }));
