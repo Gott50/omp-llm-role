@@ -218,6 +218,17 @@ things that only bite someone changing or debugging the code.
   handler's `console.error` output (the `!hasUI` mirror in `notifyLines`) lands on
   stderr; `get_available_commands` confirms registration. Verified this way for
   `/create-agent` and `/explore-roles` (omp 18.4.8).
+- **An idle undici keep-alive socket keeps the CLI process alive.** After the
+  live fetches, `process._getActiveHandles()` shows a `TLSSocket` to
+  openrouter.ai (plus raw sockets) with **zero active requests**: undici's
+  global keep-alive pool holds the connection open, so the event loop never
+  drains and `node src/cli/llm-role-rank.ts --all --out …` writes the report and
+  then hangs. It reproduces with all-OK pages (no failed fetch needed), needs
+  only a handful of requests, and is openrouter.ai-specific (the same fetches to
+  example.com exit cleanly). Cancelling non-OK response bodies is necessary but
+  not sufficient; the CLI therefore exits explicitly after the write
+  (`exitAfterFlush` in `src/cli/llm-role-rank.ts`), flushing stdout/stderr first
+  so piped output is not truncated. Do not "fix" a hang by removing that exit.
 
 ## Repository plumbing
 

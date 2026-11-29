@@ -1703,7 +1703,7 @@ function writeDesignArenaCache(path: string, fetchedAt: string, categories: Reco
  * verified 200 across categories); null on non-200, a thrown fetch, or an
  * unusable payload shape. Only rows with a string modelId and a number elo are
  * kept; battles coerces to 0 when absent. */
-async function fetchDesignArenaBoard(arenaType: string, category: string): Promise<DesignArenaEntry[] | null> {
+export async function fetchDesignArenaBoard(arenaType: string, category: string): Promise<DesignArenaEntry[] | null> {
   try {
     const res = await fetch(DESIGN_ARENA_URL, {
       method: "POST",
@@ -1711,6 +1711,10 @@ async function fetchDesignArenaBoard(arenaType: string, category: string): Promi
       body: JSON.stringify({ arenaType, category }),
     });
     if (!res.ok) {
+      // Release the body: an unread, uncancelled response keeps undici's
+      // keep-alive socket busy and the process alive after the report is
+      // written (issue #139).
+      await res.body?.cancel();
       console.error(`design arena fetch failed: HTTP ${res.status} (${arenaType}/${category})`);
       return null;
     }
@@ -1830,6 +1834,33 @@ async function loadDesignArenaBoards(refresh: boolean): Promise<{ website: Desig
 }
 
 /**
+ * Fetch the llm-stats leaderboard page. A non-OK status releases the body
+ * before throwing: an unread, uncancelled response keeps undici's keep-alive
+ * socket busy and the process alive after the report is written (issue #139).
+ */
+export async function fetchLeaderboardPage(url: string): Promise<string> {
+  const res = await fetch(url, { headers: { "user-agent": UA } });
+  if (!res.ok) {
+    await res.body?.cancel();
+    throw new Error(`Fetch failed: HTTP ${res.status} for ${url}`);
+  }
+  return res.text();
+}
+
+/** The OpenRouter `find` payload, or the non-OK status. The body is cancelled on
+ * a non-OK status for the same keep-alive reason as `fetchLeaderboardPage`. */
+export type FindFetchResult = { ok: true; json: unknown } | { ok: false; status: number };
+
+export async function fetchOpenRouterFind(): Promise<FindFetchResult> {
+  const res = await fetch(OPENROUTER_FIND_URL, { headers: { "user-agent": UA } });
+  if (!res.ok) {
+    await res.body?.cancel();
+    return { ok: false, status: res.status };
+  }
+  return { ok: true, json: await res.json() };
+}
+
+/**
  * The cache -> fetch -> stale-cache chain from the original main(): a fresh
  * same-day llm-stats cache wins; otherwise the leaderboard is fetched live and
  * cached; OpenRouter enrichment reuses its own fresh cache, else fetches, else
@@ -1862,9 +1893,7 @@ export async function loadRankData(opts?: { refresh?: boolean; url?: string; rol
     source = cached.source;
     console.error(`using cache ${CACHE_PATH} (fetched ${fetchedAt})`);
   } else {
-    const res = await fetch(url, { headers: { "user-agent": UA } });
-    if (!res.ok) throw new Error(`Fetch failed: HTTP ${res.status} for ${url}`);
-    const flight = extractFlight(await res.text());
+    const flight = extractFlight(await fetchLeaderboardPage(url));
     rows = extractJsonArray(flight, `"initialData":`) as LlmStatsRow[];
     if (!Array.isArray(rows) || rows.length === 0 || !rows[0].model_id) {
       throw new Error("Could not extract leaderboard rows from page payload");
@@ -1901,11 +1930,11 @@ export async function loadRankData(opts?: { refresh?: boolean; url?: string; rol
     let cacheData: object | null = null;
     let cacheCount = 0;
     try {
-      const orRes = await fetch(OPENROUTER_FIND_URL, { headers: { "user-agent": UA } });
+      const orRes = await fetchOpenRouterFind();
       if (!orRes.ok) {
         console.error(`openrouter fetch failed: HTTP ${orRes.status}`);
       } else {
-        const parsed = parseFindData(await orRes.json());
+        const parsed = parseFindData(orRes.json);
         if (!parsed) {
           console.error("openrouter: unexpected payload shape; skipping enrichment");
         } else {
