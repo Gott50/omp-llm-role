@@ -2380,14 +2380,21 @@ async function boot() {
     state.hideBlocked = e.target.checked;
     renderTable();
   });
-  // The merge-providers toggle (issue #137): session state on the server, so the
-  // returned bootstrap payload rebuilds every panel (like the pool toggle).
+  // The merge-providers toggle (issue #137): session state on the server, but a
+  // pure view switch in the SPA. The response must not rebuild the working
+  // state (unsaved defs, edited settings, selection, filters), so only the flag
+  // is taken and the table and preview re-render from the current state.
   const mergeCb = document.getElementById("merge-providers");
   mergeCb.checked = state.mergeProviders;
   mergeCb.dataset.tip = TIPS.mergeProviders;
   mergeCb.addEventListener("change", async (e) => {
     try {
-      applyBootstrap(await api("/api/merge", { merge: e.target.checked }));
+      const data = await api("/api/merge", { merge: e.target.checked });
+      state.mergeProviders = data.mergeProviders !== false;
+      await recompute();
+      // Preview and Export follow the toggle, so the preview must re-run on the
+      // new session mode (it is computed server-side from `mergeProviders`).
+      schedulePreview();
     } catch (err) {
       alert("Merge toggle failed: " + err.message);
       e.target.checked = state.mergeProviders;

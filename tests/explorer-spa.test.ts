@@ -73,6 +73,17 @@ test("an unmerged row shows its path as a sub-label and the bounded view notes t
   assert.match(app, /modelId, path, settings: state\.settingsEdited/);
 });
 
+test("the merge toggle re-renders from state and never resets the SPA (issue #143)", () => {
+  const handler = app.match(/mergeCb\.addEventListener\("change", async \(e\) => \{[\s\S]*?\n  \}\);/);
+  assert.ok(handler, "the merge handler is present");
+  // No bootstrap reset: unsaved defs, edited settings, selection and filters stay.
+  assert.doesNotMatch(handler[0], /applyBootstrap/);
+  assert.match(handler[0], /state\.mergeProviders = data\.mergeProviders !== false/);
+  assert.match(handler[0], /await recompute\(\)/);
+  // Preview and Export follow the toggle, so the preview re-runs on the new mode.
+  assert.match(handler[0], /schedulePreview\(\)/);
+});
+
 test("the SPA reports a chain-write failure as a partial success (issue #137)", () => {
   assert.match(app, /if \(res\.backupPath\) \{/);
   assert.match(app, /"lock written \(" \+ \(res\.lockPath \|\| state\.lockPath\) \+ "\) but chain write failed"/);
