@@ -39,9 +39,25 @@ const GLOBAL_SETTING_PARENTS: readonly string[] = [
 ];
 
 /** The legacy provider-preference keys (spec #116) that `providerDiscounts`
- *  replaces. The next settings write strips them; the resolver still accepts
- *  them until #152 removes the keys end to end. */
+ *  replaces. Every settings write strips them; the resolver ignores them. */
 const LEGACY_PROVIDER_KEYS = ["providerPriority", "providerBonus"] as const;
+
+/** Delete the legacy provider-preference keys (global and per-role) from a
+ *  plugin settings map. Called on every settings write, including a role-only
+ *  write, so a daily run's write removes them. */
+export function stripLegacyProviderKeys(plugin: Record<string, unknown>): void {
+  for (const key of Object.keys(plugin)) {
+    if (LEGACY_PROVIDER_KEYS.some((legacy) => key === legacy || key.endsWith(`.${legacy}`))) delete plugin[key];
+  }
+  // The nested `roles.<name>.<key>` form `legacyProviderKeys` also detects.
+  const roles = plugin.roles;
+  if (isRecord(roles)) {
+    for (const def of Object.values(roles)) {
+      if (!isRecord(def)) continue;
+      for (const key of LEGACY_PROVIDER_KEYS) delete def[key];
+    }
+  }
+}
 
 /** Delete-then-write the global half of a plugin settings map: every global key
  *  the edited set no longer carries is removed — the flat dotted keys AND their
@@ -61,8 +77,8 @@ export function applyGlobalSettings(plugin: Record<string, unknown>, settings: R
   }
   for (const key of Object.keys(plugin)) {
     if (key.startsWith("providerDiscounts.")) delete plugin[key];
-    if (LEGACY_PROVIDER_KEYS.some((legacy) => key === legacy || key.endsWith(`.${legacy}`))) delete plugin[key];
   }
+  stripLegacyProviderKeys(plugin);
   for (const [key, value] of Object.entries(settings)) {
     if ((LEGACY_PROVIDER_KEYS as readonly string[]).includes(key)) continue;
     if (GLOBAL_SETTING_KEYS.includes(key)) plugin[key] = value;
@@ -146,6 +162,9 @@ export function mergeSettings(
   const plugin = settings["omp-llm-role"] as Record<string, unknown>;
 
   if (dirty.roles !== undefined) mergeRolesInto(plugin, dirty.roles);
+  // A role-only write also strips the legacy provider keys, so a daily run's
+  // write removes them even when no global settings are edited.
+  stripLegacyProviderKeys(plugin);
 
   if (dirty.settings !== undefined) {
     applyGlobalSettings(plugin, dirty.settings);

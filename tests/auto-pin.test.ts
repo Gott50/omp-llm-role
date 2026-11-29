@@ -738,7 +738,7 @@ function providerModels(): Model[] {
  * row. The cache path is per-test, so parallel test files never share it. */
 function providerDeps(models: Model[], dir: string, overrides: Parameters<typeof fakeDeps>[2] = {}) {
   const flocta = providerRow("flocta", "org/model-a");
-  return fakeDeps(models, onlyDefault({ providerPriority: "flocta" }), {
+  return fakeDeps(models, onlyDefault(), {
     getCatalog: async () => [...makeCatalog(models.map((m) => m.id)), flocta],
     getProviderCatalog: async () => [flocta],
     refreshProviderCatalog: async (provider) => ({ provider, ok: true }),
@@ -782,7 +782,7 @@ test("a model only in the fresh provider rows is selectable", async () => {
   const models = providerModels();
   const flocta = providerRow("flocta", "org/model-a");
   // The session catalog has no flocta row; only the fresh read does.
-  const deps = fakeDeps(models, onlyDefault({ providerPriority: "flocta" }), {
+  const deps = fakeDeps(models, onlyDefault(), {
     getCatalog: async () => makeCatalog(models.map((m) => m.id)),
     getProviderCatalog: async () => [flocta],
     refreshProviderCatalog: async (provider) => ({ provider, ok: true }),
@@ -798,7 +798,7 @@ test("a failed provider catalog read degrades to the session catalog with a note
   const dir = setupAgentDir("other: 1\n");
   const models = providerModels();
   const notified: string[] = [];
-  const deps = fakeDeps(models, onlyDefault({ providerPriority: "flocta" }), {
+  const deps = fakeDeps(models, onlyDefault(), {
     getCatalog: async () => makeCatalog(models.map((m) => m.id)),
     getProviderCatalog: async () => null,
     refreshProviderCatalog: async (provider) => ({ provider, ok: false, reason: "provider flocta not found" }),
@@ -825,7 +825,7 @@ test("a provider with no catalog rows is noted and not used", async () => {
   const dir = setupAgentDir("other: 1\n");
   const models = providerModels();
   const notified: string[] = [];
-  const deps = fakeDeps(models, onlyDefault({ providerPriority: "flocta" }), {
+  const deps = fakeDeps(models, onlyDefault(), {
     getCatalog: async () => makeCatalog(models.map((m) => m.id)),
     getProviderCatalog: async () => [],
     refreshProviderCatalog: async (provider) => ({ provider, ok: true }),
@@ -841,17 +841,19 @@ test("a provider with no catalog rows is noted and not used", async () => {
 
 test("a provider pre-seed does not mark another role's OpenRouter candidate clean", async () => {
   // The flocta row and the OpenRouter row share the catalog id `org/model-a`.
-  // The default role's flocta candidate is catalog-verified (never probed); the
-  // smol role's OpenRouter candidate is a different candidate and must still be
-  // probed — a bare verdict key would let the pre-seed mark it clean.
+  // The default role (off) pre-seeds flocta/org/model-a; the smol role (medium)
+  // gates flocta's empty-level offer, so its candidate is the OpenRouter path of
+  // the same model and must still be probed — a bare verdict key would let the
+  // pre-seed mark it clean.
   const dir = setupAgentDir("other: 1\n");
-  const models = [makeModel("model-a", 90, 1, 100), makeModel("model-b", 80, 5, 60)];
+  const models = [makeModel("model-a", 90, 1, 100, true), makeModel("model-b", 80, 5, 60)];
+  models[0].thinkingLevels = ["low", "medium", "high"];
   const flocta = providerRow("flocta", "org/model-a");
   const probed: string[] = [];
   const deps = fakeDeps(models, {
     roles: {
-      default: { providerPriority: ["flocta"] },
-      smol: { providerPriority: [] },
+      default: { thinking: "off" },
+      smol: { thinking: "medium" },
     },
   }, {
     getCatalog: async () => [...makeCatalog(models.map((m) => m.id)), flocta],
@@ -871,47 +873,36 @@ test("a provider pre-seed does not mark another role's OpenRouter candidate clea
   assert.ok(smol.to.startsWith("openrouter/org/model-b"), smol.to);
 });
 
-test("an empty provider priority list never refreshes or writes the cache", async () => {
+test("a provider offer refreshes the provider catalog and writes the cache", async () => {
   const dir = setupAgentDir("other: 1\n");
   const cachePath = join(dir, "provider-catalog-cache.json");
   let refreshes = 0;
-  const deps = fakeDeps(providerModels(), onlyDefault(), {
+  const deps = providerDeps(providerModels(), dir, {
     refreshProviderCatalog: async (provider) => {
       refreshes++;
       return { provider, ok: true };
     },
-    getProviderCatalog: async () => [],
     providerCatalogCachePath: cachePath,
   });
   const result = await runInTempDir(dir, () => runUpdater("manual", deps, { force: true }));
   assert.equal(result.aborted, undefined);
-  assert.equal(refreshes, 0);
-  assert.equal(existsSync(cachePath), false);
-  assert.equal(readConfig(dir).modelRoles.default, "openrouter/org/model-a:off");
+  assert.equal(refreshes, 1);
+  assert.equal(existsSync(cachePath), true);
+  assert.equal(readConfig(dir).modelRoles.default, "flocta/org/model-a");
 });
 
 test("a provider change is a normal switch subject to the margin (US 29)", async () => {
-  // The incumbent is `openrouter/org/model-a`; the priority makes model-a's
-  // effective provider flocta. A bonus inside the margin keeps the incumbent on
-  // OpenRouter; a bonus outside it switches to flocta. Pre-fix, the pool row
-  // (model-a on flocta) was the incumbent, so `kept-eligible` rewrote the
-  // selector with no margin check.
+  // The incumbent is `openrouter/org/model-a`; the best path is
+  // `flocta/org/model-a` at the same value. The provider differs, so the
+  // incumbent is not kept-eligible; the margin keeps it.
   const config = 'modelRoles:\n  default: "openrouter/org/model-a"\n';
-  const inside = setupAgentDir(config);
-  const kept = await runInTempDir(inside, () =>
-    runUpdater("manual", providerDeps(providerModels(), inside, { getSettings: async () => onlyDefault({ providerPriority: "flocta", providerBonus: 0.01 }) }), { force: true }),
+  const dir = setupAgentDir(config);
+  const kept = await runInTempDir(dir, () =>
+    runUpdater("manual", providerDeps(providerModels(), dir), { force: true }),
   );
   assert.equal(kept.aborted, undefined);
   assert.equal(kept.decisions.find((d) => d.role === "default")?.reason, "kept-margin");
-  assert.equal(readConfig(inside).modelRoles.default, "openrouter/org/model-a:off");
-
-  const outside = setupAgentDir(config);
-  const switched = await runInTempDir(outside, () =>
-    runUpdater("manual", providerDeps(providerModels(), outside, { getSettings: async () => onlyDefault({ providerPriority: "flocta", providerBonus: 0.05 }) }), { force: true }),
-  );
-  assert.equal(switched.aborted, undefined);
-  assert.equal(switched.decisions.find((d) => d.role === "default")?.reason, "switched");
-  assert.equal(readConfig(outside).modelRoles.default, "flocta/org/model-a");
+  assert.equal(readConfig(dir).modelRoles.default, "openrouter/org/model-a:off");
 });
 
 test("a provider catalog cache write failure does not abort the run", async () => {

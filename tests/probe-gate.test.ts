@@ -167,7 +167,7 @@ test("a non-OpenRouter pick is not probe-verified", async () => {
     input: ["text"],
     cost: null,
   };
-  const deps = fakeDeps(models, { providerPriority: "flocta" }, {
+  const deps = fakeDeps(models, {}, {
     getCatalog: async () => [...makeCatalog(models.map((m) => m.id)), flocta],
     getProviderCatalog: async () => [flocta],
     refreshProviderCatalog: async (provider) => ({ provider, ok: true }),

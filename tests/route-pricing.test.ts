@@ -378,7 +378,8 @@ test("maxPriceUsdPerM gates each path's own price", () => {
 
 test("explainModel reports the maxPriceUsdPerM cap as an ineligibility reason", () => {
   const m = makeModel("m", 40, 5, 100);
-  m.routes = [route({ providerSlug: "cheap", price: 2 })];
+  // Every path is over the cap: the route (9) and the blend fallback (5).
+  m.routes = [route({ providerSlug: "pricey", price: 9 })];
   const ex = explainModel(roleWith({ filters: { maxPriceUsdPerM: 3 } }), [m], "m");
   assert.equal(ex.eligible, false);
   if (!ex.eligible) assert.ok(ex.reasons.some((r) => r.includes("maxPriceUsdPerM")));
@@ -598,25 +599,23 @@ test("a pin matching no route preserves the role's existing chain", async () => 
   assert.deepEqual(doc.retry.fallbackChains["openrouter/org/model-a@cerebras"], ["openrouter/org/model-b@cerebras"]);
 });
 
-// --- provider bonus in the cheapest-mode order (#116) ------------------------
+// --- the cheapest-mode order ------------------------------------------------
 
-function rankedRow(id: string, priceEff: number, q: number, providerBonus = 0): Ranked {
+function rankedRow(id: string, priceEff: number, q: number): Ranked {
   return {
     model: makeModel(id, 0, priceEff, 50),
     value: q - priceEff,
     q,
     priceEff,
     parts: {},
-    provider: providerBonus > 0 ? "flocta" : "openrouter",
-    providerBonus,
-    priceSource: providerBonus > 0 ? "reference" : "openrouter",
+    provider: "openrouter",
+    priceSource: "openrouter",
   };
 }
 
-test("pickOrder: a provider bonus discounts the bar-clearing price order", () => {
-  const preferred = rankedRow("preferred", 1.0, 0.5, 0.05); // effective 0.95
-  const other = rankedRow("other", 0.98, 0.5, 0); // effective 0.98
-  assert.ok(pickOrder(preferred, other) < 0); // 0.95 < 0.98: the preferred model sorts first
-  // With no bonus the honest price order wins.
-  assert.ok(pickOrder({ ...preferred, providerBonus: 0 }, other) > 0); // 1.0 > 0.98
+test("pickOrder: the cheapest priceEff sorts first", () => {
+  const pricey = rankedRow("pricey", 1.0, 0.5);
+  const cheap = rankedRow("cheap", 0.98, 0.5);
+  assert.ok(pickOrder(cheap, pricey) < 0);
+  assert.ok(pickOrder(pricey, cheap) > 0);
 });

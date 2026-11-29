@@ -341,13 +341,13 @@ none is routable is different: that is the **dropped pin** above — still no pi
 but recorded (`pinDropped`). With the capability off the written config is
 byte-identical to before.
 
-## Provider priority: selectors, chains and settings (spec #116)
+## Provider paths: selectors, chains and settings
 
-The write path's view of the provider priority (the math is scoring.md,
-*Provider priority*; the catalog source is data-sources.md, *omp catalog —
+The write path's view of the provider paths (the math is scoring.md,
+*Provider paths*; the catalog source is data-sources.md, *omp catalog —
 provider availability*).
 
-**The non-OpenRouter selector.** A candidate whose effective provider is not
+**The non-OpenRouter selector.** A candidate whose best path's provider is not
 `openrouter` is written as
 
 ```
@@ -370,12 +370,12 @@ parameter. A provider whose wire vocabulary has no `off` (flocta rejects
 `off`, `:off` is written. OpenRouter keeps `:off` (it is the reference and
 accepts it). The same rule applies to a non-OpenRouter **chain value**
 (`<provider>/<catalog-id>` with no suffix). The thinking gate (scoring.md,
-*Provider priority*) means this case only arises for an `off` role or a
+*Provider paths*) means this case only arises for an `off` role or a
 non-thinking model — a provider that would clamp below the model's OpenRouter
 level is skipped before the selector is built.
 
 **The chain values.** The primary's cross-provider entries are the chosen model
-on its other offering providers, in priority order, excluding the chosen
+on its other offering providers, in the per-path rank order, excluding the chosen
 provider:
 
 - `openrouter/*[:<level>]` — omp's "keep the current model id and try it through
@@ -392,19 +392,12 @@ OpenRouter auto-pin expansion is unchanged for an OpenRouter primary). The
 ownership (`state.pluginWrittenChainKeys`) is unchanged, so the wildcard is
 never pruned as a stale key and never claimed as one.
 
-**The settings.** `providerPriority` (global, ordered omp provider ids; default
-`[]`) and `providerBonus` (global, `[0, 1]`; default `0.05`), each overridable
-per role (`roles.<role>.providerPriority` / `roles.<role>.providerBonus`). The
-flat lock-file form of the priority is a **comma-separated string**
-(`providerPriority: "flocta, openrouter"`, the `required` precedent); the reader
-accepts an array too. `resolveSettings` fills each role's effective values from
-the global when the role does not set them (authored-wins), and the global values
-stay on the resolved settings for the explorer's Settings panel. Validation: the
-priority is an array of non-empty strings without `@` or `:` (the selector
-delimiters); the bonus is a finite number in `[0, 1]`. A malformed value is an
-error (the run aborts, no write). The per-role keys are legacy: `mergeRolesInto`
-no longer writes `roles.<name>.providerPriority`/`providerBonus` (see *Legacy
-provider keys* below).
+**The settings.** `providerPriority`/`providerBonus` are **legacy** (issue
+#150): the per-path ranking makes every provider offer a path, so there is no
+priority list or bonus to configure. `resolveSettings` no longer reads them;
+`mergeSettings` strips the global keys and any flat
+`roles.<name>.providerPriority`/`providerBonus` keys on the next write (see
+*Legacy provider keys* below). `providerDiscounts` (#151) is the replacement.
 
 **Provider discounts (issue #151).** `providerDiscounts` (global, default `{}`)
 is a record of provider id → fraction off (`0.9` = 90% off, price × 0.1). The
@@ -423,8 +416,9 @@ with a warning on the run's notes line (`legacy provider settings ignored: … �
 use providerDiscounts instead (stripped on the next write)`); the next settings
 write (`applyGlobalSettings`, shared by Export and the preview) deletes the
 global keys and any flat `roles.<name>.providerPriority`/`providerBonus` keys,
-and `mergeRolesInto` no longer writes the per-role keys. The resolver still
-accepts them until #152 removes them end to end.
+and `mergeRolesInto` no longer writes the per-role keys. The resolver no longer
+accepts them; a lock file carrying them loads with the warning and the next
+write removes them.
 
 **The explorer's unmerged Export (issue #137).** The explorer's Export writes
 the lock file as today; when the merge-providers toggle is off, it also writes

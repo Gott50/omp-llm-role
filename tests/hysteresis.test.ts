@@ -398,7 +398,7 @@ test("day gate: a forced dry run still decides on a stamped day, an unforced one
 
 /** A `Ranked` row carrying the fields the ladder reads. `q` is `value + priceEff`
  * (λ = 1) so the row is internally consistent. */
-function rankedRow(id: string, value: number, priceEff: number, provider: string, providerBonus = 0): Ranked {
+function rankedRow(id: string, value: number, priceEff: number, provider: string): Ranked {
   return {
     model: makeModel(id, 0, priceEff, 100),
     value,
@@ -406,7 +406,6 @@ function rankedRow(id: string, value: number, priceEff: number, provider: string
     priceEff,
     parts: {},
     provider,
-    providerBonus,
     priceSource: provider === "openrouter" ? "openrouter" : "reference",
   };
 }
@@ -422,10 +421,9 @@ function valueLadder(pool: Ranked[], currentId: string, settings = DEFAULT_SETTI
 }
 
 test("a provider change on the same model is a switch subject to the margin", () => {
-  // The margin itself: the challenger's 0.05 bonus lifts its effective value
-  // (1.05) over the incumbent's (1.02) by 0.03, clearing the 0.02 margin.
-  const challenger = { ranked: rankedRow("model-a", 1.0, 1, "flocta", 0.05), catalogId: "org/model-a" };
-  const incumbent = { ranked: rankedRow("model-b", 1.02, 5, "openrouter", 0), catalogId: "org/model-b" };
+  // The challenger leads on value (1.05 vs 1.02) by 0.03, clearing the 0.02 margin.
+  const challenger = { ranked: rankedRow("model-a", 1.05, 1, "flocta"), catalogId: "org/model-a" };
+  const incumbent = { ranked: rankedRow("model-b", 1.02, 5, "openrouter"), catalogId: "org/model-b" };
   const inputs = valueLadder([challenger.ranked, incumbent.ranked], "model-b");
   assert.ok(inputs.currentEntry);
   assert.equal(inputs.switched(inputs.currentEntry), true);
@@ -435,7 +433,7 @@ test("a provider change on the same model is a switch subject to the margin", ()
   assert.equal(wide.switched(wide.currentEntry), false);
   // The same model on a different provider is not kept-eligible: it is a normal
   // switch, so the margin arms decide.
-  const sameModel = { ranked: rankedRow("model-a", 1.0, 1, "openrouter", 0), catalogId: "org/model-a" };
+  const sameModel = { ranked: rankedRow("model-a", 1.0, 1, "openrouter"), catalogId: "org/model-a" };
   const switched = decide({ currentSelector: "openrouter/org/model-a", currentEntry: sameModel, challenger, switched: () => true, costEscape: () => false });
   assert.equal(switched.reason, "switched");
   const kept = decide({ currentSelector: "openrouter/org/model-a", currentEntry: sameModel, challenger, switched: () => false, costEscape: () => false });
@@ -444,60 +442,18 @@ test("a provider change on the same model is a switch subject to the margin", ()
   const sameProvider = decide({
     currentSelector: "openrouter/org/model-a",
     currentEntry: sameModel,
-    challenger: { ...challenger, ranked: rankedRow("model-a", 1.0, 1, "openrouter", 0) },
+    challenger: { ...challenger, ranked: rankedRow("model-a", 1.0, 1, "openrouter") },
     switched: () => true,
     costEscape: () => false,
   });
   assert.equal(sameProvider.reason, "kept-eligible");
 });
 
-test("a bonus that flips the effective-value leader adopts the challenger", () => {
-  // The incumbent leads on honest value (1.02 vs 1.00), so without a bonus the
-  // challenger is inside the margin and kept.
-  const plain = valueLadder([rankedRow("model-a", 1.0, 1, "flocta", 0), rankedRow("model-b", 1.02, 5, "openrouter", 0)], "model-b");
-  assert.ok(plain.currentEntry);
-  assert.equal(plain.switched(plain.currentEntry), false);
-  // The challenger's 0.05 bonus lifts its effective value to 1.05, clearing the
-  // 0.02 margin -> switched.
-  const inputs = valueLadder([rankedRow("model-a", 1.0, 1, "flocta", 0.05), rankedRow("model-b", 1.02, 5, "openrouter", 0)], "model-b");
-  assert.ok(inputs.currentEntry);
-  assert.equal(inputs.switched(inputs.currentEntry), true);
-  const d = decide({ currentSelector: "openrouter/org/model-b", currentEntry: inputs.currentEntry, challenger: inputs.challenger, switched: inputs.switched, costEscape: inputs.costEscape });
-  assert.equal(d.reason, "switched");
-  assert.equal(d.chosen.ranked.model.id, "model-a");
-});
-
-test("the incumbent's own bonus counts in the margin", () => {
-  // Challenger effective 1.05 (1.00 + 0.05); incumbent effective 1.04
-  // (1.02 + 0.02) -> the 0.01 gap is inside the 0.02 margin, so the incumbent is
-  // kept. Without the incumbent's bonus (1.02) the gap is 0.03 -> switched.
-  const challenger = rankedRow("model-a", 1.0, 1, "flocta", 0.05);
-  const boosted = valueLadder([challenger, rankedRow("model-b", 1.02, 5, "other", 0.02)], "model-b");
-  assert.ok(boosted.currentEntry);
-  assert.equal(boosted.switched(boosted.currentEntry), false);
-  const plain = valueLadder([challenger, rankedRow("model-b", 1.02, 5, "other", 0)], "model-b");
-  assert.ok(plain.currentEntry);
-  assert.equal(plain.switched(plain.currentEntry), true);
-});
-
-test("the effective-value leader is the challenger, not the honest value leader", () => {
-  // A leads on honest value (1.00 vs 0.98); B's 0.05 bonus lifts its effective
-  // value to 1.03, so B is the challenger and is adopted.
-  const a = rankedRow("model-a", 1.0, 1, "openrouter", 0);
-  const b = rankedRow("model-b", 0.98, 1, "flocta", 0.05);
-  const inputs = valueLadder([a, b], "model-a");
-  assert.equal(inputs.challenger.ranked.model.id, "model-b");
-  assert.ok(inputs.currentEntry);
-  assert.equal(inputs.switched(inputs.currentEntry), true);
-  const d = decide({ currentSelector: "openrouter/org/model-a", currentEntry: inputs.currentEntry, challenger: inputs.challenger, switched: inputs.switched, costEscape: inputs.costEscape });
-  assert.equal(d.reason, "switched");
-  assert.equal(d.chosen.ranked.model.id, "model-b");
-});
-
-test("with a zero bonus the honest value leader stays the challenger", () => {
-  const a = rankedRow("model-a", 1.0, 1, "openrouter", 0);
-  const b = rankedRow("model-b", 0.98, 1, "flocta", 0);
-  const inputs = valueLadder([a, b], "model-a");
+test("the value leader is the challenger and the incumbent is kept", () => {
+  const a = rankedRow("model-a", 1.0, 1, "openrouter");
+  const b = rankedRow("model-b", 0.98, 1, "flocta");
+  // `b` is first in the pool; the challenger is the value leader `a`.
+  const inputs = valueLadder([b, a], "model-a");
   assert.equal(inputs.challenger.ranked.model.id, "model-a");
   assert.ok(inputs.currentEntry);
   assert.equal(inputs.switched(inputs.currentEntry), false);
@@ -505,10 +461,10 @@ test("with a zero bonus the honest value leader stays the challenger", () => {
   assert.equal(d.reason, "kept-eligible");
 });
 
-test("an effective-value lead inside the margin keeps the incumbent", () => {
-  // B's effective value (1.03) leads A's (1.00) by 0.03, inside a 0.1 margin.
-  const a = rankedRow("model-a", 1.0, 1, "openrouter", 0);
-  const b = rankedRow("model-b", 0.98, 1, "flocta", 0.05);
+test("a value lead inside the margin keeps the incumbent", () => {
+  // B's value (1.03) leads A's (1.00) by 0.03, inside a 0.1 margin.
+  const a = rankedRow("model-a", 1.0, 1, "openrouter");
+  const b = rankedRow("model-b", 1.03, 1, "flocta");
   const inputs = valueLadder([a, b], "model-a", { ...DEFAULT_SETTINGS, switchMargin: 0.1 });
   assert.equal(inputs.challenger.ranked.model.id, "model-b");
   assert.ok(inputs.currentEntry);
@@ -517,44 +473,29 @@ test("an effective-value lead inside the margin keeps the incumbent", () => {
   assert.equal(d.reason, "kept-margin");
 });
 
-test("an empty provider priority and a zero bonus are byte-identical to no provider settings", async () => {
-  const plain = await writeRun(MODELS, OVERRIDE_CONFIG, { roles: ONLY_DEFAULT });
-  const explicit = await writeRun(MODELS, OVERRIDE_CONFIG, { roles: ONLY_DEFAULT, providerPriority: [], providerBonus: 0 });
-  assert.equal(explicit.text, plain.text);
-  assert.deepEqual(explicit.chains, plain.chains);
-  assert.equal(explicit.result.decisions[0].reason, plain.result.decisions[0].reason);
-});
-
 /** A non-OpenRouter catalog row: `provider`'s offer of `id`. */
 function providerRow(provider: string, id: string): CatalogEntry {
   return { provider, id: `org/${id}`, selector: `${provider}/org/${id}`, name: id, contextWindow: 200000, maxTokens: 8192, reasoning: true, thinking: [], input: ["text"], cost: null };
 }
 
-test("incumbentOnProvider applies the role's real index bonus, not the forced index-0 bonus", () => {
+test("incumbentOnProvider finds the incumbent on its provider", () => {
   const model = makeModel("model-a", 90, 1, 100);
   model.providerOffers = {
     flocta: { catalogId: "org/model-a", price: 1, thinking: [], input: ["text"] },
     other: { catalogId: "org/model-a", price: 1, thinking: [], input: ["text"] },
-    third: { catalogId: "org/model-a", price: 1, thinking: [], input: ["text"] },
   };
-  const catalog = [...makeCatalog(["model-a"]), providerRow("flocta", "model-a"), providerRow("other", "model-a"), providerRow("third", "model-a")];
-  const def = { ...DEFAULT_ROLES.default, providerPriority: ["flocta", "other"], providerBonus: 0.1 };
-  // `other` is index 1 in the role's order -> bonus/2, not the forced index-0 bonus.
+  const catalog = [...makeCatalog(["model-a"]), providerRow("flocta", "model-a"), providerRow("other", "model-a")];
+  const def = { ...DEFAULT_ROLES.default };
   const second = incumbentOnProvider(model, def, "other", catalog, "billed");
   assert.ok(second);
   assert.equal(second.ranked.provider, "other");
-  assert.equal(second.ranked.providerBonus, 0.05);
-  // A provider absent from the role's list gets no bonus.
-  const unlisted = incumbentOnProvider(model, def, "third", catalog, "billed");
-  assert.ok(unlisted);
-  assert.equal(unlisted.ranked.providerBonus, 0);
 });
 
 test("incumbentOnProvider has no incumbent on a provider whose row cannot serve the role", () => {
   const model = { ...makeModel("model-a", 90, 1, 100), multimodal: true };
   model.providerOffers = { flocta: { catalogId: "org/model-a", price: 1, thinking: [], input: ["text"] } };
   const catalog = [...makeCatalog(["model-a"]), providerRow("flocta", "model-a")];
-  const def = { ...DEFAULT_ROLES.default, providerPriority: ["flocta"], providerBonus: 0.1 };
+  const def = { ...DEFAULT_ROLES.default };
   // No image requirement: the flocta selector is the incumbent on its provider.
   const kept = incumbentOnProvider(model, def, "flocta", catalog, "billed");
   assert.ok(kept);
@@ -573,8 +514,6 @@ test("an image role switches off a text-only provider instead of keeping it", ()
     weights: { general: 0.5, price: 0.5 },
     required: ["general", "price"],
     filters: { image: true },
-    providerPriority: ["flocta"],
-    providerBonus: 0.05,
   };
   const usable = rankRole(def, [model]).map((r) => ({ ranked: r, catalogId: "org/model-a" }));
   assert.equal(usable.length, 1);

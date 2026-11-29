@@ -322,19 +322,14 @@ filter, not a re-pricing: the role-independent `1/price²` blend (`m.price`/
 `m.throughput`) is left as the account-agnostic expected value, and a model with
 no allowed route keeps that blend (the soft basis never drops a model).
 
-## Provider priority
+## Provider paths
 
-An opt-in soft preference for a set of omp providers (spec #116). Two settings:
-`providerPriority` (an ordered list of omp provider ids, global with a per-role
-override; default `[]`) and `providerBonus` (a number in `[0, 1]`, default
-`0.05`). The vocabulary lives in `src/provider-priority.ts`; `rankPaths` reads it
-to build the provider paths, the selection in `src/selection.ts`.
+Every provider offer is a serving path (issue #150). There is no priority list
+and no bonus: the per-path ranking prices each path on its own throughput and
+its own price, and the merged row is the model's best path. The legacy
+`providerPriority`/`providerBonus` keys are stripped on the next settings write
+(`LEGACY_PROVIDER_KEYS`); `providerDiscounts` (#151) is the replacement.
 
-- **The order.** `providerOrder(priority)` dedupes the list, preserves order and
-  appends `openrouter` last when absent (the implicit last resort). A provider id
-  is the first path segment of a selector — `flocta`, `openrouter` — not an
-  OpenRouter route slug (that is `providerPin`'s `@<slug>`; the two are
-  distinct).
 - **The offer.** A model is offered by a non-OpenRouter provider when the omp
   catalog has a row for that provider whose ranking id matches the model's id
   through the same variant chain as OpenRouter (exact → newest dated → bare →
@@ -345,38 +340,24 @@ to build the provider paths, the selection in `src/selection.ts`.
   `null` (available, no own price) and `input` is that row's own input
   modalities. OpenRouter is never in the map — the model's own price and
   throughput are the OpenRouter blend.
-- **The capability gate.** A role's required input modalities (`requiredCapabilities`:
-  `filters.image` → `["image"]`) narrow its provider order before the provider
-  paths are built (`providerOrderForRole`). Every arm is gated on its own
-  row:
-
-  - a non-OpenRouter provider stays only when it **offers** the model and the
-    offer's catalog row accepts every required modality (an unoffered provider
-    is not a path — keeping it would add a path that cannot serve the role);
-  - `openrouter` stays only when the model itself serves them on the gateway
-    arm: the llm-stats `multimodal` flag **and**, when the omp catalog has an
-    OpenRouter row for the model (`catalogInput`, set by `enrichCatalogData`),
-    that row's own `input` list. The row wins, so a model llm-stats calls
-    multimodal whose OpenRouter row is text-only cannot be sent an image; with
-    no OpenRouter row the flag is the only signal and is trusted.
-
-  The same model id can be image-capable on OpenRouter and text-only on a
-  provider (flocta's `deepseek/deepseek-v4.1-flash` is `input: ["text"]` and its
-  gateway answers `model_cannot_process_images`), and the reverse. The model
-  stays ranked on its next capable path; when the narrowed
-  order is **empty**, no arm can serve the role and the model is not a
-  candidate (the explorer explains it as `no provider serving this model accepts
-  image input`). The bonus keeps the **full** order's positions
-  (`providerBonusFor` takes the unfiltered order), so a skipped provider never
-  hands its slot to the next one, and the chain's cross-provider entries use the
-  same narrowed order. The write path obeys it too: `incumbentOnProvider`
-  returns null when the model has no serving path on the provider the current
-  selector names, so a role whose incumbent sits on a now-incapable provider
-  **switches** (`adopted`) instead of keeping the selector as `kept-eligible`.
-- **The thinking gate (issue #135).** A second gate narrows the same order: a
-  non-OpenRouter provider is skipped when the level it would actually run is
-  **strictly below** the level the model runs on OpenRouter. The provider's
-  level is `effectiveThinkingLevel(role.thinking, offer.thinking, offer.thinking.length > 0)`
+- **The capability gate.** A role's required input modalities
+  (`requiredCapabilities`: `filters.image` → `["image"]`) gate every arm on its
+  own row: a non-OpenRouter provider stays only when its offer's catalog row
+  accepts every required modality; `openrouter` stays only when the model
+  itself serves them on the gateway arm (the llm-stats `multimodal` flag and,
+  when the omp catalog has an OpenRouter row, that row's own `input` list). The
+  same model id can be image-capable on OpenRouter and text-only on a provider,
+  and the reverse. The model stays ranked on its next capable path; when no arm
+  can serve the role the model is not a candidate (the explorer explains it as
+  `no provider serving this model accepts image input`). The write path obeys
+  it too: `incumbentOnProvider` returns null when the model has no serving path
+  on the provider the current selector names, so a role whose incumbent sits on
+  a now-incapable provider **switches** (`adopted`) instead of keeping the
+  selector as `kept-eligible`.
+- **The thinking gate (issue #135).** A non-OpenRouter provider is skipped when
+  the level it would actually run is **strictly below** the level the model runs
+  on OpenRouter. The provider's level is
+  `effectiveThinkingLevel(role.thinking, offer.thinking, offer.thinking.length > 0)`
   (the provider's own catalog row, clamped by the floor rule); the reference is
   `effectiveThinkingLevel(role.thinking, model.thinkingLevels, model.reasoning)`
   (the model's OpenRouter row). Equal or higher is kept. `openrouter` is the
@@ -384,35 +365,17 @@ to build the provider paths, the selection in `src/selection.ts`.
   undefined) has no level to degrade, so the gate is inert. The gate is
   **conservative**: an empty `thinking: []` clamps to `off`, which is below any
   thinking model's level, so a provider with an empty list is skipped for every
-  thinking role and kept for `off` roles. This is the precise form of "never
-  silently lower": a model that tops out at `medium` for a `high` role is not a
-  provider choice and stays priced at its clamped level, but a provider that
-  would clamp *below* the model's own level is refused. The provider is
-  **skipped, not the model** — the model falls to the next capable provider
-  (usually OpenRouter). The bonus keeps the unfiltered order, exactly as the
-  image gate. The explorer's explain panel lists each skipped provider
+  thinking role and kept for `off` roles. The provider is **skipped, not the
+  model** — the model falls to the next capable provider (usually OpenRouter).
+  The explorer's explain panel lists each skipped provider
   (`provider skipped: <provider> would run <level> instead of <model level>`,
   plus `(catalog advertises no thinking levels — fix the provider's models.yml)`
-  for an empty list). Measured on the 2026-11-28 cache with
-  `providerPriority: ["flocta"]`: 38/143 eligible models would degrade for the
-  medium/high roles (all worse). For the image roles the thinking gate is the
-  **binding** gate for 25/83 (vision) and 29/100 (designer) — flocta offers 29
-  and 34 of the image-eligible models, but the image gate already drops the rest
-  (flocta's rows are text-only), so those are not thinking-gate degradations.
-  After the gate, flocta serves only the `off` roles (39 models each) and the
-  one non-thinking model per medium role — 253 would-degrade models (244 where
-  the thinking gate is binding) become 122 flocta-served, none degraded.
-- **The provider paths.** Each non-OpenRouter provider in the narrowed order
-  that offers the model is a serving path; OpenRouter contributes its
-  gate-passing routes (or the blend path when none passes). There is no
-  model-level effective provider: the per-path ranking picks the best path, and
-  the merged row carries that path's provider. A model offered by no listed
-  provider keeps its OpenRouter path(s) and is selectable as today.
-- **The bonus.** `providerBonusFor(provider, order, bonus)` is
-  `bonus / (index + 1)` for the provider at its index; `0` for `openrouter` or an
-  unlisted provider. A path's bonus is its provider's index-decayed bonus; the
-  merged row carries its best path's bonus, so the list order is meaningful and
-  the decay is positional.
+  for an empty list).
+- **The provider paths.** Each non-OpenRouter provider that offers the model and
+  passes both gates is a serving path; OpenRouter contributes its gate-passing
+  routes (or the blend path when none passes). There is no model-level effective
+  provider: the per-path ranking picks the best path, and the merged row carries
+  that path's provider.
 - **The path's price basis.** Each path prices on its own basis, and the row's
   `priceSource` labels it: `reference` (the provider's catalog cost — omp's
   **reference hydration** of the model's list price, not the provider's own
@@ -423,35 +386,14 @@ to build the provider paths, the selection in `src/selection.ts`.
   emitted today. A provider path's throughput is the model's OpenRouter blend
   (the catalog has no throughput — a labelled proxy); an OpenRouter path's is
   the route's p50, falling back to the blend when the route has none.
-- **The value stays honest.** `value = q − λ·priceEff` is unchanged, and the
-  bonus is **never** added to `value`, `q` or `parts`. The displayed value
-  ranking and the explorer's rank table are therefore not skewed by the
-  preference; a much better model elsewhere can still win.
-- **Value mode — the effective-value ladder.** The challenger is the
-  **effective-value leader** of the probed window: `effectiveValue = value +
-  providerBonus`, so a preferred provider's model can be promoted over the
-  honest value leader. The incumbent's effective value includes its own bonus,
-  and the existing `switchMargin` applies to the effective values, so a provider
-  change on the same model is a **normal switch** subject to the margin and the
-  plugin does not churn on a small bonus. The honest `value` ranking is
-  unchanged — the bonus is never in `value`, `q` or `parts` — and with a zero
-  bonus the ladder reduces to the pre-#116 value leader (`pool[0]`).
-- **Cheapest mode — the price discount.** The value bonus is inert (the pick is
-  the cheapest bar-clearing candidate). The preference is a price-fraction
-  discount on the preferred provider's candidates for the bar-clearing order:
-  `pickOrder` compares `priceEff × (1 − providerBonus)`, applied **once**. The
-  bar anchor stays the pool's highest-`q` model, so the discount moves the pick,
-  not the bar. `providerBonus: 0` leaves the cheapest mode byte-identical.
-- **The chain order.** The fallback chain's primary entries are the chosen model
-  on its **other** offering providers, in priority order, excluding the chosen
-  provider, then the next-best candidates on their **effective** providers. The
-  exact value forms (`openrouter/*[:<level>]`, `openrouter/<catalog-id>[:<level>]`,
+- **The value stays honest.** `value = q − λ·priceEff` is unchanged; a provider
+  discount (#151) applies to `priceEff` only, never to `q` or `parts`.
+- **The chain order.** The fallback chain's primary entries are the chosen
+  model on its **other** offering providers, then the next-best candidates on
+  their **best** paths. The exact value forms
+  (`openrouter/*[:<level>]`, `openrouter/<catalog-id>[:<level>]`,
   `<provider>/<catalog-id>[:<level>]`) are in writes-and-state.md, *Provider
-  priority: selectors, chains and settings*.
-- **The empty-list identity.** An empty priority list adds no provider paths:
-  every model ranks on its OpenRouter routes (or the blend path when none
-  passes), the bonus is `0`, and the price source is `openrouter`. A zero bonus
-  leaves the selection ladder byte-identical to the pre-#116 ladder.
+  paths: selectors, chains and settings*.
 
 ## Price levers (the explorer's readouts)
 

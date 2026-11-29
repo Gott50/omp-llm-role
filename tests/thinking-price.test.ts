@@ -152,7 +152,7 @@ function gatedModel(offerLevels: string[]): Model {
 
 test("the thinking gate skips a provider that would run below the model's OpenRouter level", () => {
   const m = gatedModel([]);
-  const ranked = rankRole({ ...ROLE, thinking: "medium", providerPriority: ["flocta"] }, [m]);
+  const ranked = rankRole({ ...ROLE, thinking: "medium" }, [m]);
   assert.equal(ranked[0].provider, "openrouter");
   assert.equal(ranked[0].priceSource, "openrouter");
   assert.ok(Math.abs(ranked[0].priceEff - m.price * thinkingPriceFactor("medium")) < 1e-9);
@@ -160,21 +160,21 @@ test("the thinking gate skips a provider that would run below the model's OpenRo
 
 test("the thinking gate keeps a provider for an off role", () => {
   const m = gatedModel([]);
-  const ranked = rankRole({ ...ROLE, thinking: "off", providerPriority: ["flocta"] }, [m]);
+  const ranked = rankRole({ ...ROLE, thinking: "off" }, [m]);
   assert.equal(ranked[0].provider, "flocta");
   assert.equal(ranked[0].priceEff, 1);
 });
 
 test("the thinking gate keeps a provider that advertises the role's level", () => {
   const m = gatedModel(["low", "medium", "high"]);
-  const ranked = rankRole({ ...ROLE, thinking: "medium", providerPriority: ["flocta"] }, [m]);
+  const ranked = rankRole({ ...ROLE, thinking: "medium" }, [m]);
   assert.equal(ranked[0].provider, "flocta");
   assert.ok(Math.abs(ranked[0].priceEff - 1 * thinkingPriceFactor("medium")) < 1e-9);
 });
 
 test("explainModel reports the skipped provider", () => {
   const m = gatedModel([]);
-  const ex = explainModel({ ...ROLE, thinking: "medium", providerPriority: ["flocta"] }, [m], "thinker");
+  const ex = explainModel({ ...ROLE, thinking: "medium" }, [m], "thinker");
   assert.ok(ex.eligible);
   assert.deepEqual(ex.providerSkips, [
     "provider skipped: flocta would run off instead of medium (catalog advertises no thinking levels — fix the provider's models.yml)",
@@ -183,7 +183,7 @@ test("explainModel reports the skipped provider", () => {
 
 test("explainModel reports no skip when the provider advertises the level", () => {
   const m = gatedModel(["low", "medium", "high"]);
-  const ex = explainModel({ ...ROLE, thinking: "medium", providerPriority: ["flocta"] }, [m], "thinker");
+  const ex = explainModel({ ...ROLE, thinking: "medium" }, [m], "thinker");
   assert.ok(ex.eligible);
   assert.deepEqual(ex.providerSkips, []);
 });

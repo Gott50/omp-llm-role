@@ -13,7 +13,7 @@
 
 import { autoPinApplies, barSelection, computeRankings, effectiveThinkingLevel, endpointFilterDrops, pickOrder, providerPinDrops, rankedRoutes, rankPaths, type Model, type PathRow, type ProviderDiscounts, type Ranked, type RankData, type RoleDef, type SelectionMode } from "./engine.ts";
 import { currentRankingId, resolveProviderVariant, resolveVariant, splitThinkingSuffix, type CatalogEntry, type KeyAvailability, type Tier } from "./availability.ts";
-import { chainProviderOrder, providerBonusFor, providerLevelSuffix, providerOf, providerOrder, providerOrderForRole, requiredCapabilities } from "./provider-priority.ts";
+import { openRouterThinkingLevel, providerLevelSuffix, providerOf, providerPassesGates, requiredCapabilities } from "./provider-priority.ts";
 import { roleUniverse, type ResolvedSettings } from "./settings.ts";
 import type { AgentPin } from "./agent-pins.ts";
 
@@ -106,11 +106,10 @@ export type SelectionPreview = {
  */
 export function cheaperInsideMargin(best: Ranked, current: Ranked, settings: ResolvedSettings): boolean {
   if (settings.priceSwitchFraction <= 0 || current.priceEff <= 0) return false;
-  // The margin guard reads the effective values (issue #116): the provider bonus
-  // is a selection preference, so a challenger that only wins on the bonus is
-  // still inside the margin. The price-fraction test stays on the honest
-  // `priceEff` — the bonus is not a price claim.
-  if (best.value + (best.providerBonus ?? 0) < current.value + (current.providerBonus ?? 0) - settings.switchMargin) return false;
+  // The margin guard reads the honest values: a challenger that only wins on a
+  // provider preference is still inside the margin. The price-fraction test
+  // stays on `priceEff`.
+  if (best.value < current.value - settings.switchMargin) return false;
   return best.priceEff <= current.priceEff * (1 - settings.priceSwitchFraction);
 }
 
@@ -169,18 +168,13 @@ export function cheapestOrder(usable: readonly Candidate[], floor: number): Cand
  */
 export function incumbentOnProvider(model: Model, def: RoleDef, provider: string, catalog: readonly CatalogEntry[], tier: "billed" | "free", discounts: ProviderDiscounts = {}): Candidate | null {
   // The incumbent is the model's serving path on `provider`, not the merged
-  // best path: forcing the provider into the order adds its path, and the
-  // per-path ranking may still prefer another provider's path.
-  const path = rankPaths({ ...def, providerPriority: [provider] }, [model], discounts).find((p) => p.provider === provider);
+  // best path: the per-path ranking may prefer another provider's path.
+  const path = rankPaths(def, [model], discounts).find((p) => p.provider === provider);
   if (path === undefined) return null;
   const catalogId = resolveProviderVariant(model.id, provider, catalog, tier);
   if (catalogId === null) return null;
-  // The forced re-rank prices the model on `provider`, but its bonus must be the
-  // one the run applies to that provider in the role's real order (index-decayed,
-  // 0 for an unlisted provider) — not the index-0 bonus the override implies.
-  const providerBonus = providerBonusFor(provider, providerOrder(def.providerPriority ?? []), def.providerBonus ?? 0);
   return {
-    ranked: { model: path.model, value: path.value, q: path.q, priceEff: path.priceEff, parts: path.parts, provider: path.provider, providerBonus, priceSource: path.priceSource },
+    ranked: { model: path.model, value: path.value, q: path.q, priceEff: path.priceEff, parts: path.parts, provider: path.provider, priceSource: path.priceSource },
     catalogId,
   };
 }
@@ -264,18 +258,12 @@ export function ladderInputs(input: {
         pick.ranked.priceEff <= cur.ranked.priceEff * (1 - input.settings.priceSwitchFraction),
     };
   }
-  // The challenger is the effective-value leader of the probed pool (issue
-  // #116): `value + providerBonus`, so a preferred provider's model can be
-  // promoted over the honest value leader. With a zero bonus this is the honest
-  // value leader (`pool[0]`), byte-identical to the pre-#116 ladder.
-  const eff = (r: Ranked) => r.value + (r.providerBonus ?? 0);
-  const best = input.pool.reduce((a, b) => (eff(b.ranked) > eff(a.ranked) ? b : a));
+  // The challenger is the value leader of the probed pool.
+  const best = input.pool.reduce((a, b) => (b.ranked.value > a.ranked.value ? b : a));
   return {
     challenger: best,
     currentEntry: input.currentEntry,
-    // The ladder compares effective values (issue #116): the incumbent's own
-    // bonus included, under the existing `switchMargin`.
-    switched: (cur) => eff(best.ranked) - eff(cur.ranked) >= input.settings.switchMargin,
+    switched: (cur) => best.ranked.value - cur.ranked.value >= input.settings.switchMargin,
     costEscape: (cur) => cheaperInsideMargin(best.ranked, cur.ranked, input.settings),
   };
 }
@@ -443,10 +431,15 @@ export function buildChains(input: {
       const after = plan.candidates.slice(plan.chosenIdx + 1);
       const chosen = plan.candidates[plan.chosenIdx];
       const chosenProvider = chosen.ranked.provider ?? "openrouter";
-      // The chain's cross-provider entries obey the same capability gate as the
-      // ranking: a provider whose own row cannot take the role's required input
-      // modalities is not a failover target for it.
-      const order = providerOrderForRole(chosen.ranked.model, providerOrder(plan.def.providerPriority ?? []), requiredCapabilities(plan.def.filters), plan.def.thinking);
+      // The chain's cross-provider entries obey the same capability/thinking
+      // gates as the ranking. The order is neutral (the model's offer order,
+      // OpenRouter last); #153 replaces the chain with the per-path rank order.
+      const required = requiredCapabilities(plan.def.filters);
+      const orLevel = plan.def.thinking === undefined ? undefined : openRouterThinkingLevel(chosen.ranked.model, plan.def.thinking);
+      const otherProviders = Object.entries(chosen.ranked.model.providerOffers ?? {})
+        .filter(([provider, offer]) => provider !== chosenProvider && providerPassesGates(offer, required, plan.def.thinking, orLevel))
+        .map(([provider]) => provider);
+      if (chosenProvider !== "openrouter" && chosen.ranked.model.price !== null) otherProviders.push("openrouter");
       const cheaper = after.filter((p) => p.ranked.priceEff <= chosen.ranked.priceEff && p.ranked.q >= chosen.ranked.q * input.settings.fallbackQualityFloor);
       const pricier = after.filter((p) => p.ranked.priceEff > chosen.ranked.priceEff);
       const chainPool = [...cheaper, ...pricier].slice(0, input.settings.fallbackChainDepth);
@@ -466,14 +459,14 @@ export function buildChains(input: {
       const levelForOffer = (thinking: readonly string[], reasoning: boolean): string =>
         suffix === undefined ? "" : providerLevelSuffix(effectiveThinkingLevel(suffix, thinking, reasoning), thinking);
       const values: string[] = [];
-      // Primary cross-provider entries (issue #116): the chosen model on its
-      // other offering providers, in priority order, excluding the chosen
-      // provider. `openrouter/*` keeps the model id when the OpenRouter catalog
-      // id is the same as the chosen provider's — the wildcard is a chain VALUE,
-      // not a key, so the prune's key ownership is untouched; a differing
-      // OpenRouter id is enumerated. A non-OpenRouter entry is
-      // `<provider>/<catalog-id>` with that provider's own thinking level.
-      for (const provider of chainProviderOrder(chosen.ranked.model, order, chosenProvider)) {
+      // Primary cross-provider entries: the chosen model on its other offering
+      // providers, excluding the chosen provider. `openrouter/*` keeps the model
+      // id when the OpenRouter catalog id is the same as the chosen provider's —
+      // the wildcard is a chain VALUE, not a key, so the prune's key ownership
+      // is untouched; a differing OpenRouter id is enumerated. A non-OpenRouter
+      // entry is `<provider>/<catalog-id>` with that provider's own thinking
+      // level.
+      for (const provider of otherProviders) {
         if (provider === "openrouter") {
           const orId = resolveVariant(chosen.ranked.model.id, [...input.rowById.values()], input.tier);
           if (orId === null) continue;
@@ -710,7 +703,7 @@ export function previewSelection(input: {
         const catalogId = p.provider === "openrouter" ? resolveProviderVariant(p.model.id, "openrouter", providerCatalog, tier) : (p.model.providerOffers?.[p.provider]?.catalogId ?? null);
         if (catalogId === null) continue;
         candidates.push({
-          ranked: { model: p.model, value: p.value, q: p.q, priceEff: p.priceEff, parts: p.parts, provider: p.provider, providerBonus: p.providerBonus, priceSource: p.priceSource },
+          ranked: { model: p.model, value: p.value, q: p.q, priceEff: p.priceEff, parts: p.parts, provider: p.provider, priceSource: p.priceSource },
           catalogId,
           path: p.path,
           routeSlug: p.routeSlug,

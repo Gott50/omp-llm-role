@@ -201,12 +201,12 @@ test("mergeSettings strips a role's legacy provider priority and bonus on write"
   assert.equal(plugin["roles.slow.providerBonus"], undefined);
   const { settings, errors } = resolveSettings(plugin);
   assert.deepEqual(errors, []);
-  // The role falls back to the global (empty priority, shipped bonus).
-  assert.deepEqual(settings.roles.slow.providerPriority, []);
-  assert.equal(settings.roles.slow.providerBonus, DEFAULT_SETTINGS.providerBonus);
+  // The legacy keys are gone from the resolved role.
+  assert.equal(settings.roles.slow.providerPriority, undefined);
+  assert.equal(settings.roles.slow.providerBonus, undefined);
 });
 
-test("mergeSettings strips an authored empty legacy provider priority on write", () => {
+test("mergeSettings strips the legacy provider keys on a role-only write", () => {
   const merged = mergeSettings(
     { settings: { [PLUGIN]: { providerPriority: "flocta" } } },
     { roles: { slow: { ...DEFAULT_ROLES.slow, providerPriority: [] } } },
@@ -215,11 +215,11 @@ test("mergeSettings strips an authored empty legacy provider priority on write",
   if (!("lock" in merged)) return;
   const plugin = pluginOf(merged.lock);
   assert.equal(plugin["roles.slow.providerPriority"], undefined);
+  // The role-only write also strips the global legacy key.
+  assert.equal(plugin.providerPriority, undefined);
   const { settings, errors } = resolveSettings(plugin);
   assert.deepEqual(errors, []);
-  // A role-only write does not touch the global half, so the role inherits the
-  // still-present global legacy key; a settings write strips that too.
-  assert.deepEqual(settings.roles.slow.providerPriority, ["flocta"]);
+  assert.equal(settings.roles.slow.providerPriority, undefined);
 });
 
 test("mergeSettings leaves an absent provider key unwritten and removes a stale one", () => {

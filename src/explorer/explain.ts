@@ -15,8 +15,8 @@
 import { assessFocusMetric, type FocusMetricAssessment } from "../agent-create.ts";
 import { type KeyAvailability } from "../availability.ts";
 import { cachedSourceInfo, sourceForMetric, type SourceDeclaration } from "../benchmark-sources.ts";
-import { autoPinApplies, BENCHMARK_CHANCE, blendOutputPrice, blendRoutePool, CAPABILITY_FILL, cardinalMetric, effectiveThinkingLevel, endpointFilteredModel, paretoFrontier, pinnedRoute, rankPaths, rankRole, roleLambda, roleMetricValue, roleRoute, routeEffectivePrice, routeInputPrice, routeOutputPrice, routePassesEndpointFilters, thinkingAdjustedPrice, type BarSelection, type Model, type OpenRouterEndpointRecord, type ProviderDiscounts, type Ranked, type RoleDef, type SuffixLevel } from "../engine.ts";
-import { effectiveProvider, priceBasisFor, providerOrder, providerOrderForRole, requiredCapabilities, thinkingSkipsFor, type PriceSource } from "../provider-priority.ts";
+import { autoPinApplies, BENCHMARK_CHANCE, blendOutputPrice, blendRoutePool, CAPABILITY_FILL, cardinalMetric, effectiveThinkingLevel, endpointFilteredModel, paretoFrontier, pathBasePrice, pinnedRoute, rankPaths, rankRole, roleLambda, roleMetricValue, roleRoute, routeEffectivePrice, routeInputPrice, routeOutputPrice, routePassesEndpointFilters, servingPathsFor, thinkingAdjustedPrice, type BarSelection, type Model, type OpenRouterEndpointRecord, type ProviderDiscounts, type Ranked, type RoleDef, type SuffixLevel } from "../engine.ts";
+import { requiredCapabilities, thinkingSkipsFor, type PriceSource } from "../provider-priority.ts";
 import { KNOWN_METRICS } from "../settings.ts";
 import { type TokenProfile } from "../usage-ledger.ts";
 
@@ -252,8 +252,7 @@ export type RankRow = {
   /** whether the `cheapest` selection's bar excludes this model (its `q` is
    * under the bar). Always false in `value` mode, which has no bar. */
   excludedByBar: boolean;
-  /** the model's effective provider (spec #116): the first prioritized provider
-   * that offers it, else `openrouter`. */
+  /** the row's serving provider: `openrouter` or a non-OpenRouter provider id. */
   provider: string;
   /** the effective (clamped) thinking level this row is priced at: the role's
    * pin clamped to the model's advertised range (`effectiveThinkingLevel`), or
@@ -262,9 +261,6 @@ export type RankRow = {
   /** where `priceEff` came from: the gateway blend, a provider reference price,
    * or the OpenRouter blend as a labelled proxy. */
   priceSource: PriceSource;
-  /** the soft provider preference for this row's effective provider (0 when the
-   * provider is not listed or is `openrouter`). Never folded into `value`. */
-  providerBonus: number;
   /** the honest value delta of the effective provider's price basis vs the
    * OpenRouter blend (`−λ·(priceEff − openRouterPriceEff)`), or null when the
    * effective provider is `openrouter` or either price is missing. The table's
@@ -346,7 +342,6 @@ export function rankRows(def: RoleDef, models: Model[], baseline: Ranked[], avai
           ? "off"
           : effectiveThinkingLevel(def.thinking, r.provider === "openrouter" ? r.model.thinkingLevels : r.model.providerOffers?.[r.provider]?.thinking, r.model.thinking),
       priceSource: r.priceSource,
-      providerBonus: r.providerBonus,
       providerDelta: providerValueDelta(r.model, def, r.priceEff, r.provider),
     };
   });
@@ -392,7 +387,6 @@ export function rankPathRows(def: RoleDef, models: Model[], baseline: Ranked[], 
       provider: p.provider,
       thinking: p.thinking,
       priceSource: p.priceSource,
-      providerBonus: p.providerBonus,
       providerDelta: providerValueDelta(p.model, def, p.priceEff, p.provider),
     };
   });
@@ -509,18 +503,12 @@ export type Explanation =
        * route or drop the pin, so this is the candidate, not the written pin.
        * Read-only in the UI; a manual `providerPin` overrides it. */
       autoPin: string | null;
-      /** the model's effective provider (spec #116): the first prioritized
-       * provider that offers it, else `openrouter`. */
+      /** the row's serving provider: `openrouter` or a non-OpenRouter provider id. */
       provider: string;
       /** where `priceEff` came from (see `RankRow.priceSource`). */
       priceSource: PriceSource;
-      /** the soft provider preference for the effective provider. Applied in the
-       * selection comparison only — never in `value`, `q` or `cost`. */
-      providerBonus: number;
       /** the provider line the panel renders, e.g. `flocta (reference price)`. */
       providerLine: string;
-      /** the provider-preference line, e.g. `+0.05 (selection only, not in value)`. */
-      providerPreferenceLine: string;
       /** one line per non-OpenRouter provider the thinking gate skipped (issue
        * #135), e.g. `provider skipped: flocta would run off instead of medium
        * (catalog advertises no thinking levels — fix the provider's models.yml)`.
@@ -554,58 +542,33 @@ export function explainModel(def: RoleDef, models: Model[], modelId: string, rol
   if (!model) return { eligible: false, reasons: ["model not found in today's dataset"] };
 
   const reasons: string[] = [];
-  // A pinned role prices and gates on the model's matching route (mirrors rankRole).
-  const pinRoute = pinnedRoute(model, def.providerPin);
-  // A role with endpoint filters is priced on the blend over the routes that survive
-  // them, with its cache-hit rate blended into each route's billed price: `em` is the
-  // model with that effective price/throughput, or null when no route survives.
   const cacheHitRate = def.cacheHitRate ?? 0;
+  // A role with endpoint filters is priced on the blend over the routes that
+  // survive them; `em` is the model with that effective price/throughput, or
+  // null when no route survives.
   const em = endpointFilteredModel(model, def.filters, cacheHitRate);
   const eff = em ?? model;
-  // Provider priority (mirrors rankRole): the effective provider, its price
-  // basis, its thinking levels, and the route. A non-OpenRouter provider IS the
-  // route, so it carries no pin and no soft best-route basis.
-  const order = providerOrder(def.providerPriority ?? []);
-  // The role's required input modalities narrow the order (mirrors rankRole): a
-  // provider whose own row cannot serve them is not this role's provider.
-  const roleOrder = providerOrderForRole(eff, order, requiredCapabilities(def.filters), def.thinking);
+  const pinRoute = pinnedRoute(model, def.providerPin);
+  const required = requiredCapabilities(def.filters);
   // The providers the thinking gate skipped (issue #135): each would run the
   // role at a level strictly below the model's OpenRouter level.
-  const thinkingSkips = thinkingSkipsFor(eff, order, requiredCapabilities(def.filters), def.thinking);
-  const provider = effectiveProvider(eff, roleOrder);
-  const basis = priceBasisFor(eff, roleOrder, eff.price);
-  const levels = provider === "openrouter" ? eff.thinkingLevels : eff.providerOffers?.[provider]?.thinking;
-  // Soft best-route preference (mirrors rankRole): with no hard pin, a role that
-  // prefers a bound route is priced on the model's best route by the role's own
-  // value, else on the blend. Never a gate — a model with no candidate route keeps
-  // the blend. A non-OpenRouter provider is the route, so it has no route basis.
-  const route = provider === "openrouter" ? roleRoute(model, def) : null;
-  // The model is priced on the soft best route (not a hard pin, not the blend).
-  const ownProvider = provider === "openrouter" && pinRoute === null && route !== null;
-  // The automatic pin's CANDIDATE route: the model's best route's slug — the
-  // first route the updater's walk tries — only when the role prefers a bound
-  // route and carries no manual pin. The updater probes that candidate and can
-  // pin a later route (or drop the pin entirely), so this is what the walk tries
-  // first, not a promise of the written pin. Reuses the already-computed `route`
-  // (the same best route) instead of recomputing it. A non-OpenRouter provider
-  // writes no pin, so it has no candidate.
-  const autoPin = provider === "openrouter" && autoPinApplies(def) ? route?.providerSlug ?? null : null;
-  const missingRequired = def.required.filter((k) => roleMetricValue(eff, k, pinRoute, cacheHitRate, basis.price) == null);
-  if (missingRequired.length > 0) reasons.push(`missing required metric(s): ${missingRequired.join(", ")}`);
+  const thinkingSkips = thinkingSkipsFor(eff, required, def.thinking);
+  // The merged row explains its best serving path.
+  const bestPath = rankPaths(def, models, discounts).find((p) => p.model.id === modelId);
+
   if (def.filters?.image && !model.multimodal) reasons.push("role requires image input; model is text-only");
   // Every provider row is text-only (or the model prevents the gateway arm):
   // nothing serving this model can take an image, so the role cannot use it.
-  if (def.filters?.image && model.multimodal && roleOrder.length === 0) reasons.push("no provider serving this model accepts image input");
+  if (def.filters?.image && model.multimodal && servingPathsFor(model, def).length === 0) reasons.push("no provider serving this model accepts image input");
   if (def.providerPin !== undefined && pinRoute === null) reasons.push("no route matches the role's provider pin");
   if (em === null) reasons.push("no standard-tier route satisfies the role's endpoint filters");
-  if (basis.price == null) reasons.push("no usable price (no OpenRouter route and no provider price)");
-  // maxPriceUsdPerM caps the model's own price basis, never the soft best-route
-  // basis (mirrors rankRole): with no hard pin the gate uses the blend price, so
-  // the soft basis cannot change eligibility; a hard pin gates its route price.
-  const cap = def.filters?.maxPriceUsdPerM ?? 0;
-  if (cap > 0) {
-    const capBase = pinRoute !== null ? routeEffectivePrice(pinRoute, cacheHitRate) : basis.price;
-    if (capBase != null && thinkingAdjustedPrice(eff, def, capBase, levels) > cap) reasons.push(`price exceeds the role's maxPriceUsdPerM cap (${cap})`);
+  if (bestPath === undefined) {
+    const missing = def.required.filter((k) => model.metrics[k] == null);
+    if (missing.length > 0) reasons.push(`missing required metric(s): ${missing.join(", ")}`);
+    const hasProviderPrice = Object.values(model.providerOffers ?? {}).some((o) => o.price != null);
+    if (model.price == null && !hasProviderPrice) reasons.push("no usable price (no OpenRouter route and no provider price)");
+    const cap = def.filters?.maxPriceUsdPerM ?? 0;
+    if (cap > 0 && reasons.length === 0) reasons.push(`price exceeds the role's maxPriceUsdPerM cap (${cap})`);
   }
   if (reasons.length > 0) return { eligible: false, reasons };
 
@@ -614,10 +577,14 @@ export function explainModel(def: RoleDef, models: Model[], modelId: string, rol
   const self = ranked[idx];
   const rank = idx + 1;
   const total = ranked.length;
-  // The merged row explains its best path: the cost block's billed price is
-  // that path's route price (the provider basis when the path has no route).
-  const bestPath = rankPaths(def, models, discounts).find((p) => p.model.id === modelId);
-  const costRoute = bestPath?.route ?? route;
+  const path = bestPath;
+  const route = path.route;
+  const levels = path.levels;
+  // The soft best-route preference is a write policy: the merged row is always
+  // the best path, so `ownProvider`/`autoPin` only describe the auto-pin.
+  const ownProvider = autoPinApplies(def) && path.provider === "openrouter" && path.route !== null;
+  const autoPin = autoPinApplies(def) && path.provider === "openrouter" ? path.routeSlug : null;
+  const billedPrice = path.basePrice;
 
   const wPrice = def.weights.price ?? 0;
   const qW = 1 - wPrice;
@@ -720,20 +687,18 @@ export function explainModel(def: RoleDef, models: Model[], modelId: string, rol
     autoPin,
     provider: self.provider,
     priceSource: self.priceSource,
-    providerBonus: self.providerBonus,
     providerLine: `${self.provider} (${PRICE_SOURCE_LABEL[self.priceSource]})`,
-    providerPreferenceLine: `${self.providerBonus > 0 ? "+" : ""}${self.providerBonus} (selection only, not in value)`,
     providerSkips: thinkingSkips.map(
       (s) => `provider skipped: ${s.provider} would run ${s.level} instead of ${s.orLevel}${s.noLevels ? " (catalog advertises no thinking levels — fix the provider's models.yml)" : ""}`,
     ),
     providerDelta,
     role: { name: roleName, lambda, derivedLambda, wPrice, qW, thinking: def.thinking, effectiveThinking: def.thinking === undefined ? undefined : effectiveThinkingLevel(def.thinking, levels, model.thinking), cacheHitRate },
     contributions,
-    cost: { priceEff: self.priceEff, billedPrice: costRoute !== null ? routeEffectivePrice(costRoute, cacheHitRate) ?? basis.price : basis.price, lambda, penalty: lambda * self.priceEff, q: self.q, value: self.value },
+    cost: { priceEff: self.priceEff, billedPrice, lambda, penalty: lambda * self.priceEff, q: self.q, value: self.value },
     // The per-task price needs the input/output split, which a non-OpenRouter
     // provider's offer does not carry (only the 3:1 blend), so it is absent
     // rather than invented.
-    perTask: profile == null || provider !== "openrouter" ? null : perTaskPrice(model, def, profile),
+    perTask: profile == null || path.provider !== "openrouter" ? null : perTaskPrice(model, def, profile),
     gapAbove,
     gapToTop,
     above,

@@ -9,7 +9,7 @@
  */
 import { isRecord } from "./guards.ts";
 import type { Model } from "./engine.ts";
-import { providerCatalogIdFor, providerOffersFor, providerOrder } from "./provider-priority.ts";
+import { providerCatalogIdFor, providerOffersFor } from "./provider-priority.ts";
 import { DATED_RE, rankingIdOf } from "./ranking-id.ts";
 
 export { rankingIdOf } from "./ranking-id.ts";
@@ -448,13 +448,12 @@ export function enrichCatalogData(models: Model[], catalog: CatalogEntry[]): voi
     // what the model accepts, which the image gate reads.
     if (c.input.length > 0 && !inputByRankingId.has(rid)) inputByRankingId.set(rid, c.input);
   }
-  const order = providerOrder(catalog.map((c) => c.provider));
   for (const m of models) {
     const levels = byRankingId.get(m.id);
     if (levels) m.thinkingLevels = levels;
     const input = inputByRankingId.get(m.id);
     if (input) m.catalogInput = input;
-    const offers = providerOffersFor(m, catalog, order);
+    const offers = providerOffersFor(m, catalog);
     if (Object.keys(offers).length > 0) m.providerOffers = offers;
   }
 }

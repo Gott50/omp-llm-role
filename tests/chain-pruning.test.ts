@@ -246,7 +246,6 @@ function chainCandidate(id: string, provider: string, offers: Record<string, { c
     priceEff: 1,
     parts: {},
     provider,
-    providerBonus: provider === "openrouter" ? 0 : 0.05,
     priceSource: provider === "openrouter" ? "openrouter" : "reference",
   };
   return { ranked, catalogId: offers[provider]?.catalogId ?? `org/${id}` };
@@ -258,7 +257,7 @@ function planOf(key: string, candidates: Candidate[], def: Record<string, unknow
 
 test("openrouter/* is a chain value, not a key: the prune set is unchanged", () => {
   const chosen = chainCandidate("model-a", "flocta", { flocta: { catalogId: "org/model-a", price: 1, thinking: [], input: ["text"] } });
-  const plan = planOf("flocta/org/model-a", [chosen], { providerPriority: ["flocta"] });
+  const plan = planOf("flocta/org/model-a", [chosen], {});
   const rowById = new Map(makeCatalog(["model-a"]).map((c) => [c.id, c]));
   const { chainUpserts, chainPrunes } = buildChains({
     plans: [{ role: "default", plan }],
@@ -277,7 +276,7 @@ test("openrouter/* is a chain value, not a key: the prune set is unchanged", () 
 
 test("a differing OpenRouter id is enumerated, not wildcarded", () => {
   const chosen = chainCandidate("model-a", "flocta", { flocta: { catalogId: "org/model-a-1017", price: 1, thinking: [], input: ["text"] } });
-  const plan = planOf("flocta/org/model-a-1017", [chosen], { providerPriority: ["flocta"] });
+  const plan = planOf("flocta/org/model-a-1017", [chosen], {});
   const rowById = new Map(makeCatalog(["model-a"]).map((c) => [c.id, c]));
   const { chainUpserts } = buildChains({ plans: [{ role: "default", plan }], settings: DEFAULT_SETTINGS, rowById, keepKeys: [], writtenKeys: [], tier: "billed" });
   assert.deepEqual(chainUpserts["flocta/org/model-a-1017"], ["openrouter/org/model-a"]);
@@ -285,7 +284,7 @@ test("a differing OpenRouter id is enumerated, not wildcarded", () => {
 
 test("the chosen model's other offering providers lead the chain", () => {
   const chosen = chainCandidate("model-a", "openrouter", { flocta: { catalogId: "org/model-a", price: 1, thinking: [], input: ["text"] } });
-  const plan = planOf("openrouter/org/model-a", [chosen], { providerPriority: ["flocta"] });
+  const plan = planOf("openrouter/org/model-a", [chosen], {});
   const rowById = new Map(makeCatalog(["model-a"]).map((c) => [c.id, c]));
   const { chainUpserts } = buildChains({ plans: [{ role: "default", plan }], settings: DEFAULT_SETTINGS, rowById, keepKeys: [], writtenKeys: [], tier: "billed" });
   assert.deepEqual(chainUpserts["openrouter/org/model-a"], ["flocta/org/model-a"]);
@@ -299,7 +298,7 @@ test("an image role's chain skips a text-only provider row", () => {
   const rowById = new Map(makeCatalog(["model-a"]).map((c) => [c.id, c]));
   const chain = (def: Record<string, unknown>): string[] => {
     const chosen = chainCandidate("model-a", "openrouter", offers);
-    const plan = planOf("openrouter/org/model-a", [chosen], { providerPriority: ["flocta", "other"], ...def });
+    const plan = planOf("openrouter/org/model-a", [chosen], { ...def });
     return buildChains({ plans: [{ role: "vision", plan }], settings: DEFAULT_SETTINGS, rowById, keepKeys: [], writtenKeys: [], tier: "billed" }).chainUpserts[
       "openrouter/org/model-a"
     ];
@@ -313,7 +312,7 @@ test("an image role's chain skips a text-only provider row", () => {
 test("a fallback candidate is chained on its effective provider with its own thinking level", () => {
   const chosen = chainCandidate("model-a", "openrouter", {});
   const fallback = chainCandidate("model-b", "flocta", { flocta: { catalogId: "org/model-b", price: 2, thinking: ["high"], input: ["text"] } });
-  const plan = planOf("openrouter/org/model-a", [chosen, fallback], { providerPriority: ["flocta"], thinking: "high" }, "high");
+  const plan = planOf("openrouter/org/model-a", [chosen, fallback], { thinking: "high" }, "high");
   const rowById = new Map(makeCatalog(["model-a", "model-b"], ["high"]).map((c) => [c.id, c]));
   const { chainUpserts } = buildChains({ plans: [{ role: "default", plan }], settings: DEFAULT_SETTINGS, rowById, keepKeys: [], writtenKeys: [], tier: "billed" });
   assert.deepEqual(chainUpserts["openrouter/org/model-a"], ["flocta/org/model-b:high"]);
@@ -325,7 +324,7 @@ test("a non-OpenRouter chain value is bare when the provider row has no off", ()
   // trap, issue #135).
   const chosen = chainCandidate("model-a", "openrouter", {});
   const fallback = chainCandidate("model-b", "flocta", { flocta: { catalogId: "org/model-b", price: 2, thinking: [], input: ["text"] } });
-  const plan = planOf("openrouter/org/model-a", [chosen, fallback], { providerPriority: ["flocta"], thinking: "off" }, "off");
+  const plan = planOf("openrouter/org/model-a", [chosen, fallback], { thinking: "off" }, "off");
   const rowById = new Map(makeCatalog(["model-a", "model-b"]).map((c) => [c.id, c]));
   const { chainUpserts } = buildChains({ plans: [{ role: "default", plan }], settings: DEFAULT_SETTINGS, rowById, keepKeys: [], writtenKeys: [], tier: "billed" });
   assert.deepEqual(chainUpserts["openrouter/org/model-a"], ["flocta/org/model-b"]);

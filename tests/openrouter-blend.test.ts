@@ -170,14 +170,13 @@ test("a find-only route carries its input price into the blend", () => {
   assert.ok(Math.abs(enrichment.m.price - 2) < 1e-9);
 });
 
-// --- provider priority: the OpenRouter path is unchanged on an empty list (#116) ---
+// --- provider offers are serving paths (issue #152) -------------------------
 
-test("rankRole: an empty priority list ignores provider offers and keeps the OpenRouter blend", () => {
+test("rankRole: a provider offer is a path and can win on value", () => {
   const m = { ...makeModel("m", 40, 5, 100), providerOffers: { flocta: { catalogId: "m", price: 2, thinking: [], input: ["text"] } } };
   const def: RoleDef = { description: "", weights: { general: 0.5, price: 0.5 }, required: ["general", "price"] };
   const [r] = rankRole(def, [m]);
-  assert.equal(r.provider, "openrouter");
-  assert.equal(r.priceSource, "openrouter");
-  assert.equal(r.providerBonus, 0);
-  assert.equal(r.priceEff, 5); // the OpenRouter blend, not the flocta offer
+  assert.equal(r.provider, "flocta");
+  assert.equal(r.priceSource, "reference");
+  assert.equal(r.priceEff, 2); // the flocta offer, not the OpenRouter blend
 });

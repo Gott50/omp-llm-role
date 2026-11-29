@@ -33,23 +33,20 @@
 
 import { filterCatalog, pruneRoutesToAllowed, resolveProviderVariant, resolveVariant, type CatalogEntry, type KeyAvailability, type Tier } from "../availability.ts";
 import type { RankData } from "../engine.ts";
-import { effectiveProvider, providerOffersFor, providerOrder } from "../provider-priority.ts";
+import { providerOffersFor } from "../provider-priority.ts";
 
 /** Which dataset the explorer ranks: the raw fetch, or the pool the updater writes from. */
 export type PoolMode = "raw" | "as-written";
 
 /** The inputs the as-written pool needs beyond the ranking data: the omp catalog,
  * the key's tier, the account's allowed-providers whitelist (`null` = no
- * whitelist / harvest failed), the keyed-catalog availability (the blocked set,
- * or the availability record), and the global provider priority list (empty =
- * OpenRouter only). */
+ * whitelist / harvest failed), and the keyed-catalog availability (the blocked
+ * set, or the availability record). */
 export type PoolInputs = {
   catalog: CatalogEntry[];
   tier: Tier;
   allowed: ReadonlySet<string> | null;
   availability: KeyAvailability;
-  /** The scope's global `providerPriority` (spec #116). Empty = today's pool. */
-  providerPriority: string[];
 };
 
 /** The as-written pool: `rank` with the catalog/tier gate, the
@@ -58,29 +55,25 @@ export type PoolInputs = {
 export function asWrittenPool(rank: RankData, inputs: PoolInputs): RankData {
   const tier = inputs.tier;
   const eligible = filterCatalog(inputs.catalog, tier);
-  const order = providerOrder(inputs.providerPriority);
+  const providers = [...new Set(inputs.catalog.map((c) => c.provider))].filter((p) => p !== "openrouter");
   const t: "billed" | "free" = tier === "free" ? "free" : "billed";
-  // The gate keeps a model that resolves on OpenRouter OR on any prioritized
-  // provider; an empty list leaves only the OpenRouter arm, today's behavior.
+  // The gate keeps a model that resolves on OpenRouter OR on any provider omp
+  // has set up.
   const gated = tier === "none"
     ? []
     : rank.models.filter(
         (m) =>
           resolveVariant(m.id, eligible, t) !== null ||
-          order.some((p) => p !== "openrouter" && resolveProviderVariant(m.id, p, inputs.catalog, t) !== null),
+          providers.some((p) => resolveProviderVariant(m.id, p, inputs.catalog, t) !== null),
       );
   const allowed = inputs.allowed;
   const routed = pruneRoutesToAllowed(gated, allowed).models;
   const availability = inputs.availability;
-  // The keyed prune is OpenRouter-only: a model whose effective provider is a
-  // prioritized non-OpenRouter provider is not key-blocked. The offers are
-  // derived from the catalog on a copy, so the input models are never mutated.
+  // The keyed prune is OpenRouter-only: a model with any provider offer is not
+  // key-blocked. The offers are derived from the catalog on a copy, so the input
+  // models are never mutated.
   const models = availability.active
-    ? routed.filter(
-        (m) =>
-          effectiveProvider({ ...m, providerOffers: providerOffersFor(m, inputs.catalog, order) }, order) !== "openrouter" ||
-          !availability.blocked.has(m.id),
-      )
+    ? routed.filter((m) => Object.keys(providerOffersFor(m, inputs.catalog)).length > 0 || !availability.blocked.has(m.id))
     : routed;
   return { ...rank, models };
 }

@@ -35,7 +35,7 @@ import { cachedSourceInfo, loadDeclaredSources } from "../benchmark-sources.ts";
 import { computeRankings, effectiveThinkingLevel, loadRankData, paretoFrontier, roleLambda, type Model, type Ranked, type RoleDef } from "../engine.ts";
 import { focusMetricsOf } from "../explorer/explain.ts";
 import { providerLevelSuffix } from "../provider-priority.ts";
-import { DEFAULT_ROLES as ROLES, DEFAULT_SETTINGS, readPluginSettingsMap, resolveSettings, type ResolvedSettings } from "../settings.ts";
+import { DEFAULT_ROLES as ROLES, readPluginSettingsMap, resolveSettings, type ResolvedSettings } from "../settings.ts";
 
 const execFileP = promisify(execFile);
 
@@ -251,7 +251,7 @@ function formatRankings(
 export function formatModelRolesYaml(rankings: Record<string, Ranked[]>, roles: Record<string, RoleDef>, catalog: CatalogEntry[]): string {
   const lines: string[] = [
     "# Suggested settings.modelRoles (best-fit #1 per role, resolved via the omp catalog).",
-    "# Selectors are <provider>/<id> (openrouter unless a provider priority is set); the omp-llm-role plugin writes this block daily.",
+    "# Selectors are <provider>/<id> (openrouter unless a provider offer wins); the omp-llm-role plugin writes this block daily.",
     "modelRoles:",
   ];
   for (const role of Object.keys(roles)) {
@@ -288,32 +288,12 @@ export function formatModelRolesYaml(rankings: Record<string, Ranked[]>, roles: 
 
 /**
  * The roles the report ranks: the shipped defaults (the `--all` filter keeps
- * every role, otherwise the enabled ones), with ONLY the provider keys overlaid
- * from the resolved plugin settings. The role set and every other knob stay the
- * shipped defaults — the committed report is a shipped artifact, so a machine's
- * tuned defs (`cacheHitRate`, price caps, endpoint filters) must never leak into
- * it. `settings.roles[name]` is the resolved def, so its provider keys are the
- * authored value or the global fill; a role absent from it (e.g. `designer`
- * when the lock does not enable it) takes the global.
+ * every role, otherwise the enabled ones). The committed report is a shipped
+ * artifact, so a machine's tuned defs (`cacheHitRate`, price caps, endpoint
+ * filters) must never leak into it.
  */
-export function reportRoles(settings: ResolvedSettings | undefined, all: boolean): Record<string, RoleDef> {
-  const globalPriority = settings?.providerPriority ?? [];
-  const globalBonus = settings?.providerBonus ?? DEFAULT_SETTINGS.providerBonus;
-  return Object.fromEntries(
-    Object.entries(ROLES)
-      .filter(([, d]) => all || d.enabled !== false)
-      .map(([name, def]) => {
-        const authored = settings?.roles?.[name];
-        return [
-          name,
-          {
-            ...def,
-            providerPriority: authored?.providerPriority ?? globalPriority,
-            providerBonus: authored?.providerBonus ?? globalBonus,
-          },
-        ];
-      }),
-  );
+export function reportRoles(_settings: ResolvedSettings | undefined, all: boolean): Record<string, RoleDef> {
+  return Object.fromEntries(Object.entries(ROLES).filter(([, d]) => all || d.enabled !== false));
 }
 
 // ---------------------------------------------------------------------------
@@ -344,8 +324,8 @@ async function main(): Promise<number> {
   // Shipped defaults rank the omp built-in roles only; `--all` adds opt-in roles
   // (designer) — which also pulls in their exclusive sources (Design Arena).
   // The plugin settings (the lock file's `omp-llm-role` map) supply ONLY the
-  // provider priority/bonus, so the report's suggested selectors match the
-  // plugin's run. The role set and every other knob stay the shipped defaults:
+  // provider discounts, so the report's suggested selectors match the plugin's
+  // run. The role set and every other knob stay the shipped defaults:
   // the committed report is a shipped artifact, so a machine's tuned defs
   // (cacheHitRate, price caps, endpoint filters) must never leak into it. No
   // lock entry keeps today's behavior exactly: the shipped defaults and an

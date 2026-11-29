@@ -27,10 +27,9 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { applyBenchmarkScores, loadBenchmarkScores, loadDeclaredSources, normalizeDesignId, parseWritingEvidence, sourceForMetric } from "./benchmark-sources.ts";
 import {
-  providerBonusFor,
-  providerOrder,
-  providerOrderForRole,
   modelSupportsCapability,
+  openRouterThinkingLevel,
+  providerPassesGates,
   requiredCapabilities,
   type PriceSource,
   type ProviderOffer,
@@ -241,12 +240,6 @@ export type RoleDef = {
    * sources are fetched) but never rewrites its `modelRoles` selector or fallback
    * chain, and never removes it. Enable/disable still applies. */
   locked?: boolean;
-  /** Ordered omp provider ids this role prefers (issue #116); overrides the
-   * global `providerPriority` (authored-wins). Empty/absent = OpenRouter only. */
-  providerPriority?: string[];
-  /** Soft provider preference (0–1) for this role; overrides the global
-   * `providerBonus`. Applied in the selection comparison, never in `value`. */
-  providerBonus?: number;
 };
 
 /** One role's ranking: `q` is the price-free quality composite (parts sum to it),
@@ -258,11 +251,8 @@ export type Ranked = {
   q: number;
   priceEff: number;
   parts: Record<string, number>;
-  /** Effective provider of the model (issue #116): the first listed provider
-   * that offers it, else `openrouter`. */
+  /** The serving path's provider: `openrouter` or a non-OpenRouter provider id. */
   provider: string;
-  /** Provider preference term for the selection comparison (never in `value`). */
-  providerBonus: number;
   /** Where `priceEff` came from: the gateway blend, a provider reference price,
    * or the OpenRouter blend used as a proxy. */
   priceSource: PriceSource;
@@ -1311,7 +1301,6 @@ export function rankRole(def: RoleDef, models: Model[], discounts: ProviderDisco
     priceEff: p.priceEff,
     parts: p.parts,
     provider: p.provider,
-    providerBonus: p.providerBonus,
     priceSource: p.priceSource,
   }));
   ranked.sort((a, b) => {
@@ -1361,12 +1350,7 @@ export type BarSelection = {
  * updater can fall through a probe-blocked pick to the next-cheapest
  * bar-clearing candidate while the bar itself stays fixed. */
 export function pickOrder(a: Ranked, b: Ranked): number {
-  // The provider preference is a price-fraction discount on the bar-clearing
-  // order (issue #116): `effectivePrice = priceEff × (1 − providerBonus)`. A
-  // zero bonus leaves the honest price order byte-identical.
-  const ea = a.priceEff * (1 - (a.providerBonus ?? 0));
-  const eb = b.priceEff * (1 - (b.providerBonus ?? 0));
-  if (ea !== eb) return ea - eb;
+  if (a.priceEff !== b.priceEff) return a.priceEff - b.priceEff;
   if (a.q !== b.q) return b.q - a.q;
   return a.model.id < b.model.id ? -1 : a.model.id > b.model.id ? 1 : 0;
 }
@@ -1410,10 +1394,10 @@ export type ServingPath = {
 
 /** The serving paths of a model for a role. A pinned role has exactly one: the
  * pinned OpenRouter route (and no provider offers). An unpinned role gets each
- * gate-passing OpenRouter route (when OpenRouter is in the role's narrowed
- * order) plus each non-OpenRouter provider offer in the narrowed order. The
- * narrowed order applies the image gate and the thinking gate, so a provider
- * that cannot serve the role is not a path. A model with no gate-passing route
+ * gate-passing OpenRouter route plus every provider offer the model carries
+ * (`model.providerOffers`, populated for every catalog provider). The
+ * per-provider capability and thinking gates apply, so a provider that cannot
+ * serve the role is not a path. A model with no gate-passing OpenRouter route
  * keeps one blend path (`openrouter`), so the OpenRouter arm is never silently
  * dropped. */
 export function servingPathsFor(model: Model, def: RoleDef): ServingPath[] {
@@ -1422,20 +1406,31 @@ export function servingPathsFor(model: Model, def: RoleDef): ServingPath[] {
       .filter((route) => route.providerSlug === def.providerPin)
       .map((route) => ({ id: `openrouter@${route.providerSlug}`, provider: "openrouter", routeSlug: route.providerSlug, route, offer: null }));
   }
-  const order = providerOrder(def.providerPriority ?? []);
-  const roleOrder = providerOrderForRole(model, order, requiredCapabilities(def.filters), def.thinking);
+  const required = requiredCapabilities(def.filters);
+  const orLevel = def.thinking === undefined ? undefined : openRouterThinkingLevel(model, def.thinking);
   const paths: ServingPath[] = [];
-  for (const provider of roleOrder) {
-    if (provider === "openrouter") {
-      const routes = rankedRoutes(model, def);
-      if (routes.length === 0) paths.push({ id: "openrouter", provider: "openrouter", routeSlug: null, route: null, offer: null });
-      for (const route of routes) paths.push({ id: `openrouter@${route.providerSlug}`, provider: "openrouter", routeSlug: route.providerSlug, route, offer: null });
-    } else {
-      const offer = model.providerOffers?.[provider];
-      if (offer) paths.push({ id: provider, provider, routeSlug: null, route: null, offer });
-    }
+  // The OpenRouter arm is gated on the model's own gateway capabilities.
+  if (required.every((capability) => modelSupportsCapability(model, capability))) {
+    const routes = rankedRoutes(model, def);
+    if (routes.length === 0) paths.push({ id: "openrouter", provider: "openrouter", routeSlug: null, route: null, offer: null });
+    for (const route of routes) paths.push({ id: `openrouter@${route.providerSlug}`, provider: "openrouter", routeSlug: route.providerSlug, route, offer: null });
+  }
+  // Every provider offer the model carries, gated on its own row.
+  for (const [provider, offer] of Object.entries(model.providerOffers ?? {})) {
+    if (!providerPassesGates(offer, required, def.thinking, orLevel)) continue;
+    paths.push({ id: provider, provider, routeSlug: null, route: null, offer });
   }
   return paths;
+}
+
+/** The path's undiscounted, pre-thinking base price: the route's billed price,
+ * the provider offer's reference price, or the OpenRouter blend (the no-route
+ * fallback and the provider's labelled proxy). Null when no price is usable. */
+export function pathBasePrice(path: ServingPath, model: Model, cacheHitRate: number): number | null {
+  if (path.route !== null) return routeEffectivePrice(path.route, cacheHitRate);
+  if (path.provider === "openrouter") return model.price;
+  if (path.offer?.price != null) return path.offer.price;
+  return model.price;
 }
 
 /** One (model, serving path) candidate row: the real ranking. Each path carries
@@ -1455,12 +1450,16 @@ export type PathRow = {
   q: number;
   /** the path's own thinking-adjusted price */
   priceEff: number;
+  /** the path's undiscounted base price (the route's billed price, the
+   * provider offer's reference price, or the OpenRouter blend). */
+  basePrice: number;
+  /** the thinking levels the path advertises (the route's or the offer's). */
+  levels: string[] | undefined;
   /** the path's throughput: the route's p50, or the OpenRouter blend for a
    * provider path / a route with no p50. */
   throughput: number | null;
   /** the path's own q parts */
   parts: Record<string, number>;
-  providerBonus: number;
   priceSource: PriceSource;
   thinking: SuffixLevel;
 };
@@ -1479,8 +1478,6 @@ export function rankPaths(def: RoleDef, models: Model[], discounts: ProviderDisc
   const qW = 1 - wPrice;
   const lambda = roleLambda(def);
   const cacheHitRate = def.cacheHitRate ?? 0;
-  const order = providerOrder(def.providerPriority ?? []);
-  const bonus = def.providerBonus ?? 0;
   const cap = def.filters?.maxPriceUsdPerM ?? 0;
   const out: PathRow[] = [];
   for (const m of models) {
@@ -1489,36 +1486,19 @@ export function rankPaths(def: RoleDef, models: Model[], discounts: ProviderDisc
     // has no serving path for this role.
     const em = endpointFilteredModel(m, def.filters, cacheHitRate);
     if (em === null) continue;
-    // The capability gate. A pinned role has only the OpenRouter arm, so it is
-    // gated on the model's own gateway capabilities; an unpinned role is gated
-    // on its narrowed provider order (an empty order means nothing can serve it).
+    // A pinned role has only the OpenRouter arm, so it is gated on the model's
+    // own gateway capabilities; an unpinned role's paths are gated in
+    // `servingPathsFor` (an empty path list means nothing can serve it).
     const required = requiredCapabilities(def.filters);
-    if (def.providerPin !== undefined) {
-      if (!required.every((capability) => modelSupportsCapability(em, capability))) continue;
-    } else if (providerOrderForRole(em, providerOrder(def.providerPriority ?? []), required, def.thinking).length === 0) {
-      continue;
-    }
+    if (def.providerPin !== undefined && !required.every((capability) => modelSupportsCapability(em, capability))) continue;
     for (const path of servingPathsFor(em, def)) {
       const levels = path.provider === "openrouter" ? em.thinkingLevels : path.offer?.thinking;
       // The path's own price basis: the route's billed price, the provider
       // offer's reference price, or the OpenRouter blend (the no-route fallback
       // and the provider's labelled proxy).
-      let basePrice: number | null;
-      let priceSource: PriceSource;
-      if (path.route !== null) {
-        basePrice = routeEffectivePrice(path.route, cacheHitRate);
-        priceSource = "openrouter";
-      } else if (path.provider === "openrouter") {
-        basePrice = em.price;
-        priceSource = "openrouter";
-      } else if (path.offer?.price != null) {
-        basePrice = path.offer.price;
-        priceSource = "reference";
-      } else {
-        basePrice = em.price;
-        priceSource = "openrouter-proxy";
-      }
+      const basePrice = pathBasePrice(path, em, cacheHitRate);
       if (basePrice == null) continue;
+      const priceSource: PriceSource = path.route !== null || path.provider === "openrouter" ? "openrouter" : path.offer?.price != null ? "reference" : "openrouter-proxy";
       // The cap gates the undiscounted price the role would pay before any
       // provider discount (the discount is an overlay, not a price claim).
       if (cap > 0 && thinkingAdjustedPrice(em, def, basePrice, levels) > cap) continue;
@@ -1540,9 +1520,10 @@ export function rankPaths(def: RoleDef, models: Model[], discounts: ProviderDisc
         value: rv.value,
         q: rv.q,
         priceEff: rv.priceEff,
+        basePrice,
+        levels,
         throughput: roleMetricValue(em, "throughput", path.route, cacheHitRate),
         parts: rv.parts,
-        providerBonus: providerBonusFor(path.provider, order, bonus),
         priceSource,
         thinking: def.thinking === undefined ? "off" : effectiveThinkingLevel(def.thinking, levels, em.thinking),
       });

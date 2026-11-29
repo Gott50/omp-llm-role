@@ -64,7 +64,7 @@ test("rankPaths adds a provider offer as its own path (no dedup)", () => {
     { provider: "flocta", id: "org/a", selector: "flocta/org/a", name: "a", contextWindow: null, maxTokens: null, reasoning: true, thinking: [], input: ["text"], cost: { input: 1, output: 3 } },
   ];
   enrichCatalogData(models, catalog);
-  const def: RoleDef = { ...DEF, providerPriority: ["flocta"] };
+  const def: RoleDef = { ...DEF };
   const paths = rankPaths(def, models);
   assert.deepEqual(paths.map((p) => p.path).sort(), ["flocta", "openrouter@r1"]);
   const flocta = paths.find((p) => p.path === "flocta");
@@ -135,7 +135,7 @@ test("the path order is total and stable", () => {
 test("a provider discount applies only to a reference path", () => {
   const m = makeModel("m", 40, 5, 100);
   m.providerOffers = { flocta: { catalogId: "org/m", price: 2, thinking: [], input: ["text"] } };
-  const def: RoleDef = { ...DEF, providerPriority: ["flocta"] };
+  const def: RoleDef = { ...DEF };
   const base = rankPaths(def, [m]);
   const discounted = rankPaths(def, [m], { flocta: 0.9 });
   const floctaBase = base.find((p) => p.path === "flocta");
@@ -158,7 +158,7 @@ test("a provider discount applies only to a reference path", () => {
 test("a discount can flip the merged provider", () => {
   const m = makeModel("m", 40, 5, 100);
   m.providerOffers = { flocta: { catalogId: "org/m", price: 6, thinking: [], input: ["text"] } };
-  const def: RoleDef = { ...DEF, providerPriority: ["flocta"] };
+  const def: RoleDef = { ...DEF };
   assert.equal(rankRole(def, [m])[0].provider, "openrouter"); // 5 < 6
   assert.equal(rankRole(def, [m], { flocta: 0.9 })[0].provider, "flocta"); // 0.6 < 5
 });
@@ -167,7 +167,7 @@ test("a pinned role has exactly one serving path and no provider offers", () => 
   const m = makeModel("m", 40, 5, 100);
   m.routes = [route({ providerSlug: "pin", price: 2 }), route({ id: "r2", providerSlug: "other", price: 1 })];
   m.providerOffers = { flocta: { catalogId: "org/m", price: 0.1, thinking: [], input: ["text"] } };
-  const def: RoleDef = { ...DEF, providerPin: "pin", providerPriority: ["flocta"] };
+  const def: RoleDef = { ...DEF, providerPin: "pin" };
   const paths = rankPaths(def, [m]);
   assert.deepEqual(paths.map((p) => p.path), ["openrouter@pin"]);
   assert.equal(paths[0].priceEff, 2);
@@ -228,7 +228,7 @@ test("merged mode with a provider priority pins the thinking gate's merged effec
   // the model's own level.
   const m = { ...makeModel("a", 90, 1, 100), thinking: true, thinkingLevels: ["low", "medium", "high"] };
   m.providerOffers = { flocta: { catalogId: "org/a", price: 0.5, thinking: [], input: ["text"] } };
-  const def: RoleDef = { ...DEF, thinking: "medium", providerPriority: ["flocta"] };
+  const def: RoleDef = { ...DEF, thinking: "medium" };
   const merged = rankRole(def, [m]);
   assert.equal(merged.length, 1);
   assert.equal(merged[0].provider, "openrouter");

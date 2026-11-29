@@ -138,16 +138,6 @@ export function readScopeRoles(scope: Scope, userLockPath: string): { roles: Rec
   // defaults on a clone, so the editor always has a value to render and the
   // shared `DEFAULT_ROLES` objects are never mutated.
   const universe = roleUniverse(raw, settings.roles);
-  for (const [name, entry] of Object.entries(universe)) {
-    universe[name] = {
-      ...entry,
-      def: {
-        ...entry.def,
-        providerPriority: entry.def.providerPriority ?? [],
-        providerBonus: entry.def.providerBonus ?? DEFAULT_SETTINGS.providerBonus,
-      },
-    };
-  }
   return {
     roles: settings.roles,
     universe,
@@ -161,15 +151,6 @@ export function readScopeRoles(scope: Scope, userLockPath: string): { roles: Rec
     raw,
     errors,
   };
-}
-
-/** The provider priority the as-written pool honors: the union of the global
- * list and every role's per-role override (the updater's own union), minus
- * `openrouter` (the implicit last resort, never a pool gate). A model only a
- * per-role priority offers must stay in the pool, or the role's table would
- * silently lose it. */
-export function poolProviderPriority(global: readonly string[], roles: Record<string, RoleDef>): string[] {
-  return [...new Set([...global, ...Object.values(roles).flatMap((d) => d.providerPriority ?? [])])].filter((p) => p !== "openrouter");
 }
 
 /** The agent dir a scope's `config.yml`, state and history live in: the
