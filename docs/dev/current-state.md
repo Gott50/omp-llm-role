@@ -34,7 +34,12 @@ Neither is re-derived on read.
   page returns a non-OK status (the response body is cancelled). The report was
   regenerated at the cut and is **unchanged** — 456 models, 151 with OpenRouter
   throughput, 150 priced; eligible 143 (vision 81, designer 98) — and no leader
-  moved.
+  moved. **The CLI fix was incomplete in 1.9.0** (live verification of the
+  published artifact still hung): undici's keep-alive pool holds an idle socket
+  to openrouter.ai open with zero active requests, so the process stayed alive
+  after the report was written. **1.9.1** (patch, issue #139) completes it — the
+  CLI exits explicitly after flushing its output (`exitAfterFlush`), and every
+  fetch site cancels a non-OK response body. No ranking change.
 
 - Provider-aware ranking (2026-11-28, issues #135–#137): the explorer gains a
   **merge-providers toggle** (session-only, beside `hide key-blocked`; unchecked,

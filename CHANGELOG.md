@@ -8,6 +8,14 @@ Entry and version-bump policy: [`docs/dev/releasing.md`](docs/dev/releasing.md).
 
 ## [Unreleased]
 
+### Fixed
+
+- **The CLI report now exits after writing** — the 1.9.0 body-cancel fix was
+  insufficient: undici's keep-alive pool holds an idle socket to openrouter.ai
+  open, so the process stayed alive after the report was written. The CLI now
+  exits explicitly after flushing its output, and every fetch site cancels a
+  non-OK response body. (issue #139)
+
 ## [1.9.0] - 2026-11-29
 
 ### Added
