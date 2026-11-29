@@ -2245,14 +2245,17 @@ test("Export always writes the per-path chain; the merge toggle is view-only (is
     assert.ok(mergedChains !== null && typeof mergedChains === "object" && "status" in mergedChains);
     assert.equal(mergedChains.status, "written");
     assert.equal(existsSync(configPath), true);
+    const afterMerged = readFileSync(configPath, "utf8");
     // Toggling merge does not change the write.
     await postJson(handle.url, "/api/merge", { merge: false });
     const unmerged = await postJson(handle.url, "/api/export", { roles: { tiny: TINY } });
     assert.equal(unmerged.body.ok, true);
     const chains = unmerged.body.chains;
     assert.ok(chains !== null && typeof chains === "object" && "status" in chains);
-    // The toggle does not change the write: the second export is a no-op.
+    // The toggle does not change the write: the second export is a no-op and
+    // the file bytes are identical.
     assert.equal(chains.status, "noop");
+    assert.equal(readFileSync(configPath, "utf8"), afterMerged);
     const doc = parseYaml(readFileSync(configPath, "utf8")) as { modelRoles: Record<string, string>; retry: { fallbackChains: Record<string, string[]> } };
     // The role selector is written too, so the chain key is not orphaned.
     assert.match(doc.modelRoles.tiny, /^openrouter\/org\/alpha@r[12]:off$/);

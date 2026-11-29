@@ -261,16 +261,15 @@ test("the override cannot resurrect a disabled role", async () => {
 });
 
 test("the chain is rebuilt from the newly chosen model under the override", async () => {
-  const base = { switchMargin: 0.6, priceSwitchFraction: 0 };
+  const base = { switchMargin: 0.6, priceSwitchFraction: 0, fallbackQualityFloor: 0 };
   // Without the override the incumbent stays: its own chain key holds its fallbacks.
   const kept = await writeRun(MODELS, OVERRIDE_CONFIG, base);
   assert.equal(kept.result.decisions.find((d) => d.role === "default")?.reason, "kept-margin");
-  // The next path is below the quality floor, so no chain is written.
-  assert.equal(kept.chains["openrouter/org/model-b"], undefined);
+  assert.deepEqual(kept.chains["openrouter/org/model-b"], ["openrouter/org/model-c:off"]);
   // With the override the selector moves to the leader and the chain follows it —
   // the model-b key is not written at all.
   const forced = await writeRun(MODELS, OVERRIDE_CONFIG, base, { switchMargin: 0 });
-  assert.deepEqual(forced.chains["openrouter/org/model-a"], ["openrouter/org/model-b:off"]);
+  assert.deepEqual(forced.chains["openrouter/org/model-a"], ["openrouter/org/model-b:off", "openrouter/org/model-c:off"]);
   assert.equal(forced.chains["openrouter/org/model-b"], undefined);
   assert.equal(forced.modelRoles.default, "openrouter/org/model-a:off");
 });
