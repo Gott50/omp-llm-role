@@ -373,6 +373,22 @@ test("day gate: second same-day run without force is a silent no-op", async () =
   assert.deepEqual(second.decisions, []);
   assert.equal(second.wrote, false);
 });
+
+test("day gate: a forced dry run still decides on a stamped day, an unforced one does not", async () => {
+  const dir = setupAgentDir('modelRoles:\n  default: "openrouter/org/model-b"\n');
+  const deps = fakeDeps(MODELS);
+  const first = await runInTempDir(dir, () => runUpdater("manual", deps, { force: true }));
+  assert.equal(first.wrote, true);
+  // `--dry-run` passes `force: true` so the preview is not swallowed by the day
+  // gate: the decisions are reported, nothing is written.
+  const preview = await runInTempDir(dir, () => runUpdater("manual", deps, { force: true, dryRun: true }));
+  assert.ok(preview.decisions.length > 0);
+  assert.equal(preview.wrote, false);
+  // Without force the same-day gate returns an empty decision list.
+  const unforced = await runInTempDir(dir, () => runUpdater("manual", deps, { dryRun: true }));
+  assert.deepEqual(unforced.decisions, []);
+  assert.equal(unforced.wrote, false);
+});
 // ---------------------------------------------------------------------------
 // Spec #116: the provider bonus in the value-mode ladder, and a provider change
 // on the same model as a normal switch. Driven through the exported ladder

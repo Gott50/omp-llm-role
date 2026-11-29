@@ -49,8 +49,17 @@ passing.
    line and the row's `switchMargin` field appear only when the override is
    active. The parser (`parseRefreshRolesArgs`): `--no-margin` → the override, no
    args → none, any other token (including `--no-margin=0.05`) → the usage line
-   and **no run**; the handler hands the parsed opts to the updater, and the
-   extension still registers `/refresh-roles` with its siblings.
+   and **no run**; `--dry-run` → `{ dryRun: true }` and the handler hands the
+   updater `{ force: true, dryRun: true }` (with `--no-margin` too, as
+   `{ force: true, dryRun: true, switchMargin: 0 }`); `--help`/`-h` → the help
+   outcome, the handler prints the usage block and never calls the runner; the
+   completion provider offers every flag on an empty prefix, filters on `--n`,
+   and returns `null` past the first flag (`--no-margin `) and on no match. The
+   day gate's dry-run counterpart: after a forced run stamps the day, a same-day
+   forced dry run still returns non-empty decisions and writes nothing, while a
+   same-day unforced dry run returns none. The handler hands the parsed opts to
+   the updater, and the extension still registers `/refresh-roles` with its
+   siblings.
 6. **Chain pruning + the quality floor** (`chain-pruning.test.ts`,
    `chain-quality-floor.test.ts`) — plugin-written stale keys removed;
    owner-written keys preserved; `writeFallbackChains: false`; a role that left
