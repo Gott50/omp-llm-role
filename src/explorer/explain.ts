@@ -358,8 +358,8 @@ export function rankRows(def: RoleDef, models: Model[], baseline: Ranked[], avai
  * re-ranks — and the frontier is the model's merged frontier; only the
  * path-specific price basis, throughput and provider fields differ. */
 export function rankPathRows(def: RoleDef, models: Model[], baseline: Ranked[], availability?: KeyAvailability, profile?: TokenProfile | null, bar?: BarSelection | null): RankRow[] {
-  const paths = rankPaths(def, models);
   const merged = rankRole(def, models);
+  const paths = rankPaths(def, models, merged);
   const mergedRank = new Map<string, number>();
   merged.forEach((r, i) => mergedRank.set(r.model.id, i + 1));
   const frontier = paretoFrontier(merged);

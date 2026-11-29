@@ -1512,14 +1512,15 @@ export type PathRow = {
  * expanded into its serving paths as sub-rows under it. The model order, `q`
  * and `value` are the merged ones, so unchecking the toggle never changes a
  * model's rank; paths keep their own price basis, throughput and provider
- * fields. There is no dedup and no re-sort. */
-export function rankPaths(def: RoleDef, models: Model[]): PathRow[] {
-  const merged = rankRole(def, models);
+ * fields. There is no dedup and no re-sort. An optional precomputed merged
+ * ranking may be passed to avoid recomputing `rankRole`. */
+export function rankPaths(def: RoleDef, models: Model[], merged?: Ranked[]): PathRow[] {
+  const ranked = merged ?? rankRole(def, models);
   const order = providerOrder(def.providerPriority ?? []);
   const bonus = def.providerBonus ?? 0;
   const cacheHitRate = def.cacheHitRate ?? 0;
   const out: PathRow[] = [];
-  for (const r of merged) {
+  for (const r of ranked) {
     const em = r.model;
     for (const path of servingPathsFor(em, def)) {
       const levels = path.provider === "openrouter" ? em.thinkingLevels : path.offer?.thinking;
