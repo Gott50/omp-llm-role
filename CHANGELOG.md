@@ -29,6 +29,16 @@ Entry and version-bump policy: [`docs/dev/releasing.md`](docs/dev/releasing.md).
   basis. `rankPaths`/`rankRole` accept a provider-discount map (wired to a
   setting in #151). (issue #150)
 
+### Removed
+
+- **`providerPriority` and `providerBonus`** — removed end to end. The per-path
+  ranking makes every provider offer a serving path, so there is no priority
+  list or bonus to configure; `providerDiscounts` is the replacement. The keys
+  are gone from the role def, the shipped defaults, the settings schema, the
+  explorer Settings panel and role editor, the CLI report, and the README;
+  `resolveSettings` no longer reads them, and the next settings write strips the
+  global, flat per-role, and nested `roles.<name>` forms. (issue #152)
+
 ## [1.9.1] - 2026-11-29
 
 ### Fixed
