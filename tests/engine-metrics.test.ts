@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildModels, cardinalMetric, fetchPageRecords, rankRole, roleLambda, type RoleDef } from "../src/engine.ts";
+import { buildModels, cardinalMetric, fetchDesignArenaBoard, fetchLeaderboardPage, fetchOpenRouterFind, fetchPageRecords, rankRole, roleLambda, type RoleDef } from "../src/engine.ts";
 import { METRIC_META } from "../src/explorer/explain.ts";
 import { makeModel, makeRow } from "./helpers.ts";
 
@@ -309,6 +309,57 @@ test("fetchPageRecords cancels the body of a permanent 404 and gives up immediat
     const recs = await fetchPageRecords("org/missing");
     assert.equal(recs, null);
     assert.equal(fetchCalls, 1);
+    assert.equal(cancelCalls, 1);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+// Issue #139: every fetch site must release a non-OK response body, not just
+// `fetchPageRecords`. An unread, uncancelled body keeps undici's keep-alive
+// socket busy and the CLI process alive after the report is written.
+function nonOkResponse(status: number, onCancel: () => void): Response {
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode("error"));
+    },
+    cancel() {
+      onCancel();
+    },
+  });
+  return new Response(body, { status });
+}
+
+test("fetchLeaderboardPage cancels the body of a non-OK leaderboard page and throws", async () => {
+  const original = globalThis.fetch;
+  let cancelCalls = 0;
+  globalThis.fetch = (async () => nonOkResponse(500, () => cancelCalls++)) as typeof fetch;
+  try {
+    await assert.rejects(fetchLeaderboardPage("https://llm-stats.com/leaderboards/llm-leaderboard"), /HTTP 500/);
+    assert.equal(cancelCalls, 1);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test("fetchOpenRouterFind cancels the body of a non-OK find response and reports the status", async () => {
+  const original = globalThis.fetch;
+  let cancelCalls = 0;
+  globalThis.fetch = (async () => nonOkResponse(503, () => cancelCalls++)) as typeof fetch;
+  try {
+    assert.deepEqual(await fetchOpenRouterFind(), { ok: false, status: 503 });
+    assert.equal(cancelCalls, 1);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test("fetchDesignArenaBoard cancels the body of a non-OK board response and returns null", async () => {
+  const original = globalThis.fetch;
+  let cancelCalls = 0;
+  globalThis.fetch = (async () => nonOkResponse(429, () => cancelCalls++)) as typeof fetch;
+  try {
+    assert.equal(await fetchDesignArenaBoard("models", "website"), null);
     assert.equal(cancelCalls, 1);
   } finally {
     globalThis.fetch = original;

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -229,4 +229,83 @@ test("--all keeps designer even when the lock does not enable it", () => {
   const multimodal = models().map((m) => ({ ...m, multimodal: true }));
   const yaml = report(lock, multimodal, catalog, true);
   assert.match(yaml, /^ {2}designer: "openrouter\/org\/model-a:off"$/m);
+});
+
+test("the CLI exits after writing the report from a same-day cache (issue #139)", () => {
+  // The keep-alive hang needs a live openrouter.ai socket, so this test cannot
+  // reproduce it: it pins the observable contract (exit 0, report written) and
+  // the static assertion below pins the explicit exit that fixes the hang.
+  // The CLI resolves its caches against the repo root (the module's parent dir),
+  // so the tree is copied to a temp dir and the caches are seeded there.
+  // realpath: the CLI's entry guard compares `import.meta.url` (the resolved
+  // module path) with `process.argv[1]`, so a symlinked temp dir would make the
+  // guard skip `main()` and exit 0 without writing anything.
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "llm-role-exit-")));
+  cpSync(join(import.meta.dirname, "..", "src"), join(dir, "src"), { recursive: true });
+  const today = new Date().toISOString();
+  const cache = join(dir, "cache");
+  mkdirSync(cache, { recursive: true });
+  writeFileSync(
+    join(cache, "llm-stats-fetched-rankings.json"),
+    JSON.stringify({
+      fetchedAt: today,
+      source: "test",
+      modelCount: 1,
+      rankings: [
+        {
+          rank: 1,
+          model_id: "org/model-a",
+          name: "Model A",
+          organization: "org",
+          organization_id: "org",
+          index_general: 40,
+          index_code: 40,
+          index_agents: 40,
+          index_tool_calling: 40,
+        },
+      ],
+    }),
+  );
+  // An empty find payload parses, so no model pages are wanted and no fetch runs.
+  writeFileSync(
+    join(cache, "openrouter-fetched-data.json"),
+    JSON.stringify({ fetchedAt: today, source: "test", modelCount: 0, data: { models: [], endpoint_perf: {} } }),
+  );
+  // `--all` includes designer, which weights `website` — seed both boards.
+  const board = [{ modelId: "org/model-a", elo: 1500, battles: 400, btStdErr: null, winRate: null }];
+  writeFileSync(
+    join(cache, "designarena-fetched-data.json"),
+    JSON.stringify({
+      fetchedAt: today,
+      source: "test",
+      categories: { "models/website": board, "agents/agon_webapps": board },
+    }),
+  );
+  const home = join(dir, "home");
+  const bin = join(dir, "bin");
+  mkdirSync(home, { recursive: true });
+  mkdirSync(bin, { recursive: true });
+  const out = join(dir, "report.md");
+  const res = spawnSync(process.execPath, [join(dir, "src", "cli", "llm-role-rank.ts"), "--all", "--out", out], {
+    cwd: dir,
+    // An empty HOME has no lock file; an empty PATH makes the `omp models ls`
+    // probe fail fast instead of running the machine's omp.
+    env: { ...process.env, HOME: home, PATH: bin },
+    encoding: "utf8",
+    timeout: 30_000,
+  });
+  assert.equal(res.status, 0, res.stderr);
+  assert.ok(readFileSync(out, "utf8").length > 0);
+});
+
+test("the CLI exits explicitly after writing the report (issue #139)", () => {
+  // Static assertion: the child-process test above cannot reproduce the undici
+  // keep-alive hang, so pin the explicit exit that fixes it.
+  const src = readFileSync(join(import.meta.dirname, "..", "src", "cli", "llm-role-rank.ts"), "utf8");
+  const write = src.indexOf("writeFileSync(outPath, report)");
+  assert.ok(write > 0, "the report write must be present");
+  const exit = src.indexOf("process.exit(", write);
+  assert.ok(exit > write, "process.exit must follow the report write");
+  // The success path routes through the flush helper so piped output is not truncated.
+  assert.match(src, /main\(\)\.then\(\s*\(code\) => exitAfterFlush\(code\)/);
 });

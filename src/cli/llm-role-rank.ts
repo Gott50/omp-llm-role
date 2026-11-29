@@ -320,7 +320,7 @@ export function reportRoles(settings: ResolvedSettings | undefined, all: boolean
 // Main
 // ---------------------------------------------------------------------------
 
-async function main(): Promise<void> {
+async function main(): Promise<number> {
   const args = process.argv.slice(2);
   let url = "https://llm-stats.com/leaderboards/llm-leaderboard";
   let top = 10;
@@ -337,7 +337,7 @@ async function main(): Promise<void> {
     else if (args[i] === "--url") url = args[++i];
     else if (args[i] === "--help" || args[i] === "-h") {
       console.log("Usage: node src/cli/llm-role-rank.ts [--top N] [--json] [--out FILE] [--refresh] [--all] [--url URL]");
-      process.exit(0);
+      return 0;
     }
   }
 
@@ -357,7 +357,7 @@ async function main(): Promise<void> {
   if (resolved !== null && resolved.errors.length > 0) {
     console.error("omp-llm-role settings invalid:");
     for (const e of resolved.errors) console.error(`  ${e}`);
-    process.exit(1);
+    return 1;
   }
   const roles = reportRoles(resolved?.settings, all);
   const { models, fetchedAt, source, orMatched, orPriced } = await loadRankData({ refresh, url, roles });
@@ -422,6 +422,30 @@ async function main(): Promise<void> {
   } else {
     console.log(report);
   }
+  return 0;
+}
+
+/**
+ * Exit once stdout/stderr have drained. `process.exit()` truncates output still
+ * buffered for a pipe, so wait for a zero-length write on each stream first.
+ *
+ * The explicit exit is the fix for issue #139: undici's keep-alive pool holds an
+ * idle socket to openrouter.ai open after the fetches, so the event loop never
+ * drains and the process hangs after the report is written. The report itself is
+ * safe — `writeFileSync` has already flushed it to disk.
+ */
+function exitAfterFlush(code: number): void {
+  let pending = 2;
+  const done = (): void => {
+    if (--pending === 0) process.exit(code);
+  };
+  for (const stream of [process.stdout, process.stderr]) {
+    try {
+      stream.write("", done);
+    } catch {
+      done();
+    }
+  }
 }
 
 // Run only when this file is the process entry point (`node src/cli/llm-role-rank.ts`).
@@ -430,8 +454,11 @@ async function main(): Promise<void> {
 const invokedDirectly =
   process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href;
 if (invokedDirectly) {
-  main().catch((err) => {
-    console.error(`error: ${err instanceof Error ? err.message : err}`);
-    process.exit(1);
-  });
+  main().then(
+    (code) => exitAfterFlush(code),
+    (err) => {
+      console.error(`error: ${err instanceof Error ? err.message : err}`);
+      exitAfterFlush(1);
+    },
+  );
 }
