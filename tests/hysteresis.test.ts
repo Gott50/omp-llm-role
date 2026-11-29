@@ -111,8 +111,9 @@ test("current already best -> kept-eligible with identical selector", async () =
 
 test("suffix appended from settings when the catalog entry thinks", async () => {
   const dir = setupAgentDir("other: 1\n");
-  const deps = fakeDeps(MODELS, { roles: { default: { thinking: "high" } } }, {
-    getCatalog: async () => makeCatalog(MODELS.map((m) => m.id), ["high"]),
+  const models = MODELS.map((m) => ({ ...m, metrics: { ...m.metrics } }));
+  const deps = fakeDeps(models, { roles: { default: { thinking: "high" } } }, {
+    getCatalog: async () => makeCatalog(models.map((m) => m.id), ["high"]),
   });
   const result = await runInTempDir(dir, () => runUpdater("manual", deps, { force: true, dryRun: true }));
   assert.equal(result.decisions[0].to, "openrouter/org/model-a:high");
@@ -120,8 +121,9 @@ test("suffix appended from settings when the catalog entry thinks", async () => 
 
 test("an empty thinking[] runs off", async () => {
   const dir = setupAgentDir("other: 1\n");
-  const deps = fakeDeps(MODELS, { roles: { default: { thinking: "high" } } }, {
-    getCatalog: async () => makeCatalog(MODELS.map((m) => m.id), []),
+  const models = MODELS.map((m) => ({ ...m, metrics: { ...m.metrics } }));
+  const deps = fakeDeps(models, { roles: { default: { thinking: "high" } } }, {
+    getCatalog: async () => makeCatalog(models.map((m) => m.id), []),
   });
   const result = await runInTempDir(dir, () => runUpdater("manual", deps, { force: true, dryRun: true }));
   // The catalog's empty list is authoritative: the model runs `off`.
@@ -130,8 +132,9 @@ test("an empty thinking[] runs off", async () => {
 
 test("a pinned level the model does not advertise clamps to its own range", async () => {
   const dir = setupAgentDir("other: 1\n");
-  const deps = fakeDeps(MODELS, { roles: { default: { thinking: "high" } } }, {
-    getCatalog: async () => makeCatalog(MODELS.map((m) => m.id), ["low"]),
+  const models = MODELS.map((m) => ({ ...m, metrics: { ...m.metrics } }));
+  const deps = fakeDeps(models, { roles: { default: { thinking: "high" } } }, {
+    getCatalog: async () => makeCatalog(models.map((m) => m.id), ["low"]),
   });
   const result = await runInTempDir(dir, () => runUpdater("manual", deps, { force: true, dryRun: true }));
   // The model advertises only `low`, so `high` clamps down to `low`.
@@ -158,7 +161,6 @@ retry:
   fallbackChains:
     openrouter/org/model-a:
       - "openrouter/org/model-b:off"
-      - "openrouter/org/model-c:off"
 task:
   disabledAgents:
     - "designer"
@@ -174,7 +176,9 @@ async function runIn(
   opts: { switchMargin?: number } = {},
   depsOverrides: Partial<Parameters<typeof fakeDeps>[2]> = {},
 ) {
-  const deps = fakeDeps(models, { roles: ONLY_DEFAULT, ...settings }, depsOverrides);
+  // Fresh models: `enrichCatalogData` mutates `thinkingLevels` in place.
+  const fresh = models.map((m) => ({ ...m, metrics: { ...m.metrics } }));
+  const deps = fakeDeps(fresh, { roles: ONLY_DEFAULT, ...settings }, depsOverrides);
   const result = await runInTempDir(dir, () => runUpdater("manual", deps, { force: true, ...opts }));
   const text = readFileSync(join(dir, "config.yml"), "utf8");
   const doc = parseYaml(text) as { modelRoles?: Record<string, string>; retry?: { fallbackChains?: Record<string, string[]> } };
@@ -261,11 +265,12 @@ test("the chain is rebuilt from the newly chosen model under the override", asyn
   // Without the override the incumbent stays: its own chain key holds its fallbacks.
   const kept = await writeRun(MODELS, OVERRIDE_CONFIG, base);
   assert.equal(kept.result.decisions.find((d) => d.role === "default")?.reason, "kept-margin");
-  assert.deepEqual(kept.chains["openrouter/org/model-b"], ["openrouter/org/model-c:off"]);
+  // The next path is below the quality floor, so no chain is written.
+  assert.equal(kept.chains["openrouter/org/model-b"], undefined);
   // With the override the selector moves to the leader and the chain follows it —
   // the model-b key is not written at all.
   const forced = await writeRun(MODELS, OVERRIDE_CONFIG, base, { switchMargin: 0 });
-  assert.deepEqual(forced.chains["openrouter/org/model-a"], ["openrouter/org/model-b:off", "openrouter/org/model-c:off"]);
+  assert.deepEqual(forced.chains["openrouter/org/model-a"], ["openrouter/org/model-b:off"]);
   assert.equal(forced.chains["openrouter/org/model-b"], undefined);
   assert.equal(forced.modelRoles.default, "openrouter/org/model-a:off");
 });

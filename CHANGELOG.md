@@ -28,6 +28,13 @@ Entry and version-bump policy: [`docs/dev/releasing.md`](docs/dev/releasing.md).
   route), and `preferOwnProvider` is now a write policy rather than a ranking
   basis. `rankPaths`/`rankRole` accept a provider-discount map (wired to a
   setting in #151). (issue #150)
+- **Every config path writes the per-path ranking** — Preview, Export and the
+  headless updater now build per-path candidates and write the chosen path's
+  selector and the next `fallbackChainDepth` paths (gated by
+  `fallbackQualityFloor`) as the chain. The explorer's merge-providers toggle is
+  view-only; Export always writes the per-path selectors and chains. A kept
+  decision preserves the incumbent's current selector (no forced rewrite), and
+  a pinned role keeps its pinned route. (issue #153)
 
 ### Removed
 

@@ -87,14 +87,14 @@ test("a blocked best route falls back to the next-best allowed route as the auto
 
 test("the written fallback chain contains only allowed routes", async () => {
   const dir = setupAgentDir("other: 1\n");
-  const deps = fakeDeps(MODELS, onlyDefault({ roles: { default: { preferOwnProvider: true } } }), {
+  const deps = fakeDeps(MODELS, onlyDefault({ fallbackChainDepth: 3, fallbackQualityFloor: 0, roles: { default: { preferOwnProvider: true } } }), {
     getAllowedProviders: async () => new Set(["mid", "exp"]),
   });
   const result = await runInTempDir(dir, () => runUpdater("manual", deps, { force: true }));
   assert.equal(result.aborted, undefined);
   const chain = readConfig(dir).retry.fallbackChains["openrouter/org/model-a@mid"];
-  // Primary on its remaining 2nd route, then each fallback model on its only
-  // allowed route — every entry on `mid`/`exp`, never `cheap`/`b1`/`b3`/`c1`/`c3`.
+  // The next three paths in rank order — every entry on `mid`/`exp`, never
+  // `cheap`/`b1`/`b3`/`c1`/`c3`.
   assert.deepEqual(chain, [
     "openrouter/org/model-a@exp:off",
     "openrouter/org/model-b@mid:off",
@@ -113,18 +113,12 @@ test("a null whitelist reproduces today's output byte-for-byte", async () => {
   const result = await runInTempDir(dir, () => runUpdater("manual", deps, { force: true }));
   assert.equal(result.aborted, undefined);
   const doc = readConfig(dir);
-  // The raw best route (`cheap`) is the pin, and the chain is the full 8-value
-  // auto-pin shape — exactly the pre-whitelist output.
+  // The raw best route (`cheap`) is the pin, and the chain is the next two
+  // paths in rank order — exactly the pre-whitelist output.
   assert.equal(doc.modelRoles.default, "openrouter/org/model-a@cheap:off");
   assert.deepEqual(doc.retry.fallbackChains["openrouter/org/model-a@cheap"], [
     "openrouter/org/model-a@mid:off",
     "openrouter/org/model-a@exp:off",
-    "openrouter/org/model-b@b1:off",
-    "openrouter/org/model-b@mid:off",
-    "openrouter/org/model-b@b3:off",
-    "openrouter/org/model-c@c1:off",
-    "openrouter/org/model-c@mid:off",
-    "openrouter/org/model-c@c3:off",
   ]);
 });
 

@@ -156,20 +156,20 @@ Endpoints:
   state, so unsaved role defs, edited global settings, the selected role,
   filters/top-n/hide-blocked and the preview survive. Unlike the pool switch it
   does not confirm-discard.
-  **Preview and Export follow the toggle:** `POST /api/preview` passes the
-  session's `mergeProviders` to `previewSelection`, so unmerged builds per-path
-  primaries (the first path's own selector, its `@<slug>` being the path) and
-  per-path chains (the next `fallbackChainDepth` other paths as failovers, in
-  the per-path rank order). `POST /api/export` writes the lock file as today, and — when
-  unmerged — also writes the per-path **role selectors and chains** into the
-  active scope's `config.yml` through the updater's own
+  **Preview and Export are always per-path (issue #153):** `POST /api/preview`
+  always builds per-path primaries (the first path's own selector, its `@<slug>`
+  being the path) and per-path chains (the next `fallbackChainDepth` paths as
+  failovers, in the per-path rank order). `POST /api/export` writes the lock
+  file as today and always writes the per-path **role selectors and chains**
+  into the active scope's `config.yml` through the updater's own
   `writePatch`/`patchConfig` path (`ExplorerOpts.getConfigPath`; the lock dir is
   `dirname(configPath)`, so a project scope locks its own dir). The role
   selectors are written because the chain key is the route-pinned selector minus
   its level (`openrouter/<id>@<slug>`) and omp looks the chain up by the role's
-  selector minus its level — chains alone would be orphaned. The response
+  selector minus its level — chains alone would be orphaned. The merge toggle is
+  view-only. The response
   carries `chains: {status}`; a chain-write conflict, lock or refusal is
-  reported as `ok: false`, never as success. Merged Export stays lock-file-only.
+  reported as `ok: false`, never as success.
   The updater then preserves a kept role's chain (writes-and-state.md,
   *Preserve, never revert*).
 - **The thinking gate (issue #135).** The explain view carries `providerSkips`,

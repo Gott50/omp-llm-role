@@ -186,10 +186,10 @@ the setting is ignored for that role.
 
 ## The provider-pin auto-configuration (spec #58, routability-verified by #90)
 
-When a role's **expanded** def sets `preferOwnProvider: true` (the
-`providerPinning` capability's recommended bundle) and carries **no** manual
-`providerPin`, the updater binds the role's requests to one provider route by
-writing that route's slug as the selector's `@<slug>` suffix:
+For any non-pinned OpenRouter primary, the updater binds the role's requests to
+the primary path's route by writing that route's slug as the selector's
+`@<slug>` suffix. The soft `preferOwnProvider` policy is no longer the gate —
+the per-path ranking's primary is a specific route:
 
 ```
 openrouter/<id>@<slug>:<level>
@@ -292,54 +292,40 @@ ranking, the probe walk's stop condition and budget, the chain key, the route
 expansion, the thinking levels, the dedup and the prune-on-pin-change are all
 unchanged.
 
-The exclusion is **by pinned slug, not by position**: the probe can pin a route
-other than the score leader (so the leader rides as a fallback entry while the
-pinned route does not), and with a **dropped pin** (the auto-pin applied, but no
-candidate was routable) **no** route is excluded — the primary contributes every
-gate-passing route. Length = `(R_primary − 1) + Σ R_fallback`, or `R_primary + Σ
-R_fallback` with a dropped pin, where `R` is the number of distinct gate-passing
-provider slugs for that model — data-driven, not a fixed cap. Entries dedup by
-chain value, so two routes sharing a provider slug collapse to one. Every entry
-carries the same `@<slug>` suffix (and the target's own effective thinking level,
-clamped to that target's catalog row — never the primary's).
-**Chain entries are not probed** — only the primary pin is: the chain carries
-many routes and one unroutable entry is survivable (omp fails over), so probing
-it would multiply the request cost for no benefit (out of scope, spec #90). A
-model with no gate-passing route contributes nothing. The gates are the engine's
-`rankedRoutes` set: non-degraded
-(`status === 0`), the endpoint capability filters (`tools` / `minContextTokens` /
-`minOutputTokens`), a usable billed price, and the `maxPriceUsdPerM` cap
-(thinking-adjusted). The soft `filters.preferredMinThroughput` floor is a
-**preference, not a gate** — it sorts below-floor routes last but never drops
-them, so a below-floor route still appears in the chain. The allowed-providers
-whitelist is not a `rankedRoutes` filter: the updater prunes each model's route
-pool to allowed providers before ranking, which is what makes `rankedRoutes`
-whitelist-aware. The probe walk target is unchanged (`1 + fallbackChainDepth` —
-it counts models, not routes).
+The chain is the next `fallbackChainDepth` paths in the per-path rank order
+(see *The chain values* above); there is no per-model route expansion and no
+slug-based exclusion. The primary pin is the only probed route — chain entries
+are not probed (one unroutable entry is survivable, omp fails over). The gates
+are the engine's `rankedRoutes` set: non-degraded (`status === 0`), the endpoint
+capability filters (`tools` / `minContextTokens` / `minOutputTokens`), a usable
+billed price, and the `maxPriceUsdPerM` cap (thinking-adjusted). The soft
+`filters.preferredMinThroughput` floor is a **preference, not a gate** — it sorts
+below-floor routes last but never drops them. The allowed-providers whitelist is
+not a `rankedRoutes` filter: the updater prunes each model's route pool to
+allowed providers before ranking, which is what makes `rankedRoutes`
+whitelist-aware. The probe walk target is `1 + fallbackChainDepth` — it counts
+per-path candidates, not models.
 
-**Outside the auto-pin.** The chosen model contributes nothing when the auto-pin
-does not apply: with a manual `providerPin` (`autoPinApplies` is false, so the
-route probe does not run either) or with the capability off, the chain carries
-**one entry per `fallbackChainDepth` fallback model** —
-`openrouter/<fallbackId>@<manualSlug>` with a manual pin, the bare
-`openrouter/<fallbackId>` with none — each with the target's own effective
-thinking level (clamped to that target's catalog row), and no route of the
-chosen model at all.
+**Outside the auto-pin.** The per-path primary is a specific OpenRouter route,
+so the updater route-probes it and writes its `@<slug>` for any non-pinned,
+non-locked/disabled role — the soft `preferOwnProvider` policy no longer gates
+the selector. The chain is the next `fallbackChainDepth` paths in rank order
+(see *The chain values* above). A manual `providerPin` is a hard gate: the
+selector carries the manual slug and the route probe is not consulted.
 
 **Prune on a pin change.** Because the chain key includes the pin, a pin change
 changes the key; the updater's chain prune (`state.pluginWrittenChainKeys`) drops
 the old key so a stale pinned chain does not linger.
 
-**No-ops.** The auto-pin writes nothing — and **the route probe is never
-consulted** — when: the capability is off (`preferOwnProvider` not `true`); a
-manual `providerPin` is set; the role is locked or disabled; the selector is not
-an OpenRouter selector; the model has no route data; no route passes the role's
-endpoint filters; or no candidate has a usable billed price (the last three leave
-`rankedRoutes` empty, so there is no candidate to probe, and `pinDropped` stays
-false — the pin is simply absent). The case where the model *has* candidates but
-none is routable is different: that is the **dropped pin** above — still no pin,
-but recorded (`pinDropped`). With the capability off the written config is
-byte-identical to before.
+**No-ops.** The route probe is never consulted when: a manual `providerPin` is
+set; the role is locked or disabled; the selector is not an OpenRouter selector;
+the model has no route data; no route passes the role's endpoint filters; or no
+candidate has a usable billed price (the last three leave `rankedRoutes` empty,
+so there is no candidate to probe, and `pinDropped` stays false — the pin is
+simply absent). The case where the model *has* candidates but none is routable
+is different: that is the **dropped pin** above — still no pin, but recorded
+(`pinDropped`). A kept decision preserves the incumbent's current selector and
+skips the route probe.
 
 ## Provider paths: selectors, chains and settings
 
@@ -374,23 +360,20 @@ accepts it). The same rule applies to a non-OpenRouter **chain value**
 non-thinking model — a provider that would clamp below the model's OpenRouter
 level is skipped before the selector is built.
 
-**The chain values.** The primary's cross-provider entries are the chosen model
-on its other offering providers, in the per-path rank order, excluding the chosen
-provider:
+**The chain values.** The primary is the chosen path; the fallbacks are the
+next `fallbackChainDepth` paths in the per-path rank order whose own `q` clears
+`fallbackQualityFloor × primary.q`, excluding the primary path. Each value is
+the path's own selector:
 
-- `openrouter/*[:<level>]` — omp's "keep the current model id and try it through
-  this provider" wildcard — when the model's OpenRouter catalog id equals the
-  chosen provider's catalog id;
-- the enumerated `openrouter/<catalog-id>[:<level>]` when the OpenRouter id
-  differs (no `@<slug>` — the cross-provider entry is not pinned);
-- `<provider>/<catalog-id>:<level>` for a non-OpenRouter provider, with that
+- `openrouter/<catalog-id>@<slug>[:<level>]` for an OpenRouter route;
+- `<provider>/<catalog-id>[:<level>]` for a non-OpenRouter provider, with that
   provider's own effective thinking level.
 
-The next-best candidates then follow on their **effective** providers (the
-OpenRouter auto-pin expansion is unchanged for an OpenRouter primary). The
-`openrouter/*` wildcard is a chain **value**, not a key: the pruner's key
-ownership (`state.pluginWrittenChainKeys`) is unchanged, so the wildcard is
-never pruned as a stale key and never claimed as one.
+The same model on another provider can precede a different model. A chain key
+claimed by several roles stays level-free. A kept decision preserves the
+incumbent's current selector (no route probe, no rewrite); a fresh write or a
+switch adopts the per-path selector. The pruner's key ownership
+(`state.pluginWrittenChainKeys`) is unchanged.
 
 **The settings.** `providerPriority`/`providerBonus` are **legacy** (issue
 #150): the per-path ranking makes every provider offer a path, so there is no

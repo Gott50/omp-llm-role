@@ -63,18 +63,13 @@ passing.
 6. **Chain pruning + the quality floor** (`chain-pruning.test.ts`,
    `chain-quality-floor.test.ts`) — plugin-written stale keys removed;
    owner-written keys preserved; `writeFallbackChains: false`; a role that left
-   the managed set is pruned; the chain prefers candidates at or below the chosen
-   price. The floor (spec #95): a cheaper rank-4 candidate that clears the floor
-   becomes the first fallback where the pricier rank 2/3 do not, even though the
-   probe walk never reaches it; a cheap primary whose cheaper-or-equal candidates
-   are all below the floor keeps the next-best-by-value models;
-   `fallbackQualityFloor: 0` admits any cheaper-or-equal candidate and `1` only an
-   exactly-equal-quality one; an equal-priced sub-floor candidate is in neither
-   bucket and is dropped; a key-blocked cheaper candidate never enters the chain;
-   the chain stops at `fallbackChainDepth` in the cheaper set's value order; the
-   manual-pin path and the auto-pin chain shape are unchanged; an out-of-range
-   floor is a settings error that writes nothing; and a `kept-margin` role's chain
-   is built from the kept model's `q` and the candidates below it, with the
+   the managed set is pruned. The per-path chain (issue #153): the primary is
+   the chosen path; the fallbacks are the next `fallbackChainDepth` paths in
+   rank order whose own `q` clears `fallbackQualityFloor × primary.q`; the same
+   model on another provider can precede a different model; a shared key stays
+   level-free; the primary path is excluded from its own chain; an out-of-range
+   floor is a settings error that writes nothing; and a `kept-margin` role's
+   chain is built from the kept path's `q` and the paths below it, with the
    selector and the decision reason unaffected.
 7. **Chain suffixes** (`chain-suffix.test.ts`) — chain values carry the target's
    own effective level, the key stays bare; an entry without thinking support
@@ -83,15 +78,9 @@ passing.
    → blocked; any other failure → usable; blocked best → next adopted; blocked
    current → replaced; a probe-`blocked` candidate never enters a chain
    (`fallback chains contain only probe-clean candidates`); verdicts cached across
-   roles; all-blocked → role untouched with a note. Spec #95 changed what the
-   chain's model set is built from: "blocked candidates beyond a kept current do
-   not count toward chain depth" was **deleted** (it encoded the removed
-   probe-window membership rule), "walk fills a kept role's chain to full depth
-   with probe-clean entries" was **renamed** to "a kept role's chain is filled to
-   full depth from the candidates below the kept model", and a new "the chain
-   reaches a cheaper candidate the walk never probes" pins that an **unprobed**
-   cheap candidate is chained while the walk still stops at
-   `1 + fallbackChainDepth` clean candidates.
+   roles; all-blocked → role untouched with a note. The chain follows the
+   per-path rank order; a kept role's chain is filled from the paths below the
+   kept path; the walk still stops at `1 + fallbackChainDepth` clean candidates.
 9. **Keyed catalog** (`keyed-catalog.test.ts`) — key-blocked candidates pruned
    from the walk; only candidates in neither catalog are probed; key-blocked
    never in a chain; no-filter/unavailable degrade to the probe walk.

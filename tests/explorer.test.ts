@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { parse as parseYaml } from "yaml";
 import { enrichCatalogData, type CatalogEntry, type KeyAvailability, type ProbeVerdict } from "../src/availability.ts";
@@ -29,6 +29,7 @@ function userScopeOpts(lockPath: string, getState: ExplorerOpts["getState"], ext
     listScopes: () => [scope],
     resolveScope: () => scope,
     getState,
+    getConfigPath: (scope) => join(dirname(scope.lockPath), "config.yml"),
     refresh: async () => {},
     // The default pool: nothing gated, nothing pruned — i.e. the raw dataset.
     getPoolInputs: () => ({ catalog: [], tier: "billed", allowed: null, availability: NO_AVAILABILITY }),
@@ -2207,7 +2208,7 @@ test("POST /api/merge leaves the authored settings and roles untouched (issue #1
   }
 });
 
-test("an unmerged Export writes the per-path chain to config.yml; a merged Export leaves it untouched (issue #137)", async () => {
+test("Export always writes the per-path chain; the merge toggle is view-only (issue #153)", async () => {
   const dir = mkdtempSync(join(tmpdir(), "explorer-export-chains-"));
   const lockPath = join(dir, "omp-plugins.lock.json");
   const configPath = join(dir, "config.yml");
@@ -2237,18 +2238,21 @@ test("an unmerged Export writes the per-path chain to config.yml; a merged Expor
     }),
   );
   try {
-    // Merged Export: lock only, config.yml untouched.
+    // The merge-providers toggle is view-only: both exports write the chain.
     const merged = await postJson(handle.url, "/api/export", { roles: { tiny: TINY } });
     assert.equal(merged.body.ok, true);
-    assert.equal(merged.body.chains, null);
-    assert.equal(existsSync(configPath), false);
-    // Unmerged Export: the per-path chain lands in config.yml.
+    const mergedChains = merged.body.chains;
+    assert.ok(mergedChains !== null && typeof mergedChains === "object" && "status" in mergedChains);
+    assert.equal(mergedChains.status, "written");
+    assert.equal(existsSync(configPath), true);
+    // Toggling merge does not change the write.
     await postJson(handle.url, "/api/merge", { merge: false });
     const unmerged = await postJson(handle.url, "/api/export", { roles: { tiny: TINY } });
     assert.equal(unmerged.body.ok, true);
     const chains = unmerged.body.chains;
     assert.ok(chains !== null && typeof chains === "object" && "status" in chains);
-    assert.equal(chains.status, "written");
+    // The toggle does not change the write: the second export is a no-op.
+    assert.equal(chains.status, "noop");
     const doc = parseYaml(readFileSync(configPath, "utf8")) as { modelRoles: Record<string, string>; retry: { fallbackChains: Record<string, string[]> } };
     // The role selector is written too, so the chain key is not orphaned.
     assert.match(doc.modelRoles.tiny, /^openrouter\/org\/alpha@r[12]:off$/);

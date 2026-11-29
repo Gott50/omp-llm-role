@@ -388,10 +388,11 @@ its own price, and the merged row is the model's best path. The legacy
   the route's p50, falling back to the blend when the route has none.
 - **The value stays honest.** `value = q − λ·priceEff` is unchanged; a provider
   discount (#151) applies to `priceEff` only, never to `q` or `parts`.
-- **The chain order.** The fallback chain's primary entries are the chosen
-  model on its **other** offering providers, then the next-best candidates on
-  their **best** paths. The exact value forms
-  (`openrouter/*[:<level>]`, `openrouter/<catalog-id>[:<level>]`,
+- **The chain order.** The primary is the chosen path; the fallbacks are the
+  next `fallbackChainDepth` paths in the per-path rank order whose own `q`
+  clears `fallbackQualityFloor × primary.q`. The same model on another provider
+  can precede a different model. The exact value forms
+  (`openrouter/<catalog-id>@<slug>[:<level>]`,
   `<provider>/<catalog-id>[:<level>]`) are in writes-and-state.md, *Provider
   paths: selectors, chains and settings*.
 

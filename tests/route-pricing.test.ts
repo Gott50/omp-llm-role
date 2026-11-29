@@ -536,7 +536,10 @@ test("a pinned role emits the @<slug> selector; chain key and values carry the p
   const b = makeModel("model-b", 80, 1, 100);
   b.routes = [route({ providerSlug: "cerebras" })];
   const dir = setupAgentDir("other: 1\n");
-  const deps = fakeDeps([a, b], { "roles.default.providerPin": "cerebras" });
+  // Only `default` is managed, so it solely claims the pinned chain key and the
+  // values keep the role's level.
+  const optOut = Object.fromEntries(["smol", "slow", "vision", "plan", "commit", "tiny", "task", "advisor", "designer"].map((r) => [r, { enabled: false }]));
+  const deps = fakeDeps([a, b], { "roles.default.providerPin": "cerebras", roles: optOut });
   const result = await runInTempDir(dir, () => runUpdater("manual", deps, { force: true }));
   assert.equal(result.aborted, undefined);
   const doc = parseYaml(readFileSync(join(dir, "config.yml"), "utf8")) as {

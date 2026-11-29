@@ -208,9 +208,9 @@ test("previewSelection issues no request: a throwing global fetch is never reach
 // The chain: the quality floor and the shared-key claim.
 // ---------------------------------------------------------------------------
 
-test("fallbackQualityFloor 0 lets a far-below-floor cheap candidate lead the chain", () => {
+test("fallbackQualityFloor 0 keeps the per-path rank order", () => {
   const p = preview(onlyDefault({ fallbackQualityFloor: 0 }), { models: SUB_FLOOR_CHEAP });
-  assert.deepEqual(p.chains["openrouter/org/chosen"], ["openrouter/org/weak4:off", "openrouter/org/weak5:off"]);
+  assert.deepEqual(p.chains["openrouter/org/chosen"], ["openrouter/org/p2:off", "openrouter/org/p3:off"]);
 });
 
 test("fallbackQualityFloor 0.9 keeps the next-best-by-value models", () => {
@@ -220,7 +220,7 @@ test("fallbackQualityFloor 0.9 keeps the next-best-by-value models", () => {
 
 test("fallbackQualityFloor 1 requires an exact quality match", () => {
   const p = preview(onlyDefault({ fallbackQualityFloor: 1 }), { models: SUB_FLOOR_CHEAP });
-  assert.deepEqual(p.chains["openrouter/org/chosen"], ["openrouter/org/p2:off", "openrouter/org/p3:off"]);
+  assert.deepEqual(p.chains["openrouter/org/chosen"], []);
 });
 
 test("a chain key claimed by two roles stays level-free", () => {
@@ -229,7 +229,7 @@ test("a chain key claimed by two roles stays level-free", () => {
   const raw = onlyDefault({ roles: { smol: { weights: DEFAULT_ROLES.default.weights, required: DEFAULT_ROLES.default.required, thinking: "off" } } });
   const p = preview(raw);
   assert.deepEqual(Object.keys(p.chains), ["openrouter/org/model-a"]);
-  assert.deepEqual(p.chains["openrouter/org/model-a"], ["openrouter/org/model-b", "openrouter/org/model-c"]);
+  assert.deepEqual(p.chains["openrouter/org/model-a"], ["openrouter/org/model-b"]);
   // Each decision carries the chain key its chain is filed under, so the SPA
   // reads it instead of re-deriving it from the selector and the resolved level.
   assert.deepEqual(p.decisions.map((d) => d.chainKey), ["openrouter/org/model-a", "openrouter/org/model-a"]);
@@ -292,7 +292,7 @@ test("RunResult.patch carries the computed patch on a dry run", async () => {
   const patch = result.patch;
   if (patch === undefined) throw new Error("a dry run must carry the patch");
   assert.equal(patch.roleSelectors.default, "openrouter/org/model-a:off");
-  assert.deepEqual(patch.chainUpserts["openrouter/org/model-a"], ["openrouter/org/model-b:off", "openrouter/org/model-c:off"]);
+  assert.deepEqual(patch.chainUpserts["openrouter/org/model-a"], ["openrouter/org/model-b:off"]);
 });
 
 test("RunResult.patch is absent on an abort", async () => {
@@ -418,7 +418,7 @@ test("agreement: the preview matches a real dry run on a shared chain key", asyn
   assertAgrees(result, preview);
   assert.deepEqual(preview.decisions.map((d) => d.reason), ["kept-eligible", "kept-eligible"]);
   assert.deepEqual(Object.keys(preview.chains), ["openrouter/org/model-a"]);
-  assert.deepEqual(preview.chains["openrouter/org/model-a"], ["openrouter/org/model-b", "openrouter/org/model-c"]);
+  assert.deepEqual(preview.chains["openrouter/org/model-a"], ["openrouter/org/model-b"]);
 });
 
 // ---------------------------------------------------------------------------
@@ -450,9 +450,9 @@ test("a provider priority resolves the candidate on its effective provider", () 
   const p = preview(onlyDefault(), { models, catalog });
   assert.equal(p.decisions[0].to, "flocta/org/model-a");
   assert.equal(p.decisions[0].chainKey, "flocta/org/model-a");
-  // The chain's primary cross-provider entry is the OpenRouter wildcard (the
-  // OpenRouter catalog id equals the chosen provider's), then the fallback.
-  assert.deepEqual(p.chains["flocta/org/model-a"], ["openrouter/*:off", "openrouter/org/model-b:off"]);
+  // The next two paths in the per-path rank order: the same model on
+  // OpenRouter, then the next model.
+  assert.deepEqual(p.chains["flocta/org/model-a"], ["openrouter/org/model-a:off", "openrouter/org/model-b:off"]);
 });
 
 test("a none tier resolves no candidate even with a full catalog", () => {
@@ -476,13 +476,14 @@ test("a non-OpenRouter candidate is not pruned by the OpenRouter keyed set", () 
   const p = preview(onlyDefault(), { models, catalog, availability: availability(["model-a"], ["model-b"]) });
   assert.equal(p.decisions.length, 1);
   assert.equal(p.decisions[0].to, "flocta/org/model-a");
-  assert.equal(p.decisions[0].keyBlockedCount, 0);
+  // The OpenRouter path of the same model is key-blocked; the flocta path is not.
+  assert.equal(p.decisions[0].keyBlockedCount, 1);
 });
 
-test("the unmerged preview builds per-path primaries and per-path chains (issue #137)", () => {
+test("the preview builds per-path primaries and per-path chains (issue #153)", () => {
   const models = [routed("model-a", 90, 1, 100, ["r1", "r2"])];
   const catalog = makeCatalog(["model-a"]);
-  const p = preview(onlyDefault(), { models, catalog, mergeProviders: false });
+  const p = preview(onlyDefault(), { models, catalog });
   assert.equal(p.decisions.length, 1);
   assert.match(p.decisions[0].to, /^openrouter\/org\/model-a@r[12]:off$/);
   const key = p.decisions[0].chainKey;
@@ -490,9 +491,6 @@ test("the unmerged preview builds per-path primaries and per-path chains (issue 
   assert.equal(p.chains[key].length, 1);
   assert.match(p.chains[key][0], /^openrouter\/org\/model-a@r[12]:off$/);
   assert.notEqual(p.chains[key][0], p.decisions[0].to);
-  // The merged view is unchanged: one row per model, no path pin.
-  const merged = preview(onlyDefault(), { models, catalog });
-  assert.equal(merged.decisions[0].to, "openrouter/org/model-a:off");
 });
 
 test("a free-tier model's chain key keeps :free (issue #137)", () => {
@@ -544,13 +542,20 @@ test("agreement: the preview matches a real dry run under a provider priority", 
   });
   assertAgrees(result, preview);
   assert.equal(preview.decisions[0].to, "flocta/org/model-a");
-  // The chosen model on OpenRouter first (the wildcard keeps the model id),
-  // then the next-best models in value order.
-  assert.deepEqual(preview.chains["flocta/org/model-a"], [
-    "openrouter/*:off",
-    "openrouter/org/model-b:off",
-    "openrouter/org/model-c:off",
-  ]);
+  // The next two paths in the per-path rank order: the same model on
+  // OpenRouter, then the next model.
+  assert.deepEqual(preview.chains["flocta/org/model-a"], ["openrouter/org/model-a:off", "openrouter/org/model-b:off"]);
+});
+
+test("agreement: a routed OpenRouter primary writes the same per-path selector with the capability off", async () => {
+  // The per-path primary is a specific route, so the preview and the updater
+  // both write its `@<slug>` even with the soft `preferOwnProvider` policy off.
+  const models = [routed("model-a", 90, 1, 100, ["r1", "r2"])];
+  const catalog = makeCatalog(["model-a"]);
+  const { result, preview } = await agreement(onlyDefault(), models, "other: 1\n", {}, { catalog });
+  assertAgrees(result, preview);
+  assert.match(preview.decisions[0].to, /^openrouter\/org\/model-a@r[12]:off$/);
+  assert.equal(result.decisions[0].to, preview.decisions[0].to);
 });
 
 test("agreement: a provider change is a margin switch, not a kept-eligible rewrite", async () => {

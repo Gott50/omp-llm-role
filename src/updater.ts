@@ -15,7 +15,7 @@
 
 import { readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { autoPinApplies, computeRankings, effectiveThinkingLevel, endpointFilterDrops, loadRankData, providerPinDrops, rankedRoutes, type Model, type RankData, type RoleDef } from "./engine.ts";
+import { effectiveThinkingLevel, endpointFilterDrops, loadRankData, providerPinDrops, rankedRoutes, rankPaths, type Model, type RankData, type RoleDef } from "./engine.ts";
 import { providerOf } from "./provider-priority.ts";
 import { currentRankingId, enrichCatalogData, fetchAllowedProviders, fetchKeyAvailability, fetchKeyMeta, filterCatalog, probeModel, probeRoute, pruneRoutesToAllowed, resolveProviderVariant, splitThinkingSuffix, tierGate, type CatalogEntry, type KeyAvailability, type KeyMeta, type ProbeVerdict } from "./availability.ts";
 import { getProviderCatalog, providerCatalogCachePath, providerDiscovery, providerIds, readProviderCatalogCache, refreshProviderCatalog, writeProviderCatalogCache, type ProviderRefresh } from "./provider-catalog.ts";
@@ -24,7 +24,7 @@ import { PLUGIN_SETTINGS_PATH, legacyProviderKeys, projectLockPath, readPluginSe
 import { discoverAgentPins } from "./agent-pins.ts";
 import { registerProject } from "./project-registry.ts";
 import { agentDir, acquireLock, appendHistory, loadState, releaseLock, saveState } from "./state.ts";
-import { agentDisablePatch, buildChains, chainPlanFor, cheapestOrder, decide, incumbentCandidate, ladderInputs, PROBE_BUDGET, selectorFor, type Candidate, type ChainPlan, type Decision, type DecisionReason } from "./selection.ts";
+import { agentDisablePatch, buildChains, chainPlanFor, cheapestOrder, decide, incumbentCandidate, keptParts, ladderInputs, matchesCurrentPath, pathSelector, PROBE_BUDGET, selectorFor, type Candidate, type ChainPlan, type Decision, type DecisionReason } from "./selection.ts";
 
 // The decision core lives in `src/selection.ts` (spec #109) so the explorer's
 // preview and the run share one implementation; re-exported here so every
@@ -452,11 +452,19 @@ export async function runUpdater(trigger: Trigger, deps: Deps, opts?: { force?: 
     for (const [role, def] of Object.entries(settings.roles)) {
       // Locked: no ranking, no probe, no decision, no selector/chain write.
       if (lockedRoles.has(role)) continue;
-      const rankings = computeRankings(rank.models, { [role]: def }, settings.providerDiscounts);
+      // Per-path candidates (issue #153): one per (model, serving path), in the
+      // real per-path ranking's order. Each row carries its own q/value.
       const candidates: Candidate[] = [];
-      for (const ranked of rankings[role] ?? []) {
-        const catalogId = resolveProviderVariant(ranked.model.id, ranked.provider ?? "openrouter", mergedCatalog, tier);
-        if (catalogId !== null) candidates.push({ ranked, catalogId });
+      for (const p of rankPaths(def, rank.models, settings.providerDiscounts)) {
+        const catalogId = resolveProviderVariant(p.model.id, p.provider, mergedCatalog, tier);
+        if (catalogId === null) continue;
+        candidates.push({
+          ranked: { model: p.model, value: p.value, q: p.q, priceEff: p.priceEff, parts: p.parts, provider: p.provider, priceSource: p.priceSource },
+          catalogId,
+          path: p.path,
+          routeSlug: p.routeSlug,
+          selector: pathSelector(p, def, catalogId),
+        });
       }
       // A non-OpenRouter candidate is availability-verified by catalog
       // membership (the daily snapshot), not by a probe: the probe walk and the
@@ -479,7 +487,7 @@ export async function runUpdater(trigger: Trigger, deps: Deps, opts?: { force?: 
 
       const currentSelector = current.modelRoles[role] ?? null;
       const currentId = currentSelector === null ? null : currentRankingId(currentSelector, new Set(mergedCatalog.map((c) => c.provider)));
-      const currentIdx = currentId === null ? -1 : candidates.findIndex((c) => c.ranked.model.id === currentId);
+      const currentIdx = currentId === null || currentSelector === null ? -1 : candidates.findIndex((c) => matchesCurrentPath(c, currentSelector, currentId));
 
       // Keyed-catalog fast path: when the account's OpenRouter
       // filter is on, membership in the keyed catalog is authoritative — an
@@ -644,14 +652,28 @@ export async function runUpdater(trigger: Trigger, deps: Deps, opts?: { force?: 
       // clean candidate drops the pin: the selector stays bare and OpenRouter
       // routes the request itself instead of 404ing on an unroutable `@<slug>`.
       // A non-OpenRouter provider IS the route: no `@<slug>`, no auto-pin.
-      const autoRoutes = (chosen.ranked.provider ?? "openrouter") === "openrouter" && autoPinApplies(def) ? rankedRoutes(chosen.ranked.model, def) : [];
+      const chosenProvider = chosen.ranked.provider ?? "openrouter";
+      const chosenRouteSlug = chosen.routeSlug;
+      // A kept decision preserves the incumbent's current selector: no route
+      // probe, no rewrite to a different path (issue #153).
+      const kept = (reason === "kept-eligible" || reason === "kept-margin") && currentSelector !== null && currentId !== null && matchesCurrentPath(chosen, currentSelector, currentId);
+      // The per-path primary is a specific OpenRouter route: probe it (and the
+      // other gate-passing routes as fallbacks) regardless of the soft
+      // `preferOwnProvider` write policy. A manual `providerPin` is a hard gate
+      // and is never probed.
+      const autoRoutes = !kept && chosenProvider === "openrouter" && def.providerPin === undefined ? rankedRoutes(chosen.ranked.model, def) : [];
       // No gate-passing route means nothing to pin and nothing to drop: the bare
       // selector is default routing, not a dropped pin.
       const hasAutoRoutes = autoRoutes.length > 0;
       const routeBlockedSlugs: string[] = [];
       let autoSlug: string | undefined;
       let routeProbesSpent = 0;
-      for (const r of autoRoutes) {
+      // Probe the chosen path's route first, then the other gate-passing routes.
+      const orderedRoutes =
+        chosenRouteSlug !== null
+          ? [...autoRoutes.filter((r) => r.providerSlug === chosenRouteSlug), ...autoRoutes.filter((r) => r.providerSlug !== chosenRouteSlug)]
+          : autoRoutes;
+      for (const r of orderedRoutes) {
         const key = `${chosen.catalogId}@${r.providerSlug}`;
         let verdict = routeVerdicts.get(key);
         if (verdict === undefined) {
@@ -669,7 +691,21 @@ export async function runUpdater(trigger: Trigger, deps: Deps, opts?: { force?: 
         autoSlug = r.providerSlug;
         break;
       }
-      const parts = selectorFor({ chosen, def, rowById, autoPin: hasAutoRoutes, autoSlug });
+      // The per-path selector is the chosen path's own selector. An OpenRouter
+      // path whose route probe blocked it falls back to the auto-pin's next
+      // clean route (or a bare selector when none is clean).
+      const parts =
+        kept && currentSelector !== null
+          ? keptParts(currentSelector, def, chosen, rowById)
+          : chosen.selector !== undefined && (chosenProvider !== "openrouter" || autoSlug === chosenRouteSlug)
+            ? (() => {
+                const levels = chosenProvider === "openrouter" ? chosen.ranked.model.thinkingLevels : chosen.ranked.model.providerOffers?.[chosenProvider]?.thinking;
+                const level = def.thinking === undefined ? undefined : effectiveThinkingLevel(def.thinking, levels, chosen.ranked.model.thinking);
+                const suffix = level === undefined ? "" : `:${level}`;
+                const key = suffix !== "" && chosen.selector.endsWith(suffix) ? chosen.selector.slice(0, -suffix.length) : chosen.selector;
+                return { selector: chosen.selector, key, pin: "", suffix: def.thinking, pinnedSlug: chosenRouteSlug ?? undefined, autoPin: false };
+              })()
+            : selectorFor({ chosen, def, rowById, autoPin: hasAutoRoutes, autoSlug });
       decisions.push({
         role,
         from: currentSelector,

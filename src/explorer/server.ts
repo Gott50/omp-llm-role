@@ -508,9 +508,6 @@ function buildPreview(opts: ExplorerOpts, session: ExplorerSession, scope: Scope
     agentPins: inputs.agentPins,
     raw,
     tier: pool.tier,
-    // The preview follows the merge-providers toggle (issue #137): unmerged
-    // builds per-path primaries and per-path chains.
-    mergeProviders: session.mergeProviders,
   });
   return { preview, errors };
 }
@@ -549,11 +546,11 @@ async function handleExport(req: IncomingMessage, res: ServerResponse, opts: Exp
   // leaves the global half of the lock file untouched (the pre-#109 behaviour).
   const result = writeRoleSettings(scope.lockPath, dirty, editedSettings === undefined ? undefined : { settings: editedSettings });
   if (!result.ok) return sendJson(res, 200, { ok: false, errors: result.errors });
-  // Unmerged Export also writes the per-path fallback chains into the scope's
-  // config.yml (issue #137), reusing the updater's patch + atomic-write path.
-  // Merged Export stays lock-file-only.
+  // Export always writes the per-path selectors and fallback chains into the
+  // scope's config.yml (issue #153), reusing the updater's patch + atomic-write
+  // path. The merge-providers toggle is view-only.
   let chains: { status: string } | null = null;
-  if (!session.mergeProviders) {
+  {
     const configPath = opts.getConfigPath?.(scope);
     if (configPath === undefined) {
       return sendJson(res, 200, { ok: false, errors: ["unmerged export: no config path for this scope"], backupPath: result.backupPath, roles: result.roles, lockPath: scope.lockPath, chains: null });

@@ -96,14 +96,17 @@ test("the providerPinning feature flag enables the auto-pin", async () => {
   assert.equal(readConfig(dir).modelRoles.default, "openrouter/org/model-a@cheap:off");
 });
 
-test("the capability off writes a bare selector", async () => {
+test("the capability off still writes the primary path's route", async () => {
   const dir = setupAgentDir("other: 1\n");
   const deps = fakeDeps(MODELS, onlyDefault());
   const result = await runInTempDir(dir, () => runUpdater("manual", deps, { force: true }));
   assert.equal(result.aborted, undefined);
   const doc = readConfig(dir);
-  assert.equal(doc.modelRoles.default, "openrouter/org/model-a:off");
-  assert.deepEqual(doc.retry.fallbackChains["openrouter/org/model-a"], ["openrouter/org/model-b:off", "openrouter/org/model-c:off"]);
+  // The per-path primary is a specific route, so the selector carries it even
+  // with the soft `preferOwnProvider` policy off.
+  assert.equal(doc.modelRoles.default, "openrouter/org/model-a@cheap:off");
+  // The per-path chain is the next `fallbackChainDepth` paths in rank order.
+  assert.deepEqual(doc.retry.fallbackChains["openrouter/org/model-a@cheap"], ["openrouter/org/model-a@mid:off", "openrouter/org/model-a@exp:off"]);
 });
 
 // --- manual pin wins ---------------------------------------------------------
@@ -116,7 +119,9 @@ test("a manual providerPin wins and the selector carries the manual slug", async
   const doc = readConfig(dir);
   assert.equal(doc.modelRoles.default, "openrouter/org/model-a@mid:off");
   // The manual pin is hard: every chain value carries it, not the auto route.
-  assert.deepEqual(doc.retry.fallbackChains["openrouter/org/model-a@mid"], ["openrouter/org/model-b@mid:off", "openrouter/org/model-c@mid:off"]);
+  // The per-path chain is the next paths on the pinned route that clear the
+  // quality floor.
+  assert.deepEqual(doc.retry.fallbackChains["openrouter/org/model-a@mid"], ["openrouter/org/model-b@mid:off"]);
 });
 
 // --- locked / disabled -------------------------------------------------------
@@ -166,12 +171,13 @@ test("a chosen model with no candidate route keeps default routing", async () =>
   assert.equal(result.aborted, undefined);
   const doc = readConfig(dir);
   assert.equal(doc.modelRoles.default, "openrouter/org/model-a:off");
-  assert.deepEqual(doc.retry.fallbackChains["openrouter/org/model-a"], ["openrouter/org/model-b:off", "openrouter/org/model-c:off"]);
+  // The next paths are below the quality floor, so no chain is written.
+  assert.equal(doc.retry?.fallbackChains["openrouter/org/model-a"], undefined);
 });
 
 // --- chain shape -------------------------------------------------------------
 
-test("the chain has the exact 8-value shape at depth 2", async () => {
+test("the chain is the next fallbackChainDepth paths at depth 2", async () => {
   const dir = setupAgentDir("other: 1\n");
   const deps = fakeDeps(MODELS, onlyDefault({ roles: { default: { preferOwnProvider: true } } }));
   const result = await runInTempDir(dir, () => runUpdater("manual", deps, { force: true }));
@@ -179,21 +185,10 @@ test("the chain has the exact 8-value shape at depth 2", async () => {
   const doc = readConfig(dir);
   assert.equal(doc.modelRoles.default, "openrouter/org/model-a@cheap:off");
   const chain = doc.retry.fallbackChains["openrouter/org/model-a@cheap"];
-  // Every gate-passing route: the primary's non-pinned routes, then each
-  // fallback model's routes. The fixture's models have 3 routes each, so the
-  // count is unchanged (2 + 3 + 3 = 8) — the rule is "all gate-passing routes",
-  // not "top-3".
-  assert.deepEqual(chain, [
-    "openrouter/org/model-a@mid:off",
-    "openrouter/org/model-a@exp:off",
-    "openrouter/org/model-b@b1:off",
-    "openrouter/org/model-b@mid:off",
-    "openrouter/org/model-b@b3:off",
-    "openrouter/org/model-c@c1:off",
-    "openrouter/org/model-c@mid:off",
-    "openrouter/org/model-c@c3:off",
-  ]);
-  assert.equal(chain.length, 8);
+  // The next two paths in the per-path rank order: the same model's other
+  // routes precede a different model.
+  assert.deepEqual(chain, ["openrouter/org/model-a@mid:off", "openrouter/org/model-a@exp:off"]);
+  assert.equal(chain.length, 2);
 });
 
 test("a model with only one candidate route contributes only that route", async () => {
@@ -210,8 +205,6 @@ test("a model with only one candidate route contributes only that route", async 
   assert.deepEqual(doc.retry.fallbackChains["openrouter/org/model-a@cheap"], [
     "openrouter/org/model-a@mid:off",
     "openrouter/org/model-a@exp:off",
-    "openrouter/org/model-b@b1:off",
-    "openrouter/org/model-c@c1:off",
   ]);
 });
 
@@ -228,16 +221,8 @@ test("a model with more than three gate-passing routes contributes all of them",
   assert.equal(result.aborted, undefined);
   const doc = readConfig(dir);
   assert.equal(doc.modelRoles.default, "openrouter/org/model-a@a1:off");
-  assert.deepEqual(doc.retry.fallbackChains["openrouter/org/model-a@a1"], [
-    "openrouter/org/model-a@a2:off",
-    "openrouter/org/model-a@a3:off",
-    "openrouter/org/model-a@a4:off",
-    "openrouter/org/model-a@a5:off",
-    "openrouter/org/model-b@b1:off",
-    "openrouter/org/model-b@b2:off",
-    "openrouter/org/model-b@b3:off",
-    "openrouter/org/model-b@b4:off",
-  ]);
+  // Depth 1: the next path in rank order.
+  assert.deepEqual(doc.retry.fallbackChains["openrouter/org/model-a@a1"], ["openrouter/org/model-a@a2:off"]);
 });
 
 test("the primary model contributes all its non-pinned routes", async () => {
@@ -254,9 +239,6 @@ test("the primary model contributes all its non-pinned routes", async () => {
   assert.deepEqual(doc.retry.fallbackChains["openrouter/org/model-a@a1"], [
     "openrouter/org/model-a@a2:off",
     "openrouter/org/model-a@a3:off",
-    "openrouter/org/model-a@a4:off",
-    "openrouter/org/model-b@b1:off",
-    "openrouter/org/model-c@c1:off",
   ]);
 });
 
@@ -305,12 +287,7 @@ test("a degraded route is excluded from the chain", async () => {
   const result = await runInTempDir(dir, () => runUpdater("manual", deps, { force: true }));
   assert.equal(result.aborted, undefined);
   const chain = readConfig(dir).retry.fallbackChains["openrouter/org/model-a@cheap"];
-  assert.deepEqual(chain, [
-    "openrouter/org/model-a@mid:off",
-    "openrouter/org/model-a@exp:off",
-    "openrouter/org/model-b@b1:off",
-    "openrouter/org/model-c@c1:off",
-  ]);
+  assert.deepEqual(chain, ["openrouter/org/model-a@mid:off", "openrouter/org/model-a@exp:off"]);
   assert.ok(!chain.some((v) => v.includes("@down")));
 });
 
@@ -328,12 +305,7 @@ test("a route over filters.maxPriceUsdPerM is excluded from the chain", async ()
   const result = await runInTempDir(dir, () => runUpdater("manual", deps, { force: true }));
   assert.equal(result.aborted, undefined);
   const chain = readConfig(dir).retry.fallbackChains["openrouter/org/model-a@cheap"];
-  assert.deepEqual(chain, [
-    "openrouter/org/model-a@mid:off",
-    "openrouter/org/model-a@over:off",
-    "openrouter/org/model-b@b1:off",
-    "openrouter/org/model-c@c1:off",
-  ]);
+  assert.deepEqual(chain, ["openrouter/org/model-a@mid:off", "openrouter/org/model-a@over:off"]);
   assert.ok(!chain.some((v) => v.includes("@exp")));
 });
 
@@ -351,12 +323,7 @@ test("a route failing an endpoint filter is excluded from the chain", async () =
   const result = await runInTempDir(dir, () => runUpdater("manual", deps, { force: true }));
   assert.equal(result.aborted, undefined);
   const chain = readConfig(dir).retry.fallbackChains["openrouter/org/model-a@cheap"];
-  assert.deepEqual(chain, [
-    "openrouter/org/model-a@mid:off",
-    "openrouter/org/model-a@exp:off",
-    "openrouter/org/model-b@b1:off",
-    "openrouter/org/model-c@c1:off",
-  ]);
+  assert.deepEqual(chain, ["openrouter/org/model-a@mid:off", "openrouter/org/model-a@exp:off"]);
   assert.ok(!chain.some((v) => v.includes("@notools")));
 });
 
@@ -373,11 +340,7 @@ test("a whitelist-blocked route is excluded from the chain", async () => {
   const result = await runInTempDir(dir, () => runUpdater("manual", deps, { force: true }));
   assert.equal(result.aborted, undefined);
   const chain = readConfig(dir).retry.fallbackChains["openrouter/org/model-a@cheap"];
-  assert.deepEqual(chain, [
-    "openrouter/org/model-a@mid:off",
-    "openrouter/org/model-b@b1:off",
-    "openrouter/org/model-c@c1:off",
-  ]);
+  assert.deepEqual(chain, ["openrouter/org/model-a@mid:off", "openrouter/org/model-b@b1:off"]);
   assert.ok(!chain.some((v) => v.includes("@blocked")));
 });
 
@@ -395,12 +358,8 @@ test("two routes sharing a provider slug collapse to one chain entry", async () 
   const result = await runInTempDir(dir, () => runUpdater("manual", deps, { force: true }));
   assert.equal(result.aborted, undefined);
   const chain = readConfig(dir).retry.fallbackChains["openrouter/org/model-a@cheap"];
-  assert.deepEqual(chain, [
-    "openrouter/org/model-a@shared:off",
-    "openrouter/org/model-a@exp:off",
-    "openrouter/org/model-b@b1:off",
-    "openrouter/org/model-c@c1:off",
-  ]);
+  // The two `shared` paths consume both depth slots; the dedup leaves one entry.
+  assert.deepEqual(chain, ["openrouter/org/model-a@shared:off"]);
   assert.equal(chain.filter((v) => v.includes("@shared")).length, 1);
 });
 
@@ -457,12 +416,6 @@ retry:
     openrouter/org/model-a@cheap:
       - "openrouter/org/model-a@mid:off"
       - "openrouter/org/model-a@exp:off"
-      - "openrouter/org/model-b@b1:off"
-      - "openrouter/org/model-b@mid:off"
-      - "openrouter/org/model-b@b3:off"
-      - "openrouter/org/model-c@c1:off"
-      - "openrouter/org/model-c@mid:off"
-      - "openrouter/org/model-c@c3:off"
 `;
 
 /** The auto-pin-owned region of a written config.yml, from `modelRoles:` up to
@@ -527,18 +480,9 @@ test("a blocked best route pins the next route and records the skipped slug", as
   assert.ok(notified.some((l) => l.includes("@default:") && l.includes("route-blocked: cheap")));
   const doc = readConfig(dir);
   assert.equal(doc.modelRoles.default, "openrouter/org/model-a@mid:off");
-  // The chain excludes the pinned route by slug — not by index: the blocked
-  // score leader `cheap` rides as a fallback entry while `mid` does not.
-  assert.deepEqual(doc.retry.fallbackChains["openrouter/org/model-a@mid"], [
-    "openrouter/org/model-a@cheap:off",
-    "openrouter/org/model-a@exp:off",
-    "openrouter/org/model-b@b1:off",
-    "openrouter/org/model-b@mid:off",
-    "openrouter/org/model-b@b3:off",
-    "openrouter/org/model-c@c1:off",
-    "openrouter/org/model-c@mid:off",
-    "openrouter/org/model-c@c3:off",
-  ]);
+  // The per-path chain is the next path after the pinned `mid` route that
+  // clears the quality floor.
+  assert.deepEqual(doc.retry.fallbackChains["openrouter/org/model-a@mid"], ["openrouter/org/model-a@exp:off"]);
 });
 
 test("a route probe that cannot tell (unknown) is usable and stays pinned", async () => {
@@ -573,19 +517,10 @@ test("every route blocked writes a bare selector and drops the pin", async () =>
   assert.ok(notified.some((l) => l.includes("@default:") && l.includes("pin dropped")));
   const doc = readConfig(dir);
   assert.equal(doc.modelRoles.default, "openrouter/org/model-a:off");
-  // No pin was written, so the chain carries every gate-passing route of the
-  // primary (the blocked ones included — one unroutable chain entry is
-  // survivable, and only the primary pin is probed).
+  // No pin was written, so the chain is the next two paths in rank order.
   assert.deepEqual(doc.retry.fallbackChains["openrouter/org/model-a"], [
-    "openrouter/org/model-a@cheap:off",
     "openrouter/org/model-a@mid:off",
     "openrouter/org/model-a@exp:off",
-    "openrouter/org/model-b@b1:off",
-    "openrouter/org/model-b@mid:off",
-    "openrouter/org/model-b@b3:off",
-    "openrouter/org/model-c@c1:off",
-    "openrouter/org/model-c@mid:off",
-    "openrouter/org/model-c@c3:off",
   ]);
 });
 
@@ -606,11 +541,14 @@ test("every route clean writes today's config byte for byte", async () => {
   assert.equal(autoPinBlocks(readFileSync(join(dir, "config.yml"), "utf8")), TODAYS_AUTOPIN_BLOCKS);
 });
 
-test("the probe is never consulted with the capability off", async () => {
-  const r = await mutedProbeRun("other: 1\n", onlyDefault());
-  assert.equal(r.aborted, undefined);
-  assert.equal(r.called, 0);
-  assert.equal(r.muted, r.control);
+test("the route probe runs for the primary path even with the capability off", async () => {
+  const dir = setupAgentDir("other: 1\n");
+  const counter = { n: 0 };
+  const deps = fakeDeps(MODELS, onlyDefault(), { probeRoute: probeBlocking([], counter) });
+  const result = await runInTempDir(dir, () => runUpdater("manual", deps, { force: true }));
+  assert.equal(result.aborted, undefined);
+  assert.equal(counter.n, 1);
+  assert.equal(readConfig(dir).modelRoles.default, "openrouter/org/model-a@cheap:off");
 });
 
 test("the probe is never consulted with a manual providerPin", async () => {
@@ -748,18 +686,17 @@ function providerDeps(models: Model[], dir: string, overrides: Parameters<typeof
   });
 }
 
-test("provider priority writes the provider's selector and a cross-provider chain", async () => {
+test("a provider offer writes the provider's selector and a per-path chain", async () => {
   const dir = setupAgentDir("other: 1\n");
   const result = await runInTempDir(dir, () => runUpdater("manual", providerDeps(providerModels(), dir), { force: true }));
   assert.equal(result.aborted, undefined);
   const config = readConfig(dir);
   assert.equal(config.modelRoles.default, "flocta/org/model-a");
-  // The chosen model on OpenRouter first (the wildcard keeps the model id),
-  // then the next-best models in value order.
+  // The next two paths in the per-path rank order: the same model's two
+  // OpenRouter routes.
   assert.deepEqual(config.retry.fallbackChains["flocta/org/model-a"], [
-    "openrouter/*:off",
-    "openrouter/org/model-b:off",
-    "openrouter/org/model-c:off",
+    "openrouter/org/model-a@cheap:off",
+    "openrouter/org/model-a@mid:off",
   ]);
 });
 
@@ -808,7 +745,7 @@ test("a failed provider catalog read degrades to the session catalog with a note
   });
   const result = await runInTempDir(dir, () => runUpdater("manual", deps, { force: true }));
   assert.equal(result.aborted, undefined);
-  assert.equal(readConfig(dir).modelRoles.default, "openrouter/org/model-a:off");
+  assert.equal(readConfig(dir).modelRoles.default, "openrouter/org/model-a@cheap:off");
   assert.ok(notified.some((l) => l.includes("@flocta: catalog refresh failed (provider flocta not found) — using the session catalog")));
 });
 
@@ -835,7 +772,7 @@ test("a provider with no catalog rows is noted and not used", async () => {
   });
   const result = await runInTempDir(dir, () => runUpdater("manual", deps, { force: true }));
   assert.equal(result.aborted, undefined);
-  assert.equal(readConfig(dir).modelRoles.default, "openrouter/org/model-a:off");
+  assert.equal(readConfig(dir).modelRoles.default, "openrouter/org/model-a@cheap:off");
   assert.ok(notified.some((l) => l.includes("@flocta: no catalog rows — the provider is not used")));
 });
 
