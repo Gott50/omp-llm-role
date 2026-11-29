@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildModels, cardinalMetric, rankRole, roleLambda, type RoleDef } from "../src/engine.ts";
+import { buildModels, cardinalMetric, fetchPageRecords, rankRole, roleLambda, type RoleDef } from "../src/engine.ts";
 import { METRIC_META } from "../src/explorer/explain.ts";
 import { makeModel, makeRow } from "./helpers.ts";
 
@@ -256,4 +256,61 @@ test("rankRole: no OpenRouter row leaves the multimodal flag authoritative", () 
   const [r] = rankRole(IMAGE_ROLE, [m]);
   assert.equal(r.provider, "openrouter");
   assert.equal(r.priceSource, "openrouter");
+});
+
+// Issue #139: a non-OK, non-404/410 model page (429/5xx) must release its
+// response body. Left unread and uncancelled, undici keeps the socket busy and
+// the CLI process stays alive after `writeFileSync` — the report is written but
+// the command never exits. The fix cancels the body on that path.
+test("fetchPageRecords cancels the body of a non-OK model page (429) and returns null", async () => {
+  const original = globalThis.fetch;
+  let cancelCalls = 0;
+  let fetchCalls = 0;
+  globalThis.fetch = (async () => {
+    fetchCalls++;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("rate limited"));
+      },
+      cancel() {
+        cancelCalls++;
+      },
+    });
+    return new Response(body, { status: 429 });
+  }) as typeof fetch;
+  try {
+    const recs = await fetchPageRecords("org/model");
+    assert.equal(recs, null);
+    // One retry, so two fetches — and every response body cancelled.
+    assert.equal(fetchCalls, 2);
+    assert.equal(cancelCalls, 2);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test("fetchPageRecords cancels the body of a permanent 404 and gives up immediately", async () => {
+  const original = globalThis.fetch;
+  let cancelCalls = 0;
+  let fetchCalls = 0;
+  globalThis.fetch = (async () => {
+    fetchCalls++;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("not found"));
+      },
+      cancel() {
+        cancelCalls++;
+      },
+    });
+    return new Response(body, { status: 404 });
+  }) as typeof fetch;
+  try {
+    const recs = await fetchPageRecords("org/missing");
+    assert.equal(recs, null);
+    assert.equal(fetchCalls, 1);
+    assert.equal(cancelCalls, 1);
+  } finally {
+    globalThis.fetch = original;
+  }
 });
