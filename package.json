@@ -1,6 +1,6 @@
 {
   "name": "omp-llm-role",
-  "version": "1.9.1",
+  "version": "2.0.0",
   "type": "module",
   "description": "omp plugin: daily model-role updater driven by llm-stats/OpenRouter rankings",
   "license": "MIT",
