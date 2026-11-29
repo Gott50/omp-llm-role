@@ -260,6 +260,9 @@ export type Ranked = {
   discount: number;
   /** The best path's undiscounted base price. */
   basePrice: number;
+  /** The best path's OpenRouter route slug (null for a provider path or the
+   * blend fallback). */
+  routeSlug: string | null;
 };
 
 export type RankData = {
@@ -1308,6 +1311,7 @@ export function rankRole(def: RoleDef, models: Model[], discounts: ProviderDisco
     priceSource: p.priceSource,
     discount: p.discount,
     basePrice: p.basePrice,
+    routeSlug: p.routeSlug,
   }));
   ranked.sort((a, b) => {
     if (a.value !== b.value) return b.value - a.value;

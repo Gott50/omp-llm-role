@@ -6,9 +6,9 @@ per-issue work log below. It is refreshed by
 regenerating the report (`node src/cli/llm-role-rank.ts --all --out docs/llm-role-rankings.md`) and
 copying the new numbers here; release prose belongs in
 [`../../CHANGELOG.md`](../../CHANGELOG.md), not in this file. The model-level
-ranking numbers below are the 2026-11-29 measurement (regenerated for the 1.9.0
-cut; the counts and every leader are unchanged from the 2026-11-28 spec #128
-run). The pool held at 456 models; the daily caches moved the OpenRouter join —
+ranking numbers below are the 2026-11-29 measurement (regenerated for the
+per-path ranking, #150; the per-path ranking is byte-identical on the default
+install, so the leader moves are the cache refresh, not the code). The pool held at 456 models; the daily caches moved the OpenRouter join —
 throughput 152 → 151 and priced 151 → 150 — and the eligible count 144 → 143 for
 the eight non-vision roles (cache drift, not the code). The image roles shrank
 further because of the capability gate (vision 83 → 81, designer 100 → 98): two
@@ -105,8 +105,8 @@ Neither is re-derived on read.
   report surface the best path's provider and price source. **The default
   install's ranking is byte-identical** — with no provider offers every model
   ranks on its OpenRouter routes and the selector, chain and ranking are
-  unchanged — and the report is regenerated in #155: **456 models, 152 with
-  OpenRouter throughput, 151 priced**; the per-role eligible counts and leaders
+  unchanged — and the report is regenerated in #155: **456 models, 151 with
+  OpenRouter throughput, 150 priced**; the per-role eligible counts and leaders
   are below and in `docs/llm-role-rankings.md`.
 
 - Release 1.6.0 (2026-10-25, cut `82b2a29`, tag `v1.6.0`): the spec #109 explorer
@@ -997,19 +997,19 @@ Neither is re-derived on read.
 - Eligible per role: 143 (vision 81, designer 98, image-input filter — the
   OpenRouter row's own `input` gates the image roles as well as each
   provider offer).
-- Value-ranking leaders (this report's suggested `modelRoles`: the first
-  catalog-resolvable model per role at thinking-adjusted prices; the raw ranking
-  leader may differ when it has no OpenRouter catalog row): `default`
-  `openrouter/moonshotai/kimi-k3.1-pro:low`,
-  `smol` `openrouter/reflection/beam-1.0-501b-a23b:off`, `slow`
-  `openrouter/moonshotai/kimi-k3.1-pro:high`, `vision`
-  `openrouter/moonshotai/kimi-k3.1-pro:low`, `plan`
-  `openrouter/deepseek/deepseek-v4.1-flash-1017:low`, `commit`
-  `openrouter/reflection/beam-1.0-501b-a23b:off`, `tiny`
-  `openrouter/reflection/beam-1.0-501b-a23b:off`, `task`
-  `openrouter/deepseek/deepseek-v4.1-flash-1017:low`, `advisor`
-  `openrouter/reflection/beam-1.0-501b-a23b:medium`, `designer`
-  `openrouter/deepseek/deepseek-v4.1-flash-1017:low`.
+- Value-ranking leaders (2026-11-29, the regenerated report's suggested
+  `modelRoles`: the first catalog-resolvable model per role at
+  thinking-adjusted prices, carrying the best path's `@<slug>`): `default`
+  `openrouter/moonshotai/kimi-k3.1-pro@wafer/us:low`, `smol`
+  `openrouter/deepseek/deepseek-v4.1-flash-1017@nebius/fp4:off`, `slow`
+  `openrouter/moonshotai/kimi-k3.1-pro@wafer/us:high`, `vision`
+  `openrouter/moonshotai/kimi-k3.1-pro@relace/fp4:low`, `plan`
+  `openrouter/deepseek/deepseek-v4.1-flash-1017@nebius/fp4:low`, `commit`
+  `openrouter/deepseek/deepseek-v4.1-flash-1017@nebius/fp4:off`, `tiny`
+  `openrouter/deepseek/deepseek-v4.1-flash-1017@nebius/fp4:off`, `task`
+  `openrouter/deepseek/deepseek-v4.1-flash-1017@nebius/fp4:low`, `advisor`
+  `openrouter/deepseek/deepseek-v4.1-flash-1017@nebius/fp4:low`, `designer`
+  `openrouter/deepseek/deepseek-v4.1-flash-1017@nebius/fp4:low`.
 - Thinking-adjusted pricing landed (2026-09-27): the suffix table moved into
   `DEFAULT_ROLES` as a per-role `thinking` field, and the price axis scales by
   the level's factor for thinking-capable models — `slow` (`:max`, ×7.86)

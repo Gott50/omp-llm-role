@@ -653,7 +653,7 @@ export function previewSelection(input: {
       const catalogId = resolveProviderVariant(p.model.id, p.provider, providerCatalog, tier);
       if (catalogId === null) continue;
       candidates.push({
-        ranked: { model: p.model, value: p.value, q: p.q, priceEff: p.priceEff, parts: p.parts, provider: p.provider, priceSource: p.priceSource, discount: p.discount, basePrice: p.basePrice },
+        ranked: { model: p.model, value: p.value, q: p.q, priceEff: p.priceEff, parts: p.parts, provider: p.provider, priceSource: p.priceSource, discount: p.discount, basePrice: p.basePrice, routeSlug: p.routeSlug },
         catalogId,
         path: p.path,
         routeSlug: p.routeSlug,

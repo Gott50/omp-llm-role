@@ -6,8 +6,8 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { enrichCatalogData, type CatalogEntry } from "../src/availability.ts";
-import { computeRankings, type Model, type RoleDef } from "../src/engine.ts";
-import { formatModelRolesYaml, reportRoles } from "../src/cli/llm-role-rank.ts";
+import { computeRankings, rankPaths, type Model, type RoleDef } from "../src/engine.ts";
+import { formatModelRolesYaml, formatRankings, reportRoles } from "../src/cli/llm-role-rank.ts";
 import { DEFAULT_ROLES, readPluginSettingsMap, resolveSettings } from "../src/settings.ts";
 import { makeModel } from "./helpers.ts";
 
@@ -73,6 +73,28 @@ test("a prioritized provider writes its own selector for the role's #1", () => {
   assert.doesNotMatch(yaml, /^ {2}\w+: "openrouter\//m);
 });
 
+test("the report row is the model's best path (provider, price, discount, q, value)", () => {
+  const m = makeModel("model-a", 90, 1, 100);
+  const catalog = [entry("openrouter", "org/model-a"), entry("flocta", "model-a", [], { input: 1, output: 5 })];
+  enrichCatalogData([m], catalog);
+  const roles = reportRoles(undefined, false);
+  const discounts = { flocta: 0.9 };
+  const ranked = computeRankings([m], roles, discounts).default;
+  const path = rankPaths(roles.default, [m], discounts)[0];
+  assert.equal(ranked[0].provider, "flocta");
+  assert.equal(ranked[0].priceSource, "reference");
+  assert.equal(ranked[0].discount, 0.9);
+  assert.equal(ranked[0].basePrice, 2);
+  assert.ok(Math.abs(ranked[0].priceEff - 0.2) < 1e-9);
+  assert.equal(ranked[0].q, path.q);
+  assert.ok(Math.abs(ranked[0].value - path.value) < 1e-12);
+  // The rendered table carries the best path's provider, discount and base price.
+  const table = formatRankings({ default: ranked }, roles, [m], 5, "2026-11-29T00:00:00.000Z", 1, 1);
+  assert.match(table, /\| flocta \|/);
+  assert.match(table, /−90%/);
+  assert.match(table, /\$2\.00/);
+});
+
 test("the thinking suffix comes from the provider's own offer list", () => {
   // Both arms advertise the same levels, so the per-path tie breaks to the
   // provider path (path id asc) and the suffix is the offer's own level.
@@ -124,7 +146,7 @@ test("the report writes each role's best path", () => {
   const catalog = [...OPENROUTER, entry("flocta", "model-a", ["high"])];
   const expected = [
       "# Suggested settings.modelRoles (best-fit #1 per role, resolved via the omp catalog).",
-      "# Selectors are <provider>/<id> (openrouter unless a provider offer wins); the omp-llm-role plugin writes this block daily.",
+      "# Selectors are <provider>/<id> (openrouter/<id>@<slug> for a route, <provider>/<id> for a provider offer); the omp-llm-role plugin writes this block daily.",
       "modelRoles:",
       '  default: "openrouter/org/model-a:off"',
       '  smol: "flocta/model-a"',

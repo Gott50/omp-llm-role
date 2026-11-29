@@ -444,10 +444,11 @@ passing.
     list.
     The CLI report (`cli-report.test.ts`): the suggested YAML uses the merged
     row's provider selector (`<provider>/<catalog-id>` for a non-OpenRouter
-    provider, `openrouter/<catalog-id>` for the gateway) and the module's entry
-    guard
-    (`main()` only when run directly). The SPA (`explorer-spa.test.ts`): the
-    provider column with its price-source marker, the explain provider lines, and
+    provider, `openrouter/<catalog-id>@<slug>` for the gateway route) and the
+    module's entry guard (`main()` only when run directly); the report row is
+    the model's best path (provider, price, discount, `q`, `value`). The SPA
+    (`explorer-spa.test.ts`): the provider column with its price-source marker,
+    the explain provider lines, and
     the settings/role-editor inputs. The updater's daily refresh (once per day,
     best-effort, the fresh-catalog use, the session-catalog fallback, the
     static-provider and no-rows notes) is covered by the updater seam (item 31's

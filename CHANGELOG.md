@@ -42,6 +42,11 @@ Entry and version-bump policy: [`docs/dev/releasing.md`](docs/dev/releasing.md).
   column, the explain panel shows the applied discount and the undiscounted
   reference price, and the header shows `N models · M paths` with the pick/bar
   readout naming the top path. The merge toggle is view-only. (issue #154)
+- **The CLI report is the merged best-path-per-model view** — `rankRole` returns
+  the best path per model; the report shows that path's provider, price,
+  discount, `q` and `value`, and the generated `modelRoles` block carries the
+  best path's `@<slug>` route. The report stays merged (the human summary); the
+  per-path ranking is the real ranking. (issue #155)
 
 ### Removed
 
