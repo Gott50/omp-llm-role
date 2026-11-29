@@ -8,6 +8,8 @@ Entry and version-bump policy: [`docs/dev/releasing.md`](docs/dev/releasing.md).
 
 ## [Unreleased]
 
+## [1.9.1] - 2026-11-29
+
 ### Fixed
 
 - **The CLI report now exits after writing** — the 1.9.0 body-cancel fix was
@@ -1019,7 +1021,8 @@ install routes verified end-to-end).
   showed it disabled again until the server restarted. Every request now
   re-reads the lock file (`getState()`), so a reload reflects the Export.
 
-[Unreleased]: https://github.com/Gott50/omp-llm-role/compare/v1.9.0...HEAD
+[Unreleased]: https://github.com/Gott50/omp-llm-role/compare/v1.9.1...HEAD
+[1.9.1]: https://github.com/Gott50/omp-llm-role/releases/tag/v1.9.1
 [1.9.0]: https://github.com/Gott50/omp-llm-role/releases/tag/v1.9.0
 [1.8.0]: https://github.com/Gott50/omp-llm-role/releases/tag/v1.8.0
 [1.7.0]: https://github.com/Gott50/omp-llm-role/releases/tag/v1.7.0
