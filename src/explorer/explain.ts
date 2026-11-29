@@ -261,6 +261,11 @@ export type RankRow = {
   /** where `priceEff` came from: the gateway blend, a provider reference price,
    * or the OpenRouter blend as a labelled proxy. */
   priceSource: PriceSource;
+  /** the provider-discount fraction applied to this row's reference price
+   * (`0` for OpenRouter/proxy paths). */
+  discount: number;
+  /** the row's undiscounted base price. */
+  basePrice: number;
   /** the honest value delta of the effective provider's price basis vs the
    * OpenRouter blend (`−λ·(priceEff − openRouterPriceEff)`), or null when the
    * effective provider is `openrouter` or either price is missing. The table's
@@ -342,6 +347,8 @@ export function rankRows(def: RoleDef, models: Model[], baseline: Ranked[], avai
           ? "off"
           : effectiveThinkingLevel(def.thinking, r.provider === "openrouter" ? r.model.thinkingLevels : r.model.providerOffers?.[r.provider]?.thinking, r.model.thinking),
       priceSource: r.priceSource,
+      discount: r.discount,
+      basePrice: r.basePrice,
       providerDelta: providerValueDelta(r.model, def, r.priceEff, r.provider),
     };
   });
@@ -355,13 +362,10 @@ export function rankPathRows(def: RoleDef, models: Model[], baseline: Ranked[], 
   const paths = rankPaths(def, models, discounts);
   const merged = rankRole(def, models, discounts);
   const frontier = paretoFrontier(merged);
-  const baselineRank = new Map<string, number>();
-  baseline.forEach((r, i) => baselineRank.set(r.model.id, i + 1));
   const weightedNonPrice = Object.keys(def.weights).filter((k) => k !== "price");
   const good = bar == null ? null : new Set(bar.good.map((g) => g.model.id));
   return paths.map((p, i) => {
     const rank = i + 1;
-    const b = baselineRank.get(p.model.id) ?? null;
     return {
       id: p.model.id,
       path: p.path,
@@ -380,13 +384,17 @@ export function rankPathRows(def: RoleDef, models: Model[], baseline: Ranked[], 
       key: keyVerdict(availability, p.model.id),
       frontier: frontier.has(p.model.id),
       rank,
-      baselineRank: b,
-      delta: b == null ? null : b - rank,
+      // The unmerged view has no frozen model rank: each path's rank is its
+      // own 1..N position (issue #154).
+      baselineRank: null,
+      delta: null,
       perTask: profile == null || p.provider !== "openrouter" ? null : perTaskPrice(p.model, def, profile)?.total ?? null,
       excludedByBar: good !== null && !good.has(p.model.id),
       provider: p.provider,
       thinking: p.thinking,
       priceSource: p.priceSource,
+      discount: p.discount,
+      basePrice: p.basePrice,
       providerDelta: providerValueDelta(p.model, def, p.priceEff, p.provider),
     };
   });
@@ -398,12 +406,15 @@ export type PathExplanation =
   | { eligible: false; reasons: string[] }
   | {
       eligible: true;
+      kind: "path";
       model: { id: string; name: string; org: string };
       path: string;
       provider: string;
       routeSlug: string | null;
       priceEff: number;
       priceSource: PriceSource;
+      discount: number;
+      basePrice: number;
       throughput: number | null;
       throughputSource: "route-p50" | "openrouter-blend";
       q: number;
@@ -419,12 +430,15 @@ export function explainPath(def: RoleDef, models: Model[], modelId: string, path
   if (row === undefined) return { eligible: false, reasons: [`no serving path "${path}" for ${modelId}`] };
   return {
     eligible: true,
+    kind: "path",
     model: { id: row.id, name: row.name, org: row.org },
     path: row.path as string,
     provider: row.provider,
     routeSlug: row.routeSlug,
     priceEff: row.priceEff,
     priceSource: row.priceSource,
+    discount: row.discount,
+    basePrice: row.basePrice,
     throughput: row.throughput,
     throughputSource: row.routeSlug !== null ? "route-p50" : "openrouter-blend",
     q: row.q,
@@ -482,6 +496,7 @@ export type Explanation =
   | { eligible: false; reasons: string[] }
   | {
       eligible: true;
+      kind: "model";
       model: { id: string; name: string; org: string };
       /** keyed-catalog availability overlay (see `RankRow.key`) */
       key: "usable" | "blocked" | "unknown";
@@ -507,6 +522,12 @@ export type Explanation =
       provider: string;
       /** where `priceEff` came from (see `RankRow.priceSource`). */
       priceSource: PriceSource;
+      /** the best path's id (`openrouter@<slug>` or a provider id). */
+      path: string;
+      /** the best path's provider-discount fraction (`0` for OpenRouter/proxy). */
+      discount: number;
+      /** the best path's undiscounted base price. */
+      basePrice: number;
       /** the provider line the panel renders, e.g. `flocta (reference price)`. */
       providerLine: string;
       /** one line per non-OpenRouter provider the thinking gate skipped (issue
@@ -675,6 +696,7 @@ export function explainModel(def: RoleDef, models: Model[], modelId: string, rol
 
   return {
     eligible: true,
+    kind: "model",
     model: { id: model.id, name: model.name, org: model.org },
     key: keyVerdict(availability, model.id),
     keyReason: availability?.reason ?? "unavailable",
@@ -687,6 +709,9 @@ export function explainModel(def: RoleDef, models: Model[], modelId: string, rol
     autoPin,
     provider: self.provider,
     priceSource: self.priceSource,
+    path: path.path,
+    discount: path.discount,
+    basePrice: path.basePrice,
     providerLine: `${self.provider} (${PRICE_SOURCE_LABEL[self.priceSource]})`,
     providerSkips: thinkingSkips.map(
       (s) => `provider skipped: ${s.provider} would run ${s.level} instead of ${s.orLevel}${s.noLevels ? " (catalog advertises no thinking levels — fix the provider's models.yml)" : ""}`,

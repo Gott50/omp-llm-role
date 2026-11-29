@@ -307,17 +307,17 @@ const TIPS = {
   availability: "Whether your OpenRouter key can run each model, from the keyed catalog. Enable OpenRouter → Settings → \"Filter the model catalog for API keys\" so the keyed catalog is a per-model allowlist; otherwise every mark reads unknown.",
   key: "Key usability: usable = your OpenRouter key can run this model (in the keyed catalog); blocked = the public catalog has it but your key cannot; unknown = the keyed catalog is inactive or the model is in neither catalog.",
   hideBlocked: "Drop rows your OpenRouter key cannot run (key = blocked). Applied after the text filter and the top-n slice.",
-  mergeProviders: "Merge providers: on = one row per model (the effective provider, the blended OpenRouter price, the model-level q — today's view). Off = the same model order and rank, each model expanded into its serving paths as sub-rows (each OpenRouter route slug and each prioritized provider offer); the path rows carry the model's merged q and value and differ only in price, throughput and provider. Duplicate model names are allowed and the path is shown under the name. Session-only; Preview and Export follow it.",
+  mergeProviders: "Merge providers: on = one row per model (the effective provider, the blended OpenRouter price, the model-level q — today's view). Off = the same model order and rank, each model expanded into its serving paths as sub-rows (each OpenRouter route slug and each prioritized provider offer); the path rows carry the model's merged q and value and differ only in price, throughput and provider. Duplicate model names are allowed and the path is shown under the name. Session-only view switch; Preview and Export always use the per-path ranking.",
   lock: "Plugin settings lock file that Export writes to (the active scope's lock file).",
   scope: "Role-config source: the user-level scope, or a project where /project-roles was used. Switching re-reads that scope's roles and universe from disk and points Export at its lock file. A project whose lock file is gone is unavailable.",
   pool: "Ranked pool. raw = the full cached dataset (account-agnostic), key-blocked models included with their key verdicts. as-written = the pool the updater ranks on: the catalog/tier gate, the allowed-providers whitelist prune, and the keyed-catalog prune — key-blocked models are dropped here, so switch to raw to see them and their verdicts. It is not the written selector: hysteresis can keep a different model than this pool's leader, and Export always writes the authored role. Best-effort: a failed whitelist fetch degrades to the raw pool.",
   refresh: "Refetch llm-stats and OpenRouter data (hits the network).",
-  rank: "Rank among this role's eligible models, by value, descending.",
+  rank: "Rank among this role's eligible paths (unmerged) or models (merged), by value, descending.",
   delta: "Rank change against the role's saved (effective) definition: + means this definition ranks the model higher than the plugin does today.",
   frontier: "Pareto frontier on (effective price, q): no other model is both cheaper and at least as good. Price is the thinking-adjusted effective price.",
   value: "Sort key: value = q − λ·$/M on the thinking-adjusted effective price. λ is the price of one quality point, in $/M.",
   q: "Quality q = Σ (wᵢ/(1−w_price))·tᵢ over the weighted quality metrics. Price is not blended in — it is the penalty axis.",
-  pick: "The prospective pick: the model the role's selection rule would choose — in cheapest mode the cheapest candidate at or above the bar, in value mode the value leader. A pure function of the pool and the role def, not the written selector: the plugin's hysteresis can still keep a different model, and Export always writes the authored role.",
+  pick: "The prospective pick: the top path (model + path + provider) the role's selection rule would choose — in cheapest mode the cheapest path at or above the bar, in value mode the value leader. A pure function of the pool and the role def, not the written selector: the plugin's hysteresis can still keep a different path, and Export always writes the authored role.",
   bar: "The quality floor: bar = qualityFloor × the anchor's q, where the anchor is the pool's highest-q model. Candidates under the bar are excluded from the cheapest pick. The fill shows the bar as a share of the anchor's q. Absent in value mode, which has no bar.",
   excluded: "Candidates the bar excluded: their q is under the bar, so the cheapest pick never considers them. The missing metrics are the weighted non-price metrics with no value for that model — they contribute 0 to its q.",
   price: "Effective price in $/M: OpenRouter standard-route blend (3:1 in:out) scaled by the role's thinking factor when the model supports thinking; unadjusted for bare/off roles.",
@@ -353,6 +353,8 @@ const TIPS = {
   imageFilter: "Require image input (filters.image) — the gate that shrinks the vision role's eligible set.",
   providerPin: "Hard provider pin: the OpenRouter provider slug this role's requests are routed to (a tiered slug like deepinfra/fp8 is accepted verbatim). Setting it opts the role out of the automatic best-route pin; empty = default OpenRouter routing.",
   provider: "Serving provider: openrouter or a non-OpenRouter provider id. The marker names the price source — ·ref = omp's reference hydration of the model's list price (not the provider's own rate); ·proxy = the OpenRouter blend used because the provider has no own price.",
+  discount: "Provider discount applied to this path's reference price (fraction off). Empty for OpenRouter and proxy paths.",
+  counts: "The role's eligible models and serving paths. The active view's count is the header's eligible count.",
   autoPin: "Automatic provider pin (candidate): this model's best route by the role's value-for-money score — the first route the updater's daily run tries. The updater probes that route with a one-token request bound to it (provider: { only: [slug] }) and skips to the next route when OpenRouter does not serve it, dropping the pin entirely (bare selector, OpenRouter's own routing) when none is routable — so the pin that gets written can be a later route, or absent.",
   features: "Opt-in capability presets (issue #40). Each flag applies the plugin's recommended settings for that capability to this role; an explicit knob value always wins. Export writes the flag, not the expanded values, so a future change to the recommendation keeps reaching the role.",
   featureState: "inherit = use the global flag (features.<id> in the lock file); on/off = a per-role override (roles.<role>.features.<id>) that beats the global in either direction.",
@@ -556,6 +558,8 @@ function renderMeta(data) {
     el("span", { class: "sep", text: "·" }),
     el("span", { "data-tip": TIPS.models, text: data.modelCount + " models" }),
     el("span", { class: "sep", text: "·" }),
+    el("span", { id: "counts", "data-tip": TIPS.counts, text: "" }),
+    el("span", { class: "sep", text: "·" }),
     el("span", { "data-tip": TIPS.fetched, text: "fetched " + data.fetchedAt.slice(0, 10) }),
     el("span", { class: "sep", text: "·" }),
     el("span", { "data-tip": TIPS.orJoin, text: "OpenRouter " + data.orMatched + " matched / " + data.orPriced + " priced" }),
@@ -665,6 +669,8 @@ async function recompute() {
   }
   state.rows = data.rows;
   state.selection = data.selection;
+  const counts = document.getElementById("counts");
+  if (counts) counts.textContent = data.modelCount + " models · " + data.pathCount + " paths";
   state.lambda = data.lambda;
   state.derivedLambda = data.derivedLambda;
   state.errors = data.errors;
@@ -862,6 +868,7 @@ function renderTable() {
       el("th", { class: "num", "data-tip": TIPS.value, text: "value" }),
       el("th", { class: "num", "data-tip": TIPS.q, text: "q" }),
       el("th", { class: "num", "data-tip": TIPS.price, text: "$/M" }),
+      el("th", { class: "num", "data-tip": TIPS.discount, text: "disc" }),
       el("th", { class: "num", "data-tip": TIPS.perTask, text: "$/task" }),
       el("th", { class: "num", "data-tip": TIPS.throughput, text: "tok/s" }),
       el("th", { class: "num", "data-tip": TIPS.context, text: "ctx" }),
@@ -901,7 +908,7 @@ function renderTable() {
     const rowKey = r.path ? r.id + "\u0000" + r.path : r.id;
     const classes = ["row"];
     if (rowKey === state.selectedId) classes.push("selected");
-    if (state.selection && r.id === state.selection.pick) classes.push("pick");
+    if (state.selection && r.id === state.selection.pick && (r.path === null || r.path === state.selection.pickPath)) classes.push("pick");
     if (r.excludedByBar === true) classes.push("excluded");
     // An unmerged row carries its serving path as a sub-label under the model
     // name (duplicate model names are allowed).
@@ -921,6 +928,7 @@ function renderTable() {
         el("td", { class: "num", text: fmt(r.value, 3) }),
         el("td", { class: "num", text: fmt(r.q, 3) }),
         el("td", { class: "num", text: fmt(r.priceEff, 2) }),
+        el("td", { class: "num", text: r.discount > 0 ? "−" + Math.round(r.discount * 100) + "%" : "" }),
         el("td", { class: "num", text: fmtUsd(r.perTask) }),
         el("td", { class: "num", text: r.throughput === null ? "—" : fmt(r.throughput, 0) }),
         el("td", { class: "num", text: r.context === null ? "—" : fmtCtx(r.context) }),
@@ -949,15 +957,15 @@ function renderSelection() {
   exBox.textContent = "";
   const sel = state.selection;
   if (!sel || sel.mode !== "cheapest" || sel.bar === null) return;
-  const rowOf = (id) => state.rows.find((r) => r.id === id) || null;
+  const rowOf = (id, path) => state.rows.find((r) => r.id === id && (r.path === null || r.path === path)) || state.rows.find((r) => r.id === id) || null;
   const anchorQ = sel.anchorQ;
   const frac = anchorQ > 0 ? Math.max(0, Math.min(1, sel.bar / anchorQ)) : 0;
   const bar = el("div", { class: "bar", "data-tip": TIPS.bar });
   const fill = el("div", { class: "fill" });
   fill.style.width = frac * 100 + "%";
   bar.append(fill);
-  const anchor = rowOf(sel.anchor);
-  const pick = rowOf(sel.pick);
+  const anchor = rowOf(sel.anchor, sel.anchorPath);
+  const pick = rowOf(sel.pick, sel.pickPath);
   barBox.append(
     el("div", { class: "sel-line" }, [
       el("span", { class: "sel-title", text: "cheapest above the bar" }),
@@ -969,7 +977,14 @@ function renderSelection() {
     ]),
     el("div", { class: "sel-line" }, [
       el("span", { class: "muted", text: "anchor: " + (anchor ? anchor.name : sel.anchor) + " (q " + fmt(anchorQ, 3) + ")" }),
-      el("span", { class: "muted", "data-tip": TIPS.pick, text: "pick: " + (pick ? pick.name : sel.pick) + (pick ? " (q " + fmt(pick.q, 3) + ")" : "") }),
+      el("span", {
+        class: "muted",
+        "data-tip": TIPS.pick,
+        text:
+          "pick: " +
+          (pick ? pick.name + (pick.path ? " @ " + pick.path : "") + (sel.pickProvider ? " (" + sel.pickProvider + ")" : "") : sel.pick) +
+          (pick ? " (q " + fmt(pick.q, 3) + ")" : ""),
+      }),
     ]),
   );
   const excluded = state.rows.filter((r) => r.excludedByBar === true);
@@ -1044,10 +1059,12 @@ function renderExplain() {
   // A per-path explanation (issue #137): the clicked path's own price basis and
   // throughput source, with the model's merged q and value (the path does not
   // re-rank).
-  if (ex.path) {
+  if (ex.kind === "path") {
     panel.append(el("h2", { text: ex.model.name }));
     panel.append(el("p", { class: "sub", text: ex.model.org + " · path " + ex.path }));
     panel.append(el("p", { class: "cost", "data-tip": TIPS.provider, text: "provider: " + ex.provider + " (" + ex.priceSource + ")" }));
+    panel.append(el("p", { class: "cost", "data-tip": TIPS.price, text: "price: $" + fmt(ex.priceEff, 2) + "/M" }));
+    if (ex.discount > 0) panel.append(el("p", { class: "cost", "data-tip": TIPS.discount, text: "discount: " + Math.round(ex.discount * 100) + "% off (reference " + fmt(ex.basePrice, 2) + " → " + fmt(ex.priceEff, 2) + ")" }));
     panel.append(el("p", { class: "cost", text: "throughput: " + (ex.throughput === null ? "—" : fmt(ex.throughput, 0)) + " tok/s (" + ex.throughputSource + ")" }));
     panel.append(el("p", { class: "cost", text: "q " + fmt(ex.q, 3) + " · value " + fmt(ex.value, 3) }));
     return;
@@ -1130,6 +1147,7 @@ function renderExplain() {
   // The provider basis (spec #116): the server's own lines, never recomputed
   // here, so the panel cannot drift from the ranking.
   panel.append(el("p", { class: "cost", "data-tip": TIPS.provider, text: "provider: " + ex.providerLine }));
+  if (ex.discount > 0) panel.append(el("p", { class: "cost", "data-tip": TIPS.discount, text: "discount: " + Math.round(ex.discount * 100) + "% off (reference " + fmt(ex.basePrice, 2) + " → " + fmt(ex.cost.priceEff, 2) + ")" }));
   // The honest value delta of the provider's price basis vs the OpenRouter blend
   // (issue #136): the server owns the numbers, the client only formats them.
   if (ex.providerDelta) {
@@ -2340,10 +2358,9 @@ async function boot() {
     try {
       const data = await api("/api/merge", { merge: e.target.checked });
       state.mergeProviders = data.mergeProviders !== false;
+      // The toggle is view-only: only the table re-renders. Preview and Export
+      // always use the per-path ranking, so the preview does not re-run.
       await recompute();
-      // Preview and Export follow the toggle, so the preview must re-run on the
-      // new session mode (it is computed server-side from `mergeProviders`).
-      schedulePreview();
     } catch (err) {
       alert("Merge toggle failed: " + err.message);
       e.target.checked = state.mergeProviders;

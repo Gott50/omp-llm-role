@@ -100,8 +100,8 @@ Endpoints:
 | `POST /api/scope` | `{scope}` | switch the active scope, then the bootstrap payload (404 unknown id, 409 non-present) |
 | `POST /api/pool` | `{mode}` | switch the ranked pool (`"raw"` \| `"as-written"`), then the bootstrap payload (400 on any other mode) |
 | `POST /api/merge` | `{merge}` | switch the merge-providers toggle (`true` = one row per model, `false` = one row per serving path), then the bootstrap payload (400 on a non-boolean) |
-| `POST /api/rank` | `{role, def, settings?}` | `{eligible, lambda, derivedLambda, selection, rows, errors}` — each row carries the display-only `perTask`, the `excludedByBar` flag, and the provider fields (`provider`, `priceSource`, `providerDelta`) |
-| `POST /api/explain` | `{role, def, modelId, settings?}` | `explainModel(...)` spread + `leaderFlip` + `thinkingLevels` + `errors` — the explanation carries `provider`, `priceSource`, `providerLine`, `providerDelta` and `providerSkips` |
+| `POST /api/rank` | `{role, def, settings?}` | `{eligible, modelCount, pathCount, lambda, derivedLambda, selection, rows, errors}` — `eligible` is the active view's count (models merged, paths unmerged); each row carries the display-only `perTask`, the `excludedByBar` flag, the provider fields (`provider`, `priceSource`, `providerDelta`), and the applied `discount`/`basePrice` |
+| `POST /api/explain` | `{role, def, modelId, settings?}` | `explainModel(...)` spread + `leaderFlip` + `thinkingLevels` + `errors` — the explanation carries `kind` (`"model"`), `path` (the best path), `discount`, `basePrice`, `provider`, `priceSource`, `providerLine`, `providerDelta` and `providerSkips` |
 | `POST /api/preview` | `{settings?, roles}` | `{preview, errors}` — the `SelectionPreview` the updater would write (read-only, probe-optimistic) |
 | `POST /api/export` | `{roles, settings?}` | `{ok:true, backupPath, roles, lockPath}` or `{ok:false, errors}` |
 | `POST /api/refresh` | — | `await opts.refresh()` (re-ranks and re-derives the availability overlay) then the bootstrap payload |
@@ -630,13 +630,17 @@ a scraped third-party site, so the DOM is built with
   is unchanged (it already compares the authored def against the authored
   baseline), so a role whose only change is a flag exports just
   `roles.<name>.features.<id>`.
-- **Provider column and explain lines** (spec #116): the table gains a
-  **provider** column showing each row's effective provider with a compact
-  price-source marker (`·ref` for a reference price, `·proxy` for the
+- **Provider column, discount column and explain lines** (spec #116, #154): the
+  table gains a **provider** column showing each row's effective provider with a
+  compact price-source marker (`·ref` for a reference price, `·proxy` for the
   OpenRouter proxy; the gateway's own blend and an exact provider rate carry no
-  marker). The explain panel adds the provider line. The Settings panel's
-  provider-discounts editor feeds the same `resolvedDefForRank` path, so an
-  edited discount re-ranks the table.
+  marker) and a **disc** column showing the applied provider discount (`−90%`,
+  empty for OpenRouter/proxy paths). The explain panel adds the provider line
+  and, when a discount applies, `discount: 90% off (reference 2 → 0.2)`. The
+  Settings panel's provider-discounts editor feeds the same `resolvedDefForRank`
+  path, so an edited discount re-ranks the table. The header shows
+  `N models · M paths` from the rank payload's `modelCount`/`pathCount`; the
+  pick/bar readout names the top path (`pick` + `pickPath`).
 - **Recompute**: `selectRole` → `renderRoles`/`renderEditor`/`renderExplain` +
   `recompute()`. `recompute()` → `POST /api/rank {role, def, settings:
   state.settingsEdited}` → `state.rows`, `lambda`, `derivedLambda`, `selection`,

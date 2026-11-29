@@ -33,7 +33,7 @@ import { dirname, extname, resolve, sep } from "node:path";
 import type { AgentPin } from "../agent-pins.ts";
 import { filterCatalog, pruneRoutesToAllowed, type KeyAvailability } from "../availability.ts";
 import { loadDeclaredSources } from "../benchmark-sources.ts";
-import { barSelection, pinnedRoute, SUFFIX_LEVELS, rankRole, roleLambda, thinkingPriceFactor, type RankData, type Ranked, type RoleDef, type SuffixLevel } from "../engine.ts";
+import { barSelection, pinnedRoute, SUFFIX_LEVELS, rankPaths, rankRole, roleLambda, thinkingPriceFactor, type RankData, type Ranked, type RoleDef, type SuffixLevel } from "../engine.ts";
 import { expandFeatures, FEATURES } from "../features.ts";
 import { isRecord } from "../guards.ts";
 import { applyGlobalSettings, validateRole, writeRoleSettings } from "../role-settings.ts";
@@ -410,31 +410,54 @@ async function handleRank(req: IncomingMessage, res: ServerResponse, opts: Explo
   // wins over the scope's global. `cheapest` computes the bar over the same
   // ranking the rows show; `value` has no bar and marks the value leader, so the
   // SPA always has a pick to mark. An empty pool has neither.
-  const ranked = rankRole(def, rank.models, discounts);
+  // The header's pick/bar use the real per-path ranking (issue #154), not the
+  // merged view: the pick names the top path.
+  const paths = rankPaths(def, rank.models, discounts);
+  const pathRanked: Ranked[] = paths.map((p) => ({
+    model: p.model,
+    value: p.value,
+    q: p.q,
+    priceEff: p.priceEff,
+    parts: p.parts,
+    provider: p.provider,
+    priceSource: p.priceSource,
+    discount: p.discount,
+    basePrice: p.basePrice,
+  }));
   const mode = def.selection ?? state.selection.mode;
   const floor = def.qualityFloor ?? state.selection.qualityFloor;
-  const bar = mode === "cheapest" ? barSelection(ranked, floor) : null;
-  const pick = bar?.pick ?? ranked[0];
+  const bar = mode === "cheapest" ? barSelection(pathRanked, floor) : null;
+  const pick = bar?.pick ?? pathRanked[0];
+  const pickPath = pick === undefined ? null : (paths[pathRanked.indexOf(pick)] ?? null);
   // The anchor is the highest-`q` candidate — the same definition `barSelection`
   // uses. In `value` mode there is no bar, so report the max-`q` model rather
   // than the value leader: the anchor is a quality statement, not a price one.
-  const anchor = bar?.anchor ?? ranked.reduce<Ranked | undefined>((best, r) => (best === undefined || r.q > best.q ? r : best), undefined);
+  const anchor = bar?.anchor ?? pathRanked.reduce<Ranked | undefined>((best, r) => (best === undefined || r.q > best.q ? r : best), undefined);
+  const anchorPath = anchor === undefined ? null : (paths[pathRanked.indexOf(anchor)] ?? null);
   const profile = resolveTokenProfile(role, opts.getUsageRows?.(scope) ?? [], opts.tokenProfile ?? null);
   // The merge-providers toggle (issue #137): merged = one row per model (today);
   // unmerged = one row per (model, serving path).
   const rows = session.mergeProviders
     ? rankRows(def, rank.models, baseline, state.availability, profile, bar, discounts)
     : rankPathRows(def, rank.models, baseline, state.availability, profile, bar, discounts);
+  const modelCount = new Set(rows.map((r) => r.id)).size;
+  const pathCount = paths.length;
   sendJson(res, 200, {
-    // The unmerged view has one row per path; `eligible` counts models, so the
-    // header's model count stays a model count (issue #137).
-    eligible: session.mergeProviders ? rows.length : new Set(rows.map((r) => r.id)).size,
+    // `eligible` is the active view's count: models in merged, paths in
+    // unmerged. `modelCount`/`pathCount` are always both (issue #154).
+    eligible: session.mergeProviders ? modelCount : pathCount,
+    modelCount,
+    pathCount,
     lambda: roleLambda(def),
     derivedLambda: roleLambda({ ...def, lambda: undefined }),
     selection: {
       mode,
       pick: pick?.model.id ?? "",
+      pickPath: pickPath?.path ?? "",
+      pickProvider: pickPath?.provider ?? "",
       anchor: anchor?.model.id ?? "",
+      anchorPath: anchorPath?.path ?? "",
+      anchorProvider: anchorPath?.provider ?? "",
       anchorQ: anchor?.q ?? 0,
       floor,
       bar: bar?.bar ?? null,

@@ -459,7 +459,7 @@ export async function runUpdater(trigger: Trigger, deps: Deps, opts?: { force?: 
         const catalogId = resolveProviderVariant(p.model.id, p.provider, mergedCatalog, tier);
         if (catalogId === null) continue;
         candidates.push({
-          ranked: { model: p.model, value: p.value, q: p.q, priceEff: p.priceEff, parts: p.parts, provider: p.provider, priceSource: p.priceSource },
+          ranked: { model: p.model, value: p.value, q: p.q, priceEff: p.priceEff, parts: p.parts, provider: p.provider, priceSource: p.priceSource, discount: p.discount, basePrice: p.basePrice },
           catalogId,
           path: p.path,
           routeSlug: p.routeSlug,

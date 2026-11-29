@@ -52,7 +52,7 @@ test("an unmerged row shows its path as a sub-label and the bounded view notes t
   // The per-path explain panel names the path, price basis, throughput source and
   // the model's merged q/value (the server's `explainPath`; the path does not
   // re-rank, so there is no delta vs the merged row).
-  assert.match(app, /if \(ex\.path\) \{/);
+  assert.match(app, /if \(ex\.kind === "path"\) \{/);
   assert.match(app, /text: ex\.model\.org \+ " · path " \+ ex\.path/);
   assert.match(app, /text: "throughput: " \+ \(ex\.throughput === null \? "—" : fmt\(ex\.throughput, 0\)\) \+ " tok\/s \(" \+ ex\.throughputSource \+ "\)"/);
   assert.match(app, /text: "q " \+ fmt\(ex\.q, 3\) \+ " · value " \+ fmt\(ex\.value, 3\) \}\)\);/);
@@ -69,8 +69,9 @@ test("the merge toggle re-renders from state and never resets the SPA (issue #14
   assert.doesNotMatch(handler[0], /applyBootstrap/);
   assert.match(handler[0], /state\.mergeProviders = data\.mergeProviders !== false/);
   assert.match(handler[0], /await recompute\(\)/);
-  // Preview and Export follow the toggle, so the preview re-runs on the new mode.
-  assert.match(handler[0], /schedulePreview\(\)/);
+  // The toggle is view-only: Preview and Export always use the per-path
+  // ranking, so the preview does not re-run on a view switch.
+  assert.doesNotMatch(handler[0], /schedulePreview\(\)/);
 });
 
 test("the SPA reports a chain-write failure as a partial success (issue #137)", () => {

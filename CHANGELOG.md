@@ -35,6 +35,13 @@ Entry and version-bump policy: [`docs/dev/releasing.md`](docs/dev/releasing.md).
   view-only; Export always writes the per-path selectors and chains. A kept
   decision preserves the incumbent's current selector (no forced rewrite), and
   a pinned role keeps its pinned route. (issue #153)
+- **The explorer shows the per-path ranking and discounts** — the merged view is
+  the model's best path (carrying that path's provider, price, throughput, `q`,
+  `value`, price source and discount); the unmerged view is one row per path,
+  ranked 1..N by value with no frozen model rank. The table gains a discount
+  column, the explain panel shows the applied discount and the undiscounted
+  reference price, and the header shows `N models · M paths` with the pick/bar
+  readout naming the top path. The merge toggle is view-only. (issue #154)
 
 ### Removed
 

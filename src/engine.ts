@@ -256,6 +256,10 @@ export type Ranked = {
   /** Where `priceEff` came from: the gateway blend, a provider reference price,
    * or the OpenRouter blend used as a proxy. */
   priceSource: PriceSource;
+  /** The best path's provider-discount fraction (`0` for OpenRouter/proxy). */
+  discount: number;
+  /** The best path's undiscounted base price. */
+  basePrice: number;
 };
 
 export type RankData = {
@@ -1302,6 +1306,8 @@ export function rankRole(def: RoleDef, models: Model[], discounts: ProviderDisco
     parts: p.parts,
     provider: p.provider,
     priceSource: p.priceSource,
+    discount: p.discount,
+    basePrice: p.basePrice,
   }));
   ranked.sort((a, b) => {
     if (a.value !== b.value) return b.value - a.value;
@@ -1453,6 +1459,9 @@ export type PathRow = {
   /** the path's undiscounted base price (the route's billed price, the
    * provider offer's reference price, or the OpenRouter blend). */
   basePrice: number;
+  /** the provider-discount fraction applied to this path's reference price
+   * (`0` for OpenRouter and proxy paths). */
+  discount: number;
   /** the thinking levels the path advertises (the route's or the offer's). */
   levels: string[] | undefined;
   /** the path's throughput: the route's p50, or the OpenRouter blend for a
@@ -1521,6 +1530,7 @@ export function rankPaths(def: RoleDef, models: Model[], discounts: ProviderDisc
         q: rv.q,
         priceEff: rv.priceEff,
         basePrice,
+        discount,
         levels,
         throughput: roleMetricValue(em, "throughput", path.route, cacheHitRate),
         parts: rv.parts,

@@ -206,7 +206,13 @@ passing.
     `bar`) in `cheapest` mode, marks the value leader as `pick` with `bar: null` in
     `value` mode (the anchor stays the highest-`q` model in either mode), and a
     per-role `selection`/`qualityFloor` beats the scope's global; each row's
-    `excludedByBar` flags the candidates under the bar. The settings surface
+    `excludedByBar` flags the candidates under the bar. The per-path surface
+    (issue #154): the merged row equals the model's best path (same `q`, `value`,
+    `priceEff`, provider, price source and discount); the unmerged ranks are
+    1..N by value with no frozen model rank (`baselineRank`/`delta` null); a
+    provider discount is carried on the path row and the merged row; the rank
+    payload's `eligible` is the active view's count with `modelCount`/`pathCount`
+    always both; and the merge toggle does not change the preview payload. The settings surface
     (spec #109 — the spec's second seam, the explorer HTTP surface, driven with a
     fake `ExplorerOpts`): `readScopeRoles` returns the scope's
     authored/resolved/default global settings and the merged raw map; `scopeDir`

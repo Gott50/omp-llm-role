@@ -9,7 +9,7 @@ import { enrichCatalogData, type CatalogEntry, type KeyAvailability, type ProbeV
 import { writeProviderCatalogCache } from "../src/provider-catalog.ts";
 import { cardinalMetric, rankedRoutes, rankRole, roleLambda, SUFFIX_LEVELS, thinkingPriceFactor, type Model, type OpenRouterEndpointRecord, type RankData, type RoleDef } from "../src/engine.ts";
 import { startExplorer } from "../src/explorer/boot.ts";
-import { explainModel, inverseCardinal, METRIC_META, perTaskPrice, rankRows } from "../src/explorer/explain.ts";
+import { explainModel, inverseCardinal, METRIC_META, perTaskPrice, rankPathRows, rankRows } from "../src/explorer/explain.ts";
 import { createExplorerServer, type ExplorerOpts } from "../src/explorer/server.ts";
 import { readScopeRoles, type Scope } from "../src/explorer/scopes.ts";
 import { isRecord } from "../src/guards.ts";
@@ -119,6 +119,44 @@ test("rankRows: missing lists weighted metrics with a null raw value", () => {
   assert.deepEqual(rows[0].missing, ["math"]);
   assert.equal(rows[0].baselineRank, null);
   assert.equal(rows[0].delta, null);
+});
+
+test("the merged row equals the model's best path (issue #154)", () => {
+  const def = { ...DEFAULT_ROLES.default };
+  const merged = rankRows(def, MODELS, []);
+  const paths = rankPathRows(def, MODELS, []);
+  for (const row of merged) {
+    const best = paths.find((p) => p.id === row.id);
+    assert.ok(best, `no path row for ${row.id}`);
+    assert.equal(row.q, best.q);
+    assert.equal(row.value, best.value);
+    assert.equal(row.priceEff, best.priceEff);
+    assert.equal(row.provider, best.provider);
+    assert.equal(row.priceSource, best.priceSource);
+    assert.equal(row.discount, best.discount);
+  }
+});
+
+test("a provider discount is carried on the path row and the merged row (issue #154)", () => {
+  const models = [makeModel("model-a", 90, 1, 100)];
+  const catalog = [...makeCatalog(["model-a"]), ...providerCatalog("flocta", ["model-a"], { input: 1, output: 5 })];
+  enrichCatalogData(models, catalog);
+  const def = { ...DEFAULT_ROLES.default };
+  const paths = rankPathRows(def, models, [], undefined, undefined, undefined, { flocta: 0.9 });
+  const flocta = paths.find((p) => p.provider === "flocta");
+  assert.ok(flocta);
+  assert.equal(flocta.discount, 0.9);
+  assert.equal(flocta.basePrice, 2);
+  assert.ok(Math.abs(flocta.priceEff - 0.2) < 1e-9);
+  const merged = rankRows(def, models, [], undefined, undefined, undefined, { flocta: 0.9 });
+  assert.equal(merged[0].discount, 0.9);
+});
+
+test("the unmerged ranks are 1..N by value and carry no frozen model rank (issue #154)", () => {
+  const rows = rankPathRows({ ...DEFAULT_ROLES.default }, MODELS, []);
+  assert.deepEqual(rows.map((r) => r.rank), rows.map((_, i) => i + 1));
+  for (let i = 1; i < rows.length; i++) assert.ok(rows[i - 1].value >= rows[i].value);
+  assert.ok(rows.every((r) => r.baselineRank === null && r.delta === null));
 });
 
 test("explainModel: contributions sum to q, capability fill included", () => {
@@ -2167,15 +2205,39 @@ test("POST /api/merge switches the merge-providers toggle and the rank rows foll
     const merged = await postJson(handle.url, "/api/rank", { role: "tiny", def: TINY });
     assert.equal((merged.body.rows as unknown[]).length, 1);
     assert.equal((merged.body.rows as Array<{ path: string | null }>)[0].path, null);
+    // `eligible` is the active view's count; modelCount/pathCount are both.
+    assert.equal(merged.body.eligible, 1);
+    assert.equal(merged.body.modelCount, 1);
+    assert.equal(merged.body.pathCount, 2);
     const off = await postJson(handle.url, "/api/merge", { merge: false });
     assert.equal(off.body.mergeProviders, false);
     const unmerged = await postJson(handle.url, "/api/rank", { role: "tiny", def: TINY });
     assert.equal((unmerged.body.rows as unknown[]).length, 2);
     assert.ok((unmerged.body.rows as Array<{ path: string | null }>).every((r) => r.path !== null));
-    // `eligible` counts models, not paths (issue #137).
-    assert.equal(unmerged.body.eligible, 1);
+    // `eligible` counts paths in the unmerged view (issue #154).
+    assert.equal(unmerged.body.eligible, 2);
+    assert.equal(unmerged.body.modelCount, 1);
+    assert.equal(unmerged.body.pathCount, 2);
     const bad = await postJson(handle.url, "/api/merge", { merge: "yes" });
     assert.equal(bad.status, 400);
+  } finally {
+    await handle.close();
+  }
+});
+
+test("the merge toggle does not change the preview payload (issue #154)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "explorer-merge-preview-"));
+  const lockPath = join(dir, "omp-plugins.lock.json");
+  writeFileSync(lockPath, JSON.stringify({ plugins: { "omp-llm-role": { enabled: true } }, settings: {} }, null, 2));
+  const rank = { models: MODELS, fetchedAt: "2026-09-22T00:00:00.000Z", source: "test", orMatched: 2, orPriced: 2 };
+  const handle = await bootServer(
+    userScopeOpts(lockPath, () => ({ rank, roles: DEFAULT_ROLES, universe: {}, defaults: DEFAULT_ROLES, availability: NO_AVAILABILITY, features: {}, selection: NO_SELECTION })),
+  );
+  try {
+    const before = await postJson(handle.url, "/api/preview", { roles: { tiny: TINY } });
+    await postJson(handle.url, "/api/merge", { merge: false });
+    const after = await postJson(handle.url, "/api/preview", { roles: { tiny: TINY } });
+    assert.deepEqual(after.body, before.body);
   } finally {
     await handle.close();
   }
