@@ -11,7 +11,7 @@
  * against each other on a probe-clean fixture.
  */
 
-import { autoPinApplies, barSelection, computeRankings, effectiveThinkingLevel, endpointFilterDrops, pickOrder, providerPinDrops, rankedRoutes, rankPaths, rankRole, type Model, type PathRow, type Ranked, type RankData, type RoleDef, type SelectionMode } from "./engine.ts";
+import { autoPinApplies, barSelection, computeRankings, effectiveThinkingLevel, endpointFilterDrops, pickOrder, providerPinDrops, rankedRoutes, rankPaths, type Model, type PathRow, type Ranked, type RankData, type RoleDef, type SelectionMode } from "./engine.ts";
 import { currentRankingId, resolveProviderVariant, resolveVariant, splitThinkingSuffix, type CatalogEntry, type KeyAvailability, type Tier } from "./availability.ts";
 import { chainProviderOrder, providerBonusFor, providerLevelSuffix, providerOf, providerOrder, providerOrderForRole, requiredCapabilities } from "./provider-priority.ts";
 import { roleUniverse, type ResolvedSettings } from "./settings.ts";
@@ -168,20 +168,21 @@ export function cheapestOrder(usable: readonly Candidate[], floor: number): Cand
  * selector's provider so a provider change is a normal switch.
  */
 export function incumbentOnProvider(model: Model, def: RoleDef, provider: string, catalog: readonly CatalogEntry[], tier: "billed" | "free"): Candidate | null {
-  const ranked = rankRole({ ...def, providerPriority: [provider] }, [model])[0];
-  if (ranked === undefined) return null;
-  // The role's capability gate can narrow the forced re-rank away from
-  // `provider` (a role that requires image input never routes to a text-only
-  // provider row). There is then no incumbent on that provider: keeping the
-  // current selector would bypass the gate, so the role switches instead.
-  if ((ranked.provider ?? "openrouter") !== provider) return null;
+  // The incumbent is the model's serving path on `provider`, not the merged
+  // best path: forcing the provider into the order adds its path, and the
+  // per-path ranking may still prefer another provider's path.
+  const path = rankPaths({ ...def, providerPriority: [provider] }, [model]).find((p) => p.provider === provider);
+  if (path === undefined) return null;
   const catalogId = resolveProviderVariant(model.id, provider, catalog, tier);
   if (catalogId === null) return null;
   // The forced re-rank prices the model on `provider`, but its bonus must be the
   // one the run applies to that provider in the role's real order (index-decayed,
   // 0 for an unlisted provider) — not the index-0 bonus the override implies.
   const providerBonus = providerBonusFor(provider, providerOrder(def.providerPriority ?? []), def.providerBonus ?? 0);
-  return { ranked: { ...ranked, providerBonus }, catalogId };
+  return {
+    ranked: { model: path.model, value: path.value, q: path.q, priceEff: path.priceEff, parts: path.parts, provider: path.provider, providerBonus, priceSource: path.priceSource },
+    catalogId,
+  };
 }
 
 /**
@@ -699,9 +700,9 @@ export function previewSelection(input: {
       }
     } else {
       // Per-path candidates (issue #137): one per (model, serving path), in the
-      // merged model order with each model's paths grouped under it (the path
-      // rows carry the model's merged q/value). `rankPaths` already applies the
-      // model-level gates; the keyed prune is applied below.
+      // real per-path ranking's order. Each row carries its own q/value.
+      // `rankPaths` already applies the model-level gates; the keyed prune is
+      // applied below.
       for (const p of rankPaths(def, rank.models)) {
         const catalogId = p.provider === "openrouter" ? resolveProviderVariant(p.model.id, "openrouter", providerCatalog, tier) : (p.model.providerOffers?.[p.provider]?.catalogId ?? null);
         if (catalogId === null) continue;

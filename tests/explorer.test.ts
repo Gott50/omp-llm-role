@@ -865,7 +865,7 @@ function endpoint(id: string, providerSlug: string, price: number, tput: number)
 // pinned to the pricey slug prices alpha there and drops beta (no such route).
 const PIN_MODELS: Model[] = [
   { ...makeModel("alpha", 80, 5, 100), routes: [endpoint("alpha-cheap", "cheapco/fp8", 1, 100), endpoint("alpha-pricey", "priceyco/fp8", 9, 100)] },
-  { ...makeModel("beta", 60, 3, 100), routes: [endpoint("beta-cheap", "cheapco/fp8", 1, 100)] },
+  { ...makeModel("beta", 60, 3, 100), routes: [endpoint("beta-cheap", "cheapco/fp8", 0.5, 100)] },
 ];
 const PIN_RANK: RankData = { models: PIN_MODELS, fetchedAt: "2026-10-09T00:00:00.000Z", source: "test", orMatched: 2, orPriced: 2 };
 const PIN_DEF = { description: "", weights: { general: 0.5, price: 0.5 }, required: ["general", "price"] };
@@ -2083,15 +2083,15 @@ const PROVIDER_ROLE: RoleDef = { description: "", weights: { general: 0.5, price
 
 test("rankRows: rows carry the effective provider, price source and bonus", () => {
   const models = [makeModel("alpha", 80, 1, 100)];
-  const catalog = [...makeCatalog(["alpha"]), ...providerCatalog("flocta", ["alpha"], { input: 1, output: 3 })];
+  const catalog = [...makeCatalog(["alpha"]), ...providerCatalog("flocta", ["alpha"], { input: 0.1, output: 0.3 })];
   enrichCatalogData(models, catalog);
   const def: RoleDef = { ...PROVIDER_ROLE, providerPriority: ["flocta"], providerBonus: 0.05 };
   const rows = rankRows(def, models, []);
   assert.equal(rows[0].provider, "flocta");
   assert.equal(rows[0].priceSource, "reference");
   assert.equal(rows[0].providerBonus, 0.05);
-  // The provider's reference price is the basis: (3·1 + 3)/4 = 1.5.
-  assert.equal(rows[0].priceEff, 1.5);
+  // The provider's reference price is the basis: (3·0.1 + 0.3)/4 = 0.15.
+  assert.ok(Math.abs(rows[0].priceEff - 0.15) < 1e-12);
 });
 
 test("rankRows: a provider with no own price labels the OpenRouter blend as a proxy", () => {
@@ -2488,7 +2488,7 @@ test("the explorer merges the daily provider cache into the session catalog", as
   const dir = mkdtempSync(join(tmpdir(), "explorer-provider-cache-"));
   const cachePath = join(dir, "provider-catalog-fetched-data.json");
   writeProviderCatalogCache(new Date().toISOString().slice(0, 10), { flocta: [floctaRow("model-a")] }, cachePath);
-  const models = [makeModel("model-a", 90, 1, 100), makeModel("model-b", 80, 5, 60)];
+  const models = [makeModel("model-a", 90, 5, 100), makeModel("model-b", 80, 5, 60)];
   const rank: RankData = { models, fetchedAt: "2026-10-08T00:00:00.000Z", source: "test", orMatched: 2, orPriced: 2 };
   const handle = await bootWithProviderCache(dir, cachePath, rank);
   try {

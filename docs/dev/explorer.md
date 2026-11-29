@@ -143,22 +143,20 @@ Endpoints:
   `provider delta: flocta reference 0.525 vs OpenRouter 0.225 → value −0.012`.
   Both are `null` when the effective provider is `openrouter` or either price is
   missing, so the gateway rows are byte-identical to before.
-- **The merge-providers toggle (issue #137, frozen by #142).** A session-only
-  checkbox beside `hide key-blocked` (default on = today's one-row-per-model
-  view; no lock-file setting). The server holds it as session state (like the
-  pool mode) and `POST /api/merge` switches it. Unchecked, `POST /api/rank`
-  returns `rankPathRows` — the **same model order and rank numbers** as the
-  merged view, with each model expanded into its serving paths as sub-rows under
-  it: each gate-passing OpenRouter route slug (`openrouter@<slug>`) and each
-  non-OpenRouter provider offer in the role's narrowed order. Every path row
-  carries the model's merged `rank`, `delta`, `q` and `value`; only the
-  path-specific fields differ (`path`, `routeSlug`, `provider`, `priceEff`,
-  `throughput`, `priceSource`, `providerBonus`, `providerDelta`). There is **no
-  dedup and no re-sort by per-path value** — unchecking the toggle never changes
-  a model's rank. The SPA shows the path as a sub-label under the model name
+- **The merge-providers toggle (issue #137, per-path by #150).** A session-only
+  checkbox beside `hide key-blocked` (default on = one-row-per-model view; no
+  lock-file setting). The server holds it as session state (like the pool mode)
+  and `POST /api/merge` switches it. Unchecked, `POST /api/rank` returns
+  `rankPathRows` — the **real per-path ranking**: one row per serving path, in
+  value order (value desc → `priceEff` asc → model id → path id), rank 1..N.
+  Each gate-passing OpenRouter route slug (`openrouter@<slug>`) and each
+  non-OpenRouter provider offer in the role's narrowed order is its own row.
+  Every path row carries its own `rank`, `q` and `value` (from its own
+  throughput and price); `delta` is measured against the baseline ranking. There
+  is **no dedup**. The SPA shows the path as a sub-label under the model name
   and, above ~2000 rows, keeps the first 5 paths per model with a `showing N of
-  M` note. The merged view (`rankRole`) is unchanged — one row per model,
-  effective provider, blended OpenRouter price, model-level `q`.
+  M` note. The merged view (`rankRole`) is one row per model, the model's best
+  path by value, carrying that path's provider, price, `q` and `value`.
   **The toggle is a pure view switch (issue #143):** the SPA takes only the
   returned `mergeProviders` flag and re-renders the table from the current
   state, so unsaved role defs, edited global settings, the selected role,
@@ -168,7 +166,7 @@ Endpoints:
   session's `mergeProviders` to `previewSelection`, so unmerged builds per-path
   primaries (the first path's own selector, its `@<slug>` being the path) and
   per-path chains (the next `fallbackChainDepth` other paths as failovers, in
-  the frozen model order). `POST /api/export` writes the lock file as today, and — when
+  the per-path rank order). `POST /api/export` writes the lock file as today, and — when
   unmerged — also writes the per-path **role selectors and chains** into the
   active scope's `config.yml` through the updater's own
   `writePatch`/`patchConfig` path (`ExplorerOpts.getConfigPath`; the lock dir is

@@ -165,7 +165,7 @@ test("the find-route fallback is filtered too: priced on the surviving pool, not
   assert.equal(enrichment.m.routes.length, 1); // the eligible page route
   const m = makeModel("m", 40, 2, 100);
   applyOpenRouterData([m], enrichment);
-  assert.equal(rankRole(roleWith({}), [m])[0].priceEff, 2); // no filter -> the fallback price
+  assert.equal(rankRole(roleWith({}), [m])[0].priceEff, 1); // no filter -> the route's own price
   assert.equal(rankRole(roleWith({ tools: true }), [m]).length, 0); // no capable route (fallback does not resurrect it)
   assert.equal(rankRole(roleWith({ minContextTokens: 16000 }), [m])[0].priceEff, 1); // priced on the surviving pool
 });

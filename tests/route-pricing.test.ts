@@ -134,13 +134,13 @@ test("providerPinDrops is empty for an unpinned role", () => {
 
 // --- unpinned unchanged ------------------------------------------------------
 
-test("an unpinned role ignores routes and keeps the blend", () => {
+test("an unpinned role ranks on its best route, not the blend", () => {
   const m = makeModel("m", 40, 5, 100);
   m.routes = [route({ providerSlug: "cerebras", price: 2, tput: 42 })];
   const ranked = rankRole(tputRole(), [m]);
   assert.equal(ranked.length, 1);
-  assert.equal(ranked[0].priceEff, 5); // blend, not the route's 2
-  assert.equal(ranked[0].parts.throughput, cardinalMetric("throughput", 100)); // blend, not 42
+  assert.equal(ranked[0].priceEff, 2); // the route's price, not the blend 5
+  assert.equal(ranked[0].parts.throughput, cardinalMetric("throughput", 42)); // the route's p50
 });
 
 // --- the route-price accessors (the 3:1 blend's one home) --------------------
@@ -350,27 +350,27 @@ test("explainModel's autoPin is the score-max route", () => {
   if (ex.eligible) assert.equal(ex.autoPin, "fast-pricey");
 });
 
-test("maxPriceUsdPerM gates the model's own price, not the soft best route", () => {
-  // Review counterexample: blend 5 > cap 3, routes [cheap 2, pricey 9]. Off, the
-  // blend is gated; on, the soft best route (cheap, 2) must NOT rescue the model —
-  // the cap is basis-independent, so both counts are 0.
+test("maxPriceUsdPerM gates each path's own price", () => {
+  // The cheap path (2) survives a cap of 3; the pricey path (9) is dropped.
   const overCap = makeModel("overcap", 40, 5, 100);
   overCap.routes = [route({ providerSlug: "cheap", price: 2 }), route({ id: "r2", providerSlug: "pricey", price: 9 })];
   const def = roleWith({ filters: { maxPriceUsdPerM: 3 } });
-  const off = rankRole(def, [overCap]);
-  const on = rankRole({ ...def, preferOwnProvider: true }, [overCap]);
-  assert.equal(off.length, 0);
-  assert.equal(on.length, off.length);
+  const ranked = rankRole(def, [overCap]);
+  assert.equal(ranked.length, 1);
+  assert.equal(ranked[0].priceEff, 2);
+  // A cap below every path drops the model.
+  assert.equal(rankRole(roleWith({ filters: { maxPriceUsdPerM: 1 } }), [overCap]).length, 0);
+  // The soft preference does not change the per-path cap.
+  assert.equal(rankRole({ ...def, preferOwnProvider: true }, [overCap]).length, 1);
 
-  // Blend ≤ cap with an over-cap value-best route: eligible both on and off, and
-  // the auto-pin route is under the cap.
+  // A model whose blend is under the cap but whose value-best route is over it:
+  // the over-cap path is dropped, the under-cap path survives.
   const underCap = makeModel("undercap", 40, 2, 100);
   underCap.routes = [route({ providerSlug: "cheap", price: 1, tput: 10 }), route({ id: "r2", providerSlug: "pricey", price: 9, tput: 1000 })];
   const tdef = tputRole({ filters: { maxPriceUsdPerM: 3 } });
-  const off2 = rankRole(tdef, [underCap]);
-  const on2 = rankRole({ ...tdef, preferOwnProvider: true }, [underCap]);
-  assert.equal(off2.length, 1);
-  assert.equal(on2.length, off2.length);
+  const ranked2 = rankRole(tdef, [underCap]);
+  assert.equal(ranked2.length, 1);
+  assert.equal(ranked2[0].priceEff, 1); // the only under-cap path
   const pin = bestRoute(underCap, { ...tdef, preferOwnProvider: true });
   assert.ok(pin);
   assert.ok(pin.price <= 3);
@@ -409,15 +409,15 @@ test("a model with no candidate route keeps the blended price under preferOwnPro
   assert.equal(ranked[0].priceEff, 5); // the model's blend price, unchanged
 });
 
-test("preferOwnProvider re-prices a model on its best route", () => {
+test("preferOwnProvider does not change the per-path ranking", () => {
   const m = makeModel("m", 40, 5, 100);
   m.routes = [route({ providerSlug: "cheap", price: 2 }), route({ id: "r2", providerSlug: "pricey", price: 9 })];
   const base = rankRole(roleWith(), [m]);
   const pref = rankRole(roleWith({ preferOwnProvider: true }), [m]);
-  assert.equal(base[0].priceEff, 5);
-  assert.equal(pref[0].priceEff, 2); // the best route, not the blend
-  assert.ok(pref[0].value > base[0].value); // cheaper price ⇒ higher value
+  assert.equal(base[0].priceEff, 2); // the best path, not the blend
+  assert.equal(pref[0].priceEff, 2);
   assert.equal(pref[0].q, base[0].q); // quality is untouched
+  assert.equal(pref[0].value, base[0].value);
 });
 
 test("a hard providerPin wins over preferOwnProvider", () => {
@@ -440,12 +440,13 @@ test("explainModel reports the soft best-route basis", () => {
     assert.equal(ex.priceEff, 2);
     assert.equal(ex.cost.billedPrice, 2);
   }
-  // Without the flag the model is priced on the blend and the basis is false.
+  // Without the flag the merged row is still the best path; the flag only
+  // controls the auto-pin write policy.
   const blend = explainModel(roleWith(), [m], "m");
   assert.equal(blend.eligible, true);
   if (blend.eligible) {
     assert.equal(blend.ownProvider, false);
-    assert.equal(blend.priceEff, 5);
+    assert.equal(blend.priceEff, 2);
   }
 });
 

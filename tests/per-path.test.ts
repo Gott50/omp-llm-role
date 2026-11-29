@@ -5,9 +5,9 @@ import { enrichCatalogData, type CatalogEntry } from "../src/availability.ts";
 import { rankPathRows, rankRows } from "../src/explorer/explain.ts";
 import { makeModel } from "./helpers.ts";
 
-// Issue #137: per-serving-path candidates. A candidate is (model, serving path);
-// the merged view (rankRole) is unchanged, the unmerged view (rankPaths) expands
-// each model into its OpenRouter routes and its provider offers.
+// Issue #150: the real ranking is per (model, serving path). Each path carries
+// its own q (from its own throughput) and its own priceEff (from its own price);
+// the merged view (rankRole) is the model's best path by value.
 
 function route(over: Partial<OpenRouterEndpointRecord> = {}): OpenRouterEndpointRecord {
   return {
@@ -37,6 +37,19 @@ function routed(id: string, general: number, price: number, tput: number, slugs:
 
 const DEF: RoleDef = { description: "", weights: { general: 0.5, price: 0.5 }, required: ["general", "price"] };
 
+/** `a` with a slow and a fast route, and `b` with one mid route. */
+function slowFastPair(): { a: Model; b: Model; def: RoleDef } {
+  const a = makeModel("a", 90, 1, 100);
+  a.routes = [
+    route({ id: "a-slow", providerSlug: "slow", price: 1, weightPrice: 1, tput: 20 }),
+    route({ id: "a-fast", providerSlug: "fast", price: 1, weightPrice: 1, tput: 200 }),
+  ];
+  const b = makeModel("b", 80, 1, 100);
+  b.routes = [route({ id: "b-r1", providerSlug: "r1", price: 1, weightPrice: 1, tput: 100 })];
+  const def: RoleDef = { description: "", weights: { general: 0.5, throughput: 0.5 }, required: ["general", "throughput"] };
+  return { a, b, def };
+}
+
 test("rankPaths expands a model into its OpenRouter routes", () => {
   const models = [routed("a", 90, 1, 100, ["r1", "r2"])];
   const paths = rankPaths(DEF, models);
@@ -61,62 +74,134 @@ test("rankPaths adds a provider offer as its own path (no dedup)", () => {
   assert.equal(flocta.priceEff, 1.5); // (3·1 + 3)/4
 });
 
-test("path rows carry the model's merged q and the path's own throughput", () => {
-  const m = makeModel("a", 90, 1, 100);
-  m.routes = [
-    route({ id: "a-slow", providerSlug: "slow", price: 1, weightPrice: 1, tput: 20 }),
-    route({ id: "a-fast", providerSlug: "fast", price: 1, weightPrice: 1, tput: 200 }),
-  ];
-  const def: RoleDef = { description: "", weights: { general: 0.5, throughput: 0.5 }, required: ["general", "throughput"] };
-  const merged = rankRole(def, [m]);
-  const paths = rankPaths(def, [m]);
+test("each path carries its own q and value: a slow path ranks below another model", () => {
+  const { a, b, def } = slowFastPair();
+  const paths = rankPaths(def, [a, b]);
+  assert.deepEqual(paths.map((p) => `${p.model.id}:${p.path}`), ["a:openrouter@fast", "b:openrouter@r1", "a:openrouter@slow"]);
   const slow = paths.find((p) => p.path === "openrouter@slow");
   const fast = paths.find((p) => p.path === "openrouter@fast");
   assert.ok(slow && fast);
   assert.equal(slow.throughput, 20);
   assert.equal(fast.throughput, 200);
-  // The path does not re-rank: both rows carry the model's merged q and value.
-  assert.equal(slow.q, merged[0].q);
-  assert.equal(fast.q, merged[0].q);
-  assert.equal(slow.value, merged[0].value);
-  assert.equal(fast.value, merged[0].value);
+  // The path's own throughput moves its q: the slow path is not frozen to the
+  // model's merged q.
+  assert.ok(slow.q < fast.q);
+  assert.ok(slow.value < fast.value);
 });
 
-test("the unmerged view freezes the merged model order and groups paths under each model (issue #142)", () => {
-  // `a`'s slow path would sort below `b` by per-path value; the frozen view
-  // keeps `a`'s paths together, in the merged order.
-  const a = makeModel("a", 90, 1, 100);
-  a.routes = [
-    route({ id: "a-slow", providerSlug: "slow", price: 1, weightPrice: 1, tput: 20 }),
-    route({ id: "a-fast", providerSlug: "fast", price: 1, weightPrice: 1, tput: 200 }),
-  ];
-  const b = makeModel("b", 80, 1, 100);
-  b.routes = [route({ id: "b-r1", providerSlug: "r1", price: 1, weightPrice: 1, tput: 100 })];
-  const def: RoleDef = { description: "", weights: { general: 0.5, throughput: 0.5 }, required: ["general", "throughput"] };
+test("the merged row equals the model's best path", () => {
+  const { a, b, def } = slowFastPair();
+  const paths = rankPaths(def, [a, b]);
   const merged = rankRole(def, [a, b]);
   assert.deepEqual(merged.map((r) => r.model.id), ["a", "b"]);
+  for (const r of merged) {
+    const best = paths.find((p) => p.model.id === r.model.id);
+    assert.ok(best);
+    assert.equal(r.value, best.value);
+    assert.equal(r.q, best.q);
+    assert.equal(r.priceEff, best.priceEff);
+    assert.equal(r.provider, best.provider);
+    assert.equal(r.priceSource, best.priceSource);
+  }
+});
+
+test("the path order is total and stable", () => {
+  // Two models with identical quality/price/throughput: the model id breaks the
+  // tie; two routes of one model with identical terms: the path id breaks it.
+  const a = makeModel("a", 80, 1, 100);
+  a.routes = [
+    route({ id: "a-z", providerSlug: "z", price: 1, weightPrice: 1, tput: 100 }),
+    route({ id: "a-b", providerSlug: "b", price: 1, weightPrice: 1, tput: 100 }),
+  ];
+  const b = makeModel("b", 80, 1, 100);
+  b.routes = [route({ id: "b-r", providerSlug: "r", price: 1, weightPrice: 1, tput: 100 })];
+  const paths = rankPaths(DEF, [a, b]);
+  assert.deepEqual(paths.map((p) => `${p.model.id}:${p.path}`), ["a:openrouter@b", "a:openrouter@z", "b:openrouter@r"]);
+  // The comparator is total: every adjacent pair is strictly ordered.
+  for (let i = 1; i < paths.length; i++) {
+    const prev = paths[i - 1];
+    const cur = paths[i];
+    const ordered =
+      prev.value > cur.value ||
+      (prev.value === cur.value && prev.priceEff < cur.priceEff) ||
+      (prev.value === cur.value && prev.priceEff === cur.priceEff && prev.model.id < cur.model.id) ||
+      (prev.value === cur.value && prev.priceEff === cur.priceEff && prev.model.id === cur.model.id && prev.path < cur.path);
+    assert.ok(ordered, `${prev.model.id}:${prev.path} before ${cur.model.id}:${cur.path}`);
+  }
+  // Stable: a re-run yields the same order.
+  assert.deepEqual(rankPaths(DEF, [a, b]).map((p) => p.path), paths.map((p) => p.path));
+});
+
+test("a provider discount applies only to a reference path", () => {
+  const m = makeModel("m", 40, 5, 100);
+  m.providerOffers = { flocta: { catalogId: "org/m", price: 2, thinking: [], input: ["text"] } };
+  const def: RoleDef = { ...DEF, providerPriority: ["flocta"] };
+  const base = rankPaths(def, [m]);
+  const discounted = rankPaths(def, [m], { flocta: 0.9 });
+  const floctaBase = base.find((p) => p.path === "flocta");
+  const floctaDisc = discounted.find((p) => p.path === "flocta");
+  assert.ok(floctaBase && floctaDisc);
+  assert.equal(floctaBase.priceEff, 2);
+  assert.ok(Math.abs(floctaDisc.priceEff - 0.2) < 1e-12); // 2 × (1 − 0.9)
+  assert.ok(floctaDisc.value > floctaBase.value);
+  // The OpenRouter path is never discounted.
+  assert.equal(discounted.find((p) => p.path === "openrouter")?.priceEff, base.find((p) => p.path === "openrouter")?.priceEff);
+  // A proxy path (no own price) is never discounted.
+  const proxy = makeModel("p", 40, 5, 100);
+  proxy.providerOffers = { flocta: { catalogId: "org/p", price: null, thinking: [], input: ["text"] } };
+  const proxyBase = rankPaths(def, [proxy]).find((p) => p.path === "flocta");
+  const proxyDisc = rankPaths(def, [proxy], { flocta: 0.9 }).find((p) => p.path === "flocta");
+  assert.ok(proxyBase && proxyDisc);
+  assert.equal(proxyDisc.priceEff, proxyBase.priceEff);
+});
+
+test("a discount can flip the merged provider", () => {
+  const m = makeModel("m", 40, 5, 100);
+  m.providerOffers = { flocta: { catalogId: "org/m", price: 6, thinking: [], input: ["text"] } };
+  const def: RoleDef = { ...DEF, providerPriority: ["flocta"] };
+  assert.equal(rankRole(def, [m])[0].provider, "openrouter"); // 5 < 6
+  assert.equal(rankRole(def, [m], { flocta: 0.9 })[0].provider, "flocta"); // 0.6 < 5
+});
+
+test("a pinned role has exactly one serving path and no provider offers", () => {
+  const m = makeModel("m", 40, 5, 100);
+  m.routes = [route({ providerSlug: "pin", price: 2 }), route({ id: "r2", providerSlug: "other", price: 1 })];
+  m.providerOffers = { flocta: { catalogId: "org/m", price: 0.1, thinking: [], input: ["text"] } };
+  const def: RoleDef = { ...DEF, providerPin: "pin", providerPriority: ["flocta"] };
+  const paths = rankPaths(def, [m]);
+  assert.deepEqual(paths.map((p) => p.path), ["openrouter@pin"]);
+  assert.equal(paths[0].priceEff, 2);
+  assert.equal(rankRole(def, [m])[0].provider, "openrouter");
+});
+
+test("a pinned image role whose gateway row is text-only is ineligible", () => {
+  const m = { ...makeModel("m", 40, 5, 100), multimodal: true, catalogInput: ["text"] };
+  m.routes = [route({ providerSlug: "pin", price: 2 })];
+  const def: RoleDef = { ...DEF, providerPin: "pin", filters: { image: true } };
+  assert.deepEqual(rankPaths(def, [m]), []);
+});
+
+test("the unmerged view is the real per-path ranking (issue #150)", () => {
+  const { a, b, def } = slowFastPair();
   const paths = rankPaths(def, [a, b]);
-  // The model sequence is the merged one, and each model's paths are contiguous.
-  const sequence: string[] = [];
-  for (const p of paths) if (sequence[sequence.length - 1] !== p.model.id) sequence.push(p.model.id);
-  assert.deepEqual(sequence, merged.map((r) => r.model.id));
-  assert.deepEqual(paths.map((p) => `${p.model.id}:${p.path}`), ["a:openrouter@fast", "a:openrouter@slow", "b:openrouter@r1"]);
-  // The toggle on (merged rows) and off (path rows) agree on every model's
-  // rank, delta, q and value; the path rows repeat them.
+  assert.deepEqual(paths.map((p) => `${p.model.id}:${p.path}`), ["a:openrouter@fast", "b:openrouter@r1", "a:openrouter@slow"]);
+  const merged = rankRole(def, [a, b]);
+  assert.deepEqual(merged.map((r) => r.model.id), ["a", "b"]);
   const mergedRows = rankRows(def, [a, b], merged);
   const pathRows = rankPathRows(def, [a, b], merged);
+  assert.deepEqual(pathRows.map((r) => r.rank), [1, 2, 3]);
   for (const row of mergedRows) {
-    const sub = pathRows.filter((r) => r.id === row.id);
-    assert.ok(sub.length > 0, `${row.id} has path rows`);
-    assert.ok(sub.every((r) => r.rank === row.rank && r.delta === row.delta && r.q === row.q && r.value === row.value));
+    const best = pathRows.find((r) => r.id === row.id);
+    assert.ok(best);
+    assert.equal(row.q, best.q);
+    assert.equal(row.value, best.value);
   }
-  assert.deepEqual(pathRows.map((r) => r.rank), [1, 1, 2]);
 });
 
 test("merged mode is byte-identical: a golden fixture of the merged rows", () => {
-  // A fixed fixture pins the merged output (one row per model, effective
-  // provider, blended OpenRouter price, model-level q) so a future change to the
-  // merged path fails here. λ = 0.5/0.5/20 = 0.05; q = (general+20)/80.
+  // A fixed fixture pins the merged output (one row per model, the best path's
+  // provider, price and q) so a future change to the merged path fails here.
+  // λ = 0.5/0.5/20 = 0.05; q = (general+20)/80.
   const models = [routed("a", 90, 1, 100, ["r1", "r2"]), makeModel("b", 80, 5, 60)];
   const merged = rankRole(DEF, models);
   const golden = [
@@ -153,11 +238,14 @@ test("merged mode with a provider priority pins the thinking gate's merged effec
   assert.deepEqual(rankPaths(def, [m]).map((p) => p.path), ["openrouter"]);
 });
 
-test("rankPathRows carries the path and the model's merged rank", () => {
+test("rankPathRows carries the path and its own rank", () => {
   const models = [routed("a", 90, 1, 100, ["r1", "r2"])];
   const baseline = rankRole(DEF, models);
   const rows = rankPathRows(DEF, models, baseline);
   assert.equal(rows.length, 2);
+  assert.deepEqual(rows.map((r) => r.rank), [1, 2]);
   assert.ok(rows.every((r) => r.path !== null));
-  assert.ok(rows.every((r) => r.rank === 1 && r.q === baseline[0].q && r.value === baseline[0].value));
+  const paths = rankPaths(DEF, models);
+  assert.equal(rows[0].q, paths[0].q);
+  assert.equal(rows[0].value, paths[0].value);
 });

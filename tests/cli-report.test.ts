@@ -16,7 +16,7 @@ import { makeModel } from "./helpers.ts";
 // `formatModelRolesYaml(rankings, roles, catalog)`; the settings come from the
 // plugin lock file through `readPluginSettingsMap` + `resolveSettings`.
 
-function entry(provider: string, id: string, thinking: string[] = []): CatalogEntry {
+function entry(provider: string, id: string, thinking: string[] = [], cost: { input: number; output: number } | null = null): CatalogEntry {
   return {
     provider,
     id,
@@ -27,7 +27,7 @@ function entry(provider: string, id: string, thinking: string[] = []): CatalogEn
     reasoning: thinking.length > 0,
     thinking,
     input: ["text"],
-    cost: null,
+    cost,
   };
 }
 
@@ -74,7 +74,14 @@ test("a prioritized provider writes its own selector for the role's #1", () => {
 });
 
 test("the thinking suffix comes from the provider's own offer list", () => {
-  const catalog = [...OPENROUTER, entry("flocta", "model-a", ["low", "medium", "high"])];
+  // Both arms advertise the same levels, so the per-path tie breaks to the
+  // provider path (path id asc) and the suffix is the offer's own level.
+  const catalog = [
+    entry("openrouter", "org/model-a", ["low", "medium", "high"]),
+    entry("openrouter", "org/model-b"),
+    entry("openrouter", "org/model-c"),
+    entry("flocta", "model-a", ["low", "medium", "high"]),
+  ];
   const yaml = report({ providerPriority: "flocta" }, models(), catalog);
   // `slow` pins `high`, which the flocta row advertises.
   assert.match(yaml, /^ {2}slow: "flocta\/model-a:high"$/m);
@@ -137,7 +144,9 @@ test("an empty priority list writes the OpenRouter selectors with the role's lev
 });
 
 test("a role's own priority overrides the global list", () => {
-  const catalog = [...OPENROUTER, entry("flocta", "model-a"), entry("other", "model-a")];
+  // `other` is cheaper than the OpenRouter blend, so the per-path ranking picks
+  // it for `smol`; `default` keeps the global flocta path.
+  const catalog = [...OPENROUTER, entry("flocta", "model-a"), entry("other", "model-a", [], { input: 0.1, output: 0.3 })];
   const yaml = report({ providerPriority: "flocta", "roles.smol.providerPriority": "other" }, models(), catalog);
   assert.match(yaml, /^ {2}default: "flocta\/model-a"$/m);
   assert.match(yaml, /^ {2}smol: "other\/model-a"$/m);

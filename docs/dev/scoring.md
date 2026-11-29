@@ -45,7 +45,8 @@ its transform; a chance-anchored metric needs a matching inverse (read
 
 ## Quality composite `q`
 
-`rankRole(def, models)` (`src/engine.ts`) computes, per eligible model:
+`rankPaths(def, models, discounts)` (`src/engine.ts`) computes, per eligible
+(model, serving path):
 
 ```
 q = Σ_{m ≠ price} (w_m / (1 − w_price)) · cardinalMetric(m, raw_m)
@@ -77,8 +78,46 @@ value = q − λ · priceEff
 - `priceEff` is the billed blend scaled by the role's thinking factor when the
   model will actually run the role's level (see below); otherwise it is the bare
   billed price.
-- `value` is the sort key; ties break score desc → blended $/M asc → id asc
-  (determinism).
+- `value` is the sort key; the path order is total: value desc → `priceEff` asc
+  → model id asc → path id asc (determinism). The merged view sorts value desc →
+  `priceEff` asc → model id asc.
+
+### Per-path ranking (issue #150)
+
+The real ranking is one row per **(model, serving path)**. A serving path is a
+gate-passing OpenRouter route (`openrouter@<slug>`), a non-OpenRouter provider
+offer (the provider id), or — only when no route passes the gates — one
+OpenRouter blend path (`openrouter`). Each path recomputes its own `q` from its
+own throughput and its own `priceEff` from its own price:
+
+- **`q`** uses `roleMetricValue(model, metric, path.route)`: an OpenRouter path
+  reads the route's p50 throughput; a provider path (and a route with no p50)
+  reads the model's OpenRouter blend as the throughput proxy (no provider p50
+  exists). Price is excluded from `q`.
+- **`priceEff`** is the path's own price: the route's cache-adjusted billed
+  price, the provider offer's reference price, or the OpenRouter blend (the
+  no-route fallback and the provider's labelled proxy), scaled by the path's
+  thinking factor.
+- **`value = q − λ·priceEff`**, per path.
+- **Sort** value desc → `priceEff` asc → model id asc → path id asc. No dedup.
+- **`rankRole(def, models, discounts)` is the merged view**: one row per model,
+  the model's best path by value, carrying that path's `q`, `value`, `priceEff`,
+  `provider` and `priceSource`. It is derived from `rankPaths`, so the two
+  cannot drift. The merged view is an explorer/CLI simplification; the config
+  write paths use the per-path ranking.
+- **Pinned roles.** A role with `def.providerPin` has exactly one serving path:
+  the pinned OpenRouter route. `servingPathsFor` filters the routes by the pin
+  and adds no provider offers; a model with no gate-passing pinned route is
+  ineligible.
+- **`preferOwnProvider`** is a write policy (the auto-pin `@<slug>`), not a
+  ranking basis: the per-path ranking already prices every route, so the flag
+  only decides whether the updater writes the best route's slug.
+- **`discounts`** is the provider-discount overlay (fraction off, `0.9` = 90%
+  off, price × 0.1). It applies only to a provider path whose price source is
+  `reference`; an `openrouter-proxy` path and every OpenRouter path are never
+  discounted. `maxPriceUsdPerM` gates the **undiscounted** price. The setting
+  that supplies the map is issue #151; `rankPaths`/`rankRole` accept it now
+  (default `{}`).
 
 ### Selection rule — the cheapest model above the bar
 
@@ -203,17 +242,17 @@ route instead of the `1/price²` blend:
   zero the metric (an absent p50 is unknown, not slow).
 - `maxPriceUsdPerM` caps the pinned route price (the thinking-adjusted price the
   role actually pays), like the blend cap.
-- `roleMetricValue(model, metric, route, cacheHitRate)` is the accessor `rankRole`
+- `roleMetricValue(model, metric, route, cacheHitRate)` is the accessor `rankPaths`
   and `explainModel` share: for a pinned role it returns the route's cache-adjusted
   billed price (`routeEffectivePrice`) and `throughput`, and the model's own value
   for every other metric.
 - a model with **no matching route** is ineligible for that role
   (`providerPinDrops` → `Decision.pinBlocked`, rendered `; pin-blocked: …`);
   `explainModel` reports "no route matches the role's provider pin".
-- an **unpinned** role ignores `routes` entirely — the blend path is unchanged —
-  **unless** it sets the soft `preferOwnProvider` policy (the `providerPinning`
-  capability), which prices it on its **best route** (the max-value-for-money
-  candidate route; see *Route ordering* and *Capability presets*).
+- an **unpinned** role ranks every gate-passing route as its own serving path
+  (see *Per-path ranking*); `preferOwnProvider` (the `providerPinning`
+  capability) only decides whether the updater writes the best route's
+  `@<slug>` — it is a write policy, not a ranking basis.
 
 The pin is a cost-and-throughput posture, not a quality edit: it moves the price
 axis to the route's billed price and the throughput axis to the route's p50,
@@ -222,12 +261,14 @@ while every other weighted metric stays the model's own.
 ### Route ordering (the value-for-money score)
 
 `rankedRoutes(model, def)` (`src/engine.ts`) is the one function that orders a
-model's candidate routes; `bestRoute` is `rankedRoutes[0]`, and both `roleRoute`
-(the route `rankRole` prices the model on) and the updater's auto-pin read that
-one order. The priced route is the score-max candidate; the **written pin is the
-first route in that order the route probe does not reject** (writes-and-state.md,
-*The provider-pin auto-configuration*), so the two can differ — the probe is a
-routability check on the write side only and never feeds the ranking. The
+model's candidate routes; `bestRoute` is `rankedRoutes[0]`, and both the
+updater's auto-pin and the explorer's soft-basis explanation (`roleRoute`) read
+that one order. The auto-pin's candidate is the score-max route; the **written
+pin is the first route in that order the route probe does not reject**
+(writes-and-state.md, *The provider-pin auto-configuration*), so the two can
+differ — the probe is a routability check on the write side only and never feeds
+the ranking. The per-path ranking prices each route on its own value, so the
+ranking's best path and the auto-pin's score-max route can also differ. The
 fallback chain follows the pin: it excludes the route the pin names (by slug, not
 by position) and, with a dropped pin, excludes none. Which **models** the chain
 falls back to is a separate choice (spec #95): its `fallbackChainDepth` fallback
@@ -265,11 +306,11 @@ stay eligible — writes-and-state.md, *The provider-pin auto-configuration*).
 The updater narrows every model's route pool to the account's
 **allowed-providers privacy whitelist** before ranking (data-sources.md,
 *OpenRouter — allowed-providers whitelist*; architecture.md, *Data flow*). The
-prune is the single change point — `roleRoute`, `bestRoute`, `rankedRoutes` and
-`endpointFilteredModel` all read `m.routes` — so every route consumer above is
-whitelist-aware: a hard `providerPin` on a blocked provider matches no route and
-drops the model (`providerPinDrops`), the soft `preferOwnProvider` basis prices
-each model on its best **allowed** route, the endpoint-filtered blend is computed
+prune is the single change point — `servingPathsFor`, `bestRoute`,
+`rankedRoutes` and `endpointFilteredModel` all read `m.routes` — so every route
+consumer above is whitelist-aware: a hard `providerPin` on a blocked provider
+matches no route and drops the model (`providerPinDrops`), the per-path ranking
+prices each allowed route as its own path, the endpoint-filtered blend is computed
 over the allowed pool, and the fallback chains carry only allowed routes. A
 `null` whitelist (no whitelist set, harvest failed) leaves every pool untouched,
 so the ranking is byte-identical to today. The whitelist is a route-selection
@@ -282,8 +323,8 @@ no allowed route keeps that blend (the soft basis never drops a model).
 An opt-in soft preference for a set of omp providers (spec #116). Two settings:
 `providerPriority` (an ordered list of omp provider ids, global with a per-role
 override; default `[]`) and `providerBonus` (a number in `[0, 1]`, default
-`0.05`). The vocabulary lives in `src/provider-priority.ts`; the ranking reads it
-in `rankRole`, the selection in `src/selection.ts`.
+`0.05`). The vocabulary lives in `src/provider-priority.ts`; `rankPaths` reads it
+to build the provider paths, the selection in `src/selection.ts`.
 
 - **The order.** `providerOrder(priority)` dedupes the list, preserves order and
   appends `openrouter` last when absent (the implicit last resort). A provider id
@@ -301,14 +342,13 @@ in `rankRole`, the selection in `src/selection.ts`.
   modalities. OpenRouter is never in the map — the model's own price and
   throughput are the OpenRouter blend.
 - **The capability gate.** A role's required input modalities (`requiredCapabilities`:
-  `filters.image` → `["image"]`) narrow its provider order before the effective
-  provider is chosen (`providerOrderForRole`). Every arm is gated on its own
+  `filters.image` → `["image"]`) narrow its provider order before the provider
+  paths are built (`providerOrderForRole`). Every arm is gated on its own
   row:
 
   - a non-OpenRouter provider stays only when it **offers** the model and the
     offer's catalog row accepts every required modality (an unoffered provider
-    is not a route — keeping it would let `effectiveProvider` fall through to a
-    dropped gateway arm);
+    is not a path — keeping it would add a path that cannot serve the role);
   - `openrouter` stays only when the model itself serves them on the gateway
     arm: the llm-stats `multimodal` flag **and**, when the omp catalog has an
     OpenRouter row for the model (`catalogInput`, set by `enrichCatalogData`),
@@ -319,14 +359,14 @@ in `rankRole`, the selection in `src/selection.ts`.
   The same model id can be image-capable on OpenRouter and text-only on a
   provider (flocta's `deepseek/deepseek-v4.1-flash` is `input: ["text"]` and its
   gateway answers `model_cannot_process_images`), and the reverse. The model
-  stays ranked and falls back to the next capable provider; when the narrowed
+  stays ranked on its next capable path; when the narrowed
   order is **empty**, no arm can serve the role and the model is not a
   candidate (the explorer explains it as `no provider serving this model accepts
   image input`). The bonus keeps the **full** order's positions
   (`providerBonusFor` takes the unfiltered order), so a skipped provider never
   hands its slot to the next one, and the chain's cross-provider entries use the
   same narrowed order. The write path obeys it too: `incumbentOnProvider`
-  returns null when the forced re-rank does not land on the provider the current
+  returns null when the model has no serving path on the provider the current
   selector names, so a role whose incumbent sits on a now-incapable provider
   **switches** (`adopted`) instead of keeping the selector as `kept-eligible`.
 - **The thinking gate (issue #135).** A second gate narrows the same order: a
@@ -358,24 +398,27 @@ in `rankRole`, the selection in `src/selection.ts`.
   After the gate, flocta serves only the `off` roles (39 models each) and the
   one non-thinking model per medium role — 253 would-degrade models (244 where
   the thinking gate is binding) become 122 flocta-served, none degraded.
-- **The effective provider.** `effectiveProvider` is the first provider in the
-  order that offers the model, else `openrouter`. A model offered by no listed
-  provider stays in the OpenRouter pool and is selectable as today.
+- **The provider paths.** Each non-OpenRouter provider in the narrowed order
+  that offers the model is a serving path; OpenRouter contributes its
+  gate-passing routes (or the blend path when none passes). There is no
+  model-level effective provider: the per-path ranking picks the best path, and
+  the merged row carries that path's provider. A model offered by no listed
+  provider keeps its OpenRouter path(s) and is selectable as today.
 - **The bonus.** `providerBonusFor(provider, order, bonus)` is
   `bonus / (index + 1)` for the provider at its index; `0` for `openrouter` or an
-  unlisted provider. A model offered by several listed providers gets its
-  **highest-priority** provider's bonus (the caller passes the effective
-  provider), so the list order is meaningful and the decay is positional.
-- **The price basis.** `priceBasisFor` prices the model on the effective
-  provider's offer price when non-null, else the OpenRouter blend. The ranked
-  row's `priceSource` labels it: `reference` (the provider's catalog cost —
-  omp's **reference hydration** of the model's list price, not the provider's
-  own rate), `openrouter-proxy` (the provider has no own price, so the
-  OpenRouter blend is a labelled proxy), or `openrouter` (the gateway). The
-  fourth label, `provider`, is reserved for an exact provider rate (a
-  `modelOverrides` cost in the provider's `models.yml`) and is not emitted today.
-  The throughput basis is always the model's OpenRouter throughput (the catalog
-  has no throughput — a labelled proxy).
+  unlisted provider. A path's bonus is its provider's index-decayed bonus; the
+  merged row carries its best path's bonus, so the list order is meaningful and
+  the decay is positional.
+- **The path's price basis.** Each path prices on its own basis, and the row's
+  `priceSource` labels it: `reference` (the provider's catalog cost — omp's
+  **reference hydration** of the model's list price, not the provider's own
+  rate), `openrouter-proxy` (the provider has no own price, so the OpenRouter
+  blend is a labelled proxy), or `openrouter` (the gateway route or the blend
+  fallback). The fourth label, `provider`, is reserved for an exact provider
+  rate (a `modelOverrides` cost in the provider's `models.yml`) and is not
+  emitted today. A provider path's throughput is the model's OpenRouter blend
+  (the catalog has no throughput — a labelled proxy); an OpenRouter path's is
+  the route's p50, falling back to the blend when the route has none.
 - **The value stays honest.** `value = q − λ·priceEff` is unchanged, and the
   bonus is **never** added to `value`, `q` or `parts`. The displayed value
   ranking and the explorer's rank table are therefore not skewed by the
@@ -401,9 +444,10 @@ in `rankRole`, the selection in `src/selection.ts`.
   exact value forms (`openrouter/*[:<level>]`, `openrouter/<catalog-id>[:<level>]`,
   `<provider>/<catalog-id>[:<level>]`) are in writes-and-state.md, *Provider
   priority: selectors, chains and settings*.
-- **The empty-list identity.** An empty priority list and a zero bonus leave
-  every model's effective provider `openrouter`, the bonus `0`, the price source
-  `openrouter`, and every selector, chain and ranking byte-identical to today.
+- **The empty-list identity.** An empty priority list adds no provider paths:
+  every model ranks on its OpenRouter routes (or the blend path when none
+  passes), the bonus is `0`, and the price source is `openrouter`. A zero bonus
+  leaves the selection ladder byte-identical to the pre-#116 ladder.
 
 ## Price levers (the explorer's readouts)
 
@@ -440,11 +484,10 @@ value leader is also the quality leader, where the naive
 is *undefined*, not zero.
 
 **Exactness.** The threshold is exact when the role's price basis is
-weight-independent — the `1/price²` blend, or a hard `providerPin`. Under the
-soft `preferOwnProvider` basis the route choice itself moves with the price
-weight, so the threshold is a **first-order estimate**: measured on `smol`,
-moving `w` from 0.45 to 0.9586 moves the leader's route `coreweave/fp8 →
-decart/fp4`, so the flip is approximate there.
+weight-independent — a hard `providerPin`. Under the per-path ranking the route
+choice itself moves with the price weight, so the threshold is a **first-order
+estimate**: measured on `smol`, moving `w` from 0.45 to 0.9586 moves the
+leader's route `coreweave/fp8 → decart/fp4`, so the flip is approximate there.
 
 ### The thinking level's effect
 
@@ -494,13 +537,13 @@ on the 2026-10-11 cache):
   `priceEff` 0.3732 → 0.3522 (−5.6 %). 0.5 is the low end of the measured
   third-party range (51–69 %), so the preset never over-credits a cache.
 - **`providerPinning`** (`{ preferOwnProvider: true, filters: {
-  preferredMinThroughput: 50 } }`) prices a model on its **best route** — the
-  max-value-for-money candidate route (see *Route ordering*: the `vfm` score
-  desc, with the soft 50 tok/s floor sorting below-floor routes last) among the
-  routes that pass the role's endpoint filters and the account's
-  allowed-providers whitelist (see *Whitelist-aware route selection*) — falling
-  back to
-  the default `1/price²` blend only when the model has no candidate route. The
+  preferredMinThroughput: 50 } }`) writes the auto-pin: the per-path ranking
+  already prices every route, and the flag makes the updater write the best
+  route's `@<slug>` — the max-value-for-money candidate route (see *Route
+  ordering*: the `vfm` score desc, with the soft 50 tok/s floor sorting
+  below-floor routes last) among the routes that pass the role's endpoint
+  filters and the account's allowed-providers whitelist (see *Whitelist-aware
+  route selection*). The
   **written** pin is the first route in that same order the route probe does not
   reject (spec #90; writes-and-state.md, *The provider-pin auto-configuration*) —
   the probe is a routability gate on the write side, so the priced (score-max)
@@ -509,27 +552,20 @@ on the 2026-10-11 cache):
   the bundle carries a policy field evaluated against the model's own routes at
   rank time, not a slug baked into the lock file. `bestRoute` (`src/engine.ts`)
   is `rankedRoutes(model, def)[0]` (see *Route ordering* for the candidate
-  criteria and the score). The basis is **soft**: a model with no
-  candidate route keeps the blend and is never dropped, so the capability
-  **never changes eligibility** (unlike the hard `providerPin`, which drops a
-  model with no matching route). The `maxPriceUsdPerM` gate is **basis-independent**:
-  with no hard pin it caps the model's own blend price, not the soft route's, so
-  the flag can neither add nor drop a model; the candidate-route cap filter only
-  keeps the written pin at or below the cap. Measured coverage on the 2026-10-11 cache: all
-  144 routed models have a candidate route (the old own-lab slug-prefix rule
-  matched only 51 of 149), so the capability covers the whole routed field. The
-  resolved route is the same basis a hard pin uses, so the preference moves the
-  **throughput** axis as well as the billed price — a role that routes to the
-  best endpoint gets that endpoint's p50 tok/s, not the blend's. Measured on the
-  2026-10-11 cache (`rankRole` over the full model set), the `default` leader is
-  `deepseek-v4.1-flash` either way: the blend prices it at `priceEff` 0.2317 /
-  `value` 0.8056 / `q` 0.8069, while the soft best-route basis prices it at
-  `priceEff` 0.1187 / `value` 0.8092 / `q` 0.8099 on its best route `decart/fp4`
-  ($0.0639 billed, 72 tok/s). The soft route is cheaper than the blend, so
-  `priceEff` falls and `value` rises; `q` moves too because the route's p50
-  throughput replaces the blend's. That is deliberate (the pin path has always
-  priced and measured on the pinned route); a role that wants the blend's
-  throughput should leave the flag off.
+  criteria and the score). The flag is a **write policy**: the per-path ranking
+  already prices every gate-passing route, so `preferOwnProvider` only decides
+  whether the updater writes the best route's `@<slug>`. A model with no
+  candidate route keeps the blend path and is never dropped, so the flag
+  **never changes eligibility**. `maxPriceUsdPerM` gates each path's own price
+  (a path over the cap is dropped; the model stays if another path is under it),
+  and the candidate-route cap filter keeps the written pin at or below the cap.
+  Measured coverage on the 2026-10-11 cache: all 144 routed models have a
+  candidate route (the old own-lab slug-prefix rule matched only 51 of 149). The
+  pre-#150 measurement (the soft basis vs the blend) is historical: the blend
+  priced `default`'s leader at `priceEff` 0.2317 / `value` 0.8056 / `q` 0.8069,
+  while its best route `decart/fp4` priced it at `priceEff` 0.1187 / `value`
+  0.8092 / `q` 0.8099. Under the per-path ranking the best route is the
+  ranking, so the blend-vs-route split no longer exists.
 - **`costCap`** (`filters.maxPriceUsdPerM: 10`) drops the priciest tail of the
   eligible pool: 146 → 137 (the top ≈6 %), leader unchanged. The pool's p90 is
   7.8 and p95 11.1 $/M, and every role leader sits at 0.20–3.71 $/M, so the
@@ -551,8 +587,10 @@ A model ranks for a role only when:
   **independent of weights** — the shipped defaults require `throughput`
   without weighting it, so validation checks `required ⊆ KNOWN_METRICS`, not
   `required ⊆ weights`);
-- it has a billed price (`m.price != null`; a pinned role uses its matching
-  route's price — see *Route-aware pricing*);
+- it has at least one serving path with a usable price (a route's billed price,
+  a provider offer's reference price, or the OpenRouter blend; a pinned role
+  uses its matching route's price — see *Route-aware pricing* and *Per-path
+  ranking*);
 - `filters.image` (if set) is satisfied: the model is multimodal (`m.multimodal`)
   **and** the provider that would serve it accepts image input (the capability
   gate above — a text-only provider row is not a route for the role);
@@ -564,8 +602,8 @@ A model ranks for a role only when:
 
 `RoleDef.filters` carries four endpoint filters beyond `image`:
 `tools` (boolean), `minContextTokens`, `minOutputTokens` and `maxPriceUsdPerM`
-(numbers; `0`/`false` = off). They gate the **eligible standard-tier route pool**
-— the same pool the `1/price²` blend uses — before the blend:
+(numbers; `0`/`false` = off). They gate the **eligible standard-tier route
+pool** — the pool the per-path ranking expands into routes — before ranking:
 
 - `routePassesEndpointFilters` drops a route failing any declared filter; a
   `null` capability field is **kept** (missing data is not a capability failure);
@@ -576,9 +614,9 @@ A model ranks for a role only when:
   model-level `context`;
 - `maxPriceUsdPerM` caps the thinking-adjusted `priceEff` (the price the role
   actually pays), not the bare billed blend. For a **pinned** role that is the
-  pin route's price; for a soft `preferOwnProvider` role it is the model's own
-  blend price (basis-independent, so the flag cannot change eligibility), while
-  the candidate-route filter keeps the auto-pin at or below the cap;
+  pin route's price; for an unpinned role it gates each path's own price (a path
+  over the cap is dropped; the model stays if another path is under it), and the
+  candidate-route filter keeps the auto-pin at or below the cap;
 - a role that declares `tools`/`minContextTokens`/`minOutputTokens` is **priced**
   on the surviving pool: `endpointFilteredModel` recomputes `price`/`throughput`
   as the `1/price²` blend over the routes that clear the filters

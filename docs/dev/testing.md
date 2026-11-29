@@ -428,10 +428,11 @@ passing.
 
 39. **Provider priority** (`provider-priority.test.ts`, `provider-catalog.test.ts`,
     `provider-enrichment.test.ts`, `cli-report.test.ts`, `explorer-spa.test.ts`,
-    spec #116) — the pure provider module with fixtures: an empty list is
-    byte-identical to today; a single provider, a multi-provider list, a model
-    offered by several providers (its highest-priority provider's bonus), a model
-    offered by none (stays in the OpenRouter pool); a provider with a known price
+    spec #116) — the pure provider module with fixtures: an empty list adds no
+    provider paths (OpenRouter routes only); a single provider, a multi-provider
+    list, a model offered by several providers (its highest-priority provider's
+    bonus), a model offered by none (stays in the OpenRouter pool); a provider
+    with a known price
     (`reference`), an unknown price (the `openrouter-proxy`), and no routable row;
     the positional bonus decay; the dated-id match; the `auto` exclusion; and the
     provider-scoped thinking join (a provider's level never leaks into another
@@ -444,11 +445,12 @@ passing.
     `"static"`, an absent file/provider → `"unknown"`). The enrichment
     (`provider-enrichment.test.ts`): `enrichCatalogData` keeps
     `thinkingLevels` OpenRouter-only and attaches `providerOffers` for every
-    non-OpenRouter catalog provider; `rankRole` picks the effective provider's
+    non-OpenRouter catalog provider; `rankRole` picks the best path's provider
     list.
-    The CLI report (`cli-report.test.ts`): the suggested YAML uses the effective
-    provider's selector (`<provider>/<catalog-id>` for a non-OpenRouter provider,
-    `openrouter/<catalog-id>` for the gateway) and the module's entry guard
+    The CLI report (`cli-report.test.ts`): the suggested YAML uses the merged
+    row's provider selector (`<provider>/<catalog-id>` for a non-OpenRouter
+    provider, `openrouter/<catalog-id>` for the gateway) and the module's entry
+    guard
     (`main()` only when run directly). The SPA (`explorer-spa.test.ts`): the
     provider column with its price-source marker, the explain provider lines, and
     the settings/role-editor inputs. The updater's daily refresh (once per day,
@@ -457,20 +459,21 @@ passing.
     fake-deps harness). **The provider-priority agreement fixture** in
     `selection-preview.test.ts` extends the preview-vs-run agreement (item 38) to
     a provider-priority case, so the preview and the run cannot drift on the
-    effective provider, the selector or the chain.
+    provider, the selector or the chain.
 
-40. **Per-serving-path candidates** (`per-path.test.ts`, issues #137/#142) — the
-    unmerged view: `rankPaths` iterates the merged ranking in order and expands
-    each eligible model into its gate-passing OpenRouter routes
-    (`openrouter@<slug>`) and its non-OpenRouter provider offers, grouped under
-    the model. Every path row carries the model's merged `q` and `value` (no
-    per-path recompute, no dedup, no re-sort), so the model sequence and rank
-    numbers are identical with the toggle on and off; only the path-specific
-    price basis, throughput and provider fields differ. The merged view is
-    pinned by a golden fixture (one row per model, effective provider, blended
-    OpenRouter price, model-level `q`), so a change to the merged path fails.
-    `rankPathRows` carries `path`, `routeSlug` and the model's merged rank. The
-    explorer toggle (`POST /api/merge`, the SPA checkbox, the per-path
+40. **Per-path ranking** (`per-path.test.ts`, issues #137/#150) — the real
+    ranking: `rankPaths` expands each eligible model into its gate-passing
+    OpenRouter routes (`openrouter@<slug>`) and its non-OpenRouter provider
+    offers, plus one blend path when no route passes. Every path row carries its
+    own `q` (from its own throughput) and `value = q − λ·priceEff` (from its own
+    price), sorted value desc → `priceEff` asc → model id asc → path id asc with
+    no dedup. The merged view (`rankRole`) is the model's best path by value,
+    pinned by a golden fixture; a test asserts the merged row equals the best
+    path. A pinned role has exactly one path (the pinned route, no provider
+    offers); a pinned image role whose gateway row is text-only is ineligible.
+    The discount map applies only to a `reference` path and can flip the merged
+    provider. `rankPathRows` carries `path`, `routeSlug` and the path's own rank.
+    The explorer toggle (`POST /api/merge`, the SPA checkbox, the per-path
     table/explain, the bounded view) and the unmerged Export's chain write (the
     per-path selectors and chains into the scope's `config.yml`, a merged Export
     leaving it untouched, a custom role's chain preserved, a chain-write failure
@@ -484,13 +487,13 @@ passing.
 
 ## Live checks
 
-- **Merge-providers toggle (issues #142/#143)** — boot the explorer
+- **Merge-providers toggle (issues #142/#143/#150)** — boot the explorer
   (`omp --mode rpc`, send `/explore-roles --no-open --port <n>`), then
   `POST /api/merge {merge:false}` and `POST /api/rank` for a role, and again with
-  `{merge:true}`: the model id sequence and every model's `rank` must be
-  identical, path rows contiguous under their model, each path row's `q`/`value`
-  equal to the model's merged values, and the `/api/merge` response's
-  `settings`/`roles` equal to `/api/bootstrap` (unsaved edits survive).
+  `{merge:true}`: the unmerged view is the per-path ranking (ranks 1..N by
+  value, each path row's `q`/`value` its own), the merged row equals the model's
+  best path, and the `/api/merge` response's `settings`/`roles` equal
+  `/api/bootstrap` (unsaved edits survive).
 - **`/refresh-roles` options (issue #140)** — `omp -p "/refresh-roles --help"`
   prints `Usage: /refresh-roles [--no-margin] [--dry-run] [--help]`; `--dry-run`
   reports `no changes … (dry run)`; `--bogus` returns `unknown flag "--bogus"`;

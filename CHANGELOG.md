@@ -8,6 +8,16 @@ Entry and version-bump policy: [`docs/dev/releasing.md`](docs/dev/releasing.md).
 
 ## [Unreleased]
 
+### Changed
+
+- **Per-path scoring is the real ranking** — each (model, provider/route) pair
+  now recomputes its own `q` from its own throughput and its own `priceEff` from
+  its own price, with `value = q − λ·priceEff`; the merged view is the model's
+  best path by value. A pinned role has exactly one serving path (the pinned
+  route), and `preferOwnProvider` is now a write policy rather than a ranking
+  basis. `rankPaths`/`rankRole` accept a provider-discount map (wired to a
+  setting in #151). (issue #150)
+
 ## [1.9.1] - 2026-11-29
 
 ### Fixed

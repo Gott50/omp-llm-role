@@ -352,23 +352,20 @@ export function rankRows(def: RoleDef, models: Model[], baseline: Ranked[], avai
   });
 }
 
-/** The unmerged view: one row per (model, serving path), in the merged
- * ranking's order with each model's paths grouped under it. The model's rank,
- * delta, q and value are the merged ones — unchecking the toggle never
- * re-ranks — and the frontier is the model's merged frontier; only the
- * path-specific price basis, throughput and provider fields differ. */
+/** The unmerged view: one row per (model, serving path), in the real per-path
+ * ranking's order (value desc → priceEff asc → model id → path id). Each row
+ * carries its own `q`, `value` and rank; the frontier stays the model's merged
+ * frontier. */
 export function rankPathRows(def: RoleDef, models: Model[], baseline: Ranked[], availability?: KeyAvailability, profile?: TokenProfile | null, bar?: BarSelection | null): RankRow[] {
+  const paths = rankPaths(def, models);
   const merged = rankRole(def, models);
-  const paths = rankPaths(def, models, merged);
-  const mergedRank = new Map<string, number>();
-  merged.forEach((r, i) => mergedRank.set(r.model.id, i + 1));
   const frontier = paretoFrontier(merged);
   const baselineRank = new Map<string, number>();
   baseline.forEach((r, i) => baselineRank.set(r.model.id, i + 1));
   const weightedNonPrice = Object.keys(def.weights).filter((k) => k !== "price");
   const good = bar == null ? null : new Set(bar.good.map((g) => g.model.id));
-  return paths.map((p) => {
-    const rank = mergedRank.get(p.model.id) ?? 0;
+  return paths.map((p, i) => {
+    const rank = i + 1;
     const b = baselineRank.get(p.model.id) ?? null;
     return {
       id: p.model.id,
@@ -401,9 +398,8 @@ export function rankPathRows(def: RoleDef, models: Model[], baseline: Ranked[], 
   });
 }
 
-/** The per-path explanation (issue #137): the clicked serving path's price
- * basis and throughput source, plus the model's merged q and value (the path
- * does not re-rank). */
+/** The per-path explanation (issue #137): the clicked serving path's own price
+ * basis, throughput source, `q` and `value`. */
 export type PathExplanation =
   | { eligible: false; reasons: string[] }
   | {
@@ -421,8 +417,8 @@ export type PathExplanation =
       thinking: SuffixLevel;
     };
 
-/** Explain one serving path of a model: the unmerged row's own price basis and
- * throughput source, with the model's merged q and value. */
+/** Explain one serving path of a model: the path's own price basis, throughput
+ * source, `q` and `value`. */
 export function explainPath(def: RoleDef, models: Model[], modelId: string, path: string, availability?: KeyAvailability): PathExplanation {
   const rows = rankPathRows(def, models, rankRole(def, models), availability);
   const row = rows.find((r) => r.id === modelId && r.path === path);
@@ -618,6 +614,10 @@ export function explainModel(def: RoleDef, models: Model[], modelId: string, rol
   const self = ranked[idx];
   const rank = idx + 1;
   const total = ranked.length;
+  // The merged row explains its best path: the cost block's billed price is
+  // that path's route price (the provider basis when the path has no route).
+  const bestPath = rankPaths(def, models).find((p) => p.model.id === modelId);
+  const costRoute = bestPath?.route ?? route;
 
   const wPrice = def.weights.price ?? 0;
   const qW = 1 - wPrice;
@@ -729,7 +729,7 @@ export function explainModel(def: RoleDef, models: Model[], modelId: string, rol
     providerDelta,
     role: { name: roleName, lambda, derivedLambda, wPrice, qW, thinking: def.thinking, effectiveThinking: def.thinking === undefined ? undefined : effectiveThinkingLevel(def.thinking, levels, model.thinking), cacheHitRate },
     contributions,
-    cost: { priceEff: self.priceEff, billedPrice: route !== null ? routeEffectivePrice(route, cacheHitRate) ?? basis.price : basis.price, lambda, penalty: lambda * self.priceEff, q: self.q, value: self.value },
+    cost: { priceEff: self.priceEff, billedPrice: costRoute !== null ? routeEffectivePrice(costRoute, cacheHitRate) ?? basis.price : basis.price, lambda, penalty: lambda * self.priceEff, q: self.q, value: self.value },
     // The per-task price needs the input/output split, which a non-OpenRouter
     // provider's offer does not carry (only the 3:1 blend), so it is absent
     // rather than invented.
