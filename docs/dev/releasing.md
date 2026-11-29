@@ -116,6 +116,40 @@ path, plus `marketplace update` + `upgrade` to a bumped catalog version), and
 
 ## Status
 
+- **1.9.1 published by CD 2026-11-29** (run 46246438894, tag push): the guard
+  and the npm floor passed, `npm publish` completed over OIDC trusted publishing
+  with a provenance attestation, and the GitHub Release was created. Verified:
+  `dist-tags.latest` = `1.9.1`, npm's `gitHead` = `a055584` (the tag's commit),
+  and the GitHub Release is present. The release carries the complete #139 fix —
+  the CLI exits explicitly after flushing stdout/stderr, and every fetch site
+  (llm-stats leaderboard, OpenRouter find, Design Arena, model pages) cancels a
+  non-OK response body. Install smoke (throwaway `HOME`): npm install 1.9.1; the
+  installed copy, run from outside `node_modules` with an empty `cache/`, exited
+  **0 in 9 s** and wrote a 22,354-byte report (456 models, 10 role sections).
+  Issue #139 closed with that evidence.
+- **1.9.0 published by CD 2026-11-29** (run 46241440143, tag push): the guard
+  and the npm floor passed, `npm publish` completed over OIDC trusted publishing
+  with a provenance attestation (transparency log
+  `https://search.sigstore.dev/?logIndex=4173851118`), and the GitHub Release was
+  created with the 1.9.0 CHANGELOG section as its body. Verified:
+  `dist-tags.latest` = `1.9.0`, npm's `gitHead` = `83683f3` (the tag's commit),
+  and the npm tarball is 65 files / 456.1 kB. The release carries
+  `/refresh-roles --dry-run`/`--help`/completions (#140), the merge-providers
+  toggle as a pure view switch with frozen model rank and preserved working state
+  (#142/#143), and the first (insufficient) CLI body-cancel fix (#139). Install
+  smoke (omp 19.3.0, throwaway `HOME`): npm install 1.9.0, `omp plugin doctor`
+  4 ok / 0 warnings / 0 errors. Explorer e2e via `omp --mode rpc` +
+  `/explore-roles --no-open --port 7799`: `POST /api/merge {merge:false}` → 771
+  unmerged rows vs 143 merged, identical model id sequence and per-model rank,
+  every path row's `q`/`value` equal to its model's merged values, and the
+  `/api/merge` response's `settings`/`roles` byte-identical to bootstrap (no
+  clobber). `/refresh-roles` e2e through `omp -p`: `--help` prints the usage
+  block, `--dry-run` reports `no changes … (dry run)`, `--bogus` returns
+  `unknown flag "--bogus"`, `--dry-run --no-margin` combines; the config hash was
+  unchanged in all four. **The CLI live run failed**: with an empty `cache/`,
+  `node src/cli/llm-role-rank.ts --all --out …` wrote the report and never exited
+  (killed at 900 s, exit 142); `process._getActiveHandles()` showed an idle
+  keep-alive `TLSSocket` to openrouter.ai. That is why 1.9.1 exists.
 - **1.8.0 published by CD 2026-11-28** (run 46197994523, tag push): the guard
   and the npm floor passed, `npm publish` completed over OIDC trusted publishing
   with a provenance attestation (transparency log

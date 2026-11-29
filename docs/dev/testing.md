@@ -484,6 +484,24 @@ passing.
 
 ## Live checks
 
+- **Merge-providers toggle (issues #142/#143)** — boot the explorer
+  (`omp --mode rpc`, send `/explore-roles --no-open --port <n>`), then
+  `POST /api/merge {merge:false}` and `POST /api/rank` for a role, and again with
+  `{merge:true}`: the model id sequence and every model's `rank` must be
+  identical, path rows contiguous under their model, each path row's `q`/`value`
+  equal to the model's merged values, and the `/api/merge` response's
+  `settings`/`roles` equal to `/api/bootstrap` (unsaved edits survive).
+- **`/refresh-roles` options (issue #140)** — `omp -p "/refresh-roles --help"`
+  prints `Usage: /refresh-roles [--no-margin] [--dry-run] [--help]`; `--dry-run`
+  reports `no changes … (dry run)`; `--bogus` returns `unknown flag "--bogus"`;
+  `--dry-run --no-margin` combines; the `config.yml` hash is unchanged in all
+  four. The completion dropdown itself needs a TUI (typing `/refresh-roles `);
+  the provider is unit-tested.
+- **CLI exits after writing (issue #139)** — copy the installed plugin outside
+  `node_modules`, `rm -rf cache`, then
+  `perl -e 'alarm 900; exec @ARGV' node src/cli/llm-role-rank.ts --all --out /tmp/report.md`:
+  it must exit 0 well before the alarm and write a non-empty report. A hang here
+  is the undici keep-alive regression (see [`quirks.md`](quirks.md)).
 - **E2E refresh** — `omp plugin link .` → new omp session → observe the day-gated
   run; `/refresh-roles` → verify the `config.yml` diff + notification; a second
   same-day session → no-op; a forced `/refresh-roles` matches the in-session

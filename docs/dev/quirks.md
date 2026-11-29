@@ -211,10 +211,13 @@ things that only bite someone changing or debugging the code.
   id is never shown (an unpinned OpenRouter model stays bare). The provider's
   catalog rows and `models.yml` carry no quantization field, so the honest
   suffix is `@flocta`, never a fabricated `@flocta/<quant>`.
-- **Testing a registered slash command needs `--mode rpc` or a TUI** — `omp -p`
-  (print mode) sends a leading `/name` as a *prompt* to the model, so the handler
-  never runs and `ctx.ui.notify` is a no-op anyway. RPC mode does dispatch them:
-  pipe `{"id":1,"type":"prompt","message":"/create-agent …"}` on stdin and the
+- **`omp -p` dispatches registered slash commands on omp 19.3.0+** — verified
+  2026-11-29 on omp 19.3.0 that `omp -p "/refresh-roles --help"` runs the
+  registered handler (the usage block appeared and `config.yml` was untouched).
+  On older versions (18.4.8) print mode sent the leading `/name` as a *prompt*
+  to the model, so the handler never ran and `ctx.ui.notify` was a no-op anyway;
+  use `--mode rpc` there: pipe
+  `{"id":1,"type":"prompt","message":"/create-agent …"}` on stdin and the
   handler's `console.error` output (the `!hasUI` mirror in `notifyLines`) lands on
   stderr; `get_available_commands` confirms registration. Verified this way for
   `/create-agent` and `/explore-roles` (omp 18.4.8).
