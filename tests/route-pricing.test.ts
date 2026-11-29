@@ -126,6 +126,18 @@ test("a model with no route data is ineligible for a pinned role", () => {
   assert.deepEqual(providerPinDrops(def, [m]), ["m"]);
 });
 
+test("a pinned route that fails a filter is reported in pinBlocked", () => {
+  // The pinned route cannot call tools, but another route can, so the model
+  // passes `modelPassesEndpointFilters` (not in `endpointFilterDrops`) and has a
+  // matching pin (not the old `pinnedRoute === null` case) — yet `rankPaths`
+  // drops it because the pinned `servingPathsFor` filters `rankedRoutes`.
+  const m = makeModel("m", 40, 5, 100);
+  m.routes = [route({ providerSlug: "cerebras", supportsTools: false }), route({ id: "r2", providerSlug: "other", supportsTools: true })];
+  const def = roleWith({ providerPin: "cerebras", filters: { tools: true } });
+  assert.deepEqual(rankRole(def, [m]), []);
+  assert.deepEqual(providerPinDrops(def, [m]), ["m"]);
+});
+
 test("providerPinDrops is empty for an unpinned role", () => {
   const m = makeModel("m", 40, 5, 100);
   m.routes = [route({ providerSlug: "other" })];

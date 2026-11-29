@@ -1288,7 +1288,11 @@ export function providerPinDrops(def: RoleDef, models: Model[]): string[] {
         !(def.filters?.image && !modelSupportsCapability(m, "image")) &&
         m.price != null &&
         modelPassesEndpointFilters(m, def.filters) &&
-        pinnedRoute(m, def.providerPin) === null,
+        // No filter-passing route carries the pin. A pinned route that fails a
+        // filter is dropped by `rankPaths` (the pinned `servingPathsFor` filters
+        // `rankedRoutes`), but `modelPassesEndpointFilters` is true when another
+        // route passes, so it is not in `endpointFilterDrops` either.
+        !(m.routes ?? []).some((r) => r.providerSlug === def.providerPin && routePassesEndpointFilters(r, def.filters)),
     )
     .map((m) => m.id);
 }
