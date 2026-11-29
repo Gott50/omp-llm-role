@@ -699,8 +699,9 @@ export function previewSelection(input: {
       }
     } else {
       // Per-path candidates (issue #137): one per (model, serving path), in the
-      // engine's per-path rank order. `rankPaths` already applies the model-level
-      // gates; the keyed prune is applied below.
+      // merged model order with each model's paths grouped under it (the path
+      // rows carry the model's merged q/value). `rankPaths` already applies the
+      // model-level gates; the keyed prune is applied below.
       for (const p of rankPaths(def, rank.models)) {
         const catalogId = p.provider === "openrouter" ? resolveProviderVariant(p.model.id, "openrouter", providerCatalog, tier) : (p.model.providerOffers?.[p.provider]?.catalogId ?? null);
         if (catalogId === null) continue;

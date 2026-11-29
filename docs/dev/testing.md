@@ -459,23 +459,28 @@ passing.
     a provider-priority case, so the preview and the run cannot drift on the
     effective provider, the selector or the chain.
 
-40. **Per-serving-path candidates** (`per-path.test.ts`, issue #137) — the
-    unmerged view: `rankPaths` expands each eligible model into its gate-passing
-    OpenRouter routes (`openrouter@<slug>`) and its non-OpenRouter provider
-    offers, with `q` recomputed per path from that path's throughput (the route
-    p50, or the OpenRouter blend for a provider path / a route with no p50), no
-    dedup, and the sort `value` desc → `priceEff` asc → model id asc → path id
-    asc. The merged view is pinned by a golden fixture (one row per model,
-    effective provider, blended OpenRouter price, model-level `q`), so a change
-    to the merged path fails. `rankPathRows` carries `path`, `routeSlug` and
-    `mergedValue`. The explorer toggle (`POST /api/merge`, the SPA checkbox, the
-    per-path table/explain, the bounded view) and the unmerged Export's chain
-    write (the per-path selectors and chains into the scope's `config.yml`, a
-    merged Export leaving it untouched, a custom role's chain preserved, a
-    chain-write failure reported as a partial success) are covered in the
-    Explorer seam (23) and the SPA seam (39). The updater's preserve rule (a kept
-    role's existing chain is not rewritten) is covered in the chain-pruning seam
-    (6).
+40. **Per-serving-path candidates** (`per-path.test.ts`, issues #137/#142) — the
+    unmerged view: `rankPaths` iterates the merged ranking in order and expands
+    each eligible model into its gate-passing OpenRouter routes
+    (`openrouter@<slug>`) and its non-OpenRouter provider offers, grouped under
+    the model. Every path row carries the model's merged `q` and `value` (no
+    per-path recompute, no dedup, no re-sort), so the model sequence and rank
+    numbers are identical with the toggle on and off; only the path-specific
+    price basis, throughput and provider fields differ. The merged view is
+    pinned by a golden fixture (one row per model, effective provider, blended
+    OpenRouter price, model-level `q`), so a change to the merged path fails.
+    `rankPathRows` carries `path`, `routeSlug` and the model's merged rank. The
+    explorer toggle (`POST /api/merge`, the SPA checkbox, the per-path
+    table/explain, the bounded view) and the unmerged Export's chain write (the
+    per-path selectors and chains into the scope's `config.yml`, a merged Export
+    leaving it untouched, a custom role's chain preserved, a chain-write failure
+    reported as a partial success) are covered in the Explorer seam (23) and the
+    SPA seam (39). The toggle's state preservation (issue #143) is covered by a
+    server test that `POST /api/merge` returns the same authored settings/roles
+    as bootstrap, and a static SPA assertion that the handler does not call
+    `applyBootstrap` and re-renders from state. The updater's preserve rule (a
+    kept role's existing chain is not rewritten) is covered in the
+    chain-pruning seam (6).
 
 ## Live checks
 

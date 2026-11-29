@@ -344,7 +344,7 @@ const TIPS = {
   availability: "Whether your OpenRouter key can run each model, from the keyed catalog. Enable OpenRouter → Settings → \"Filter the model catalog for API keys\" so the keyed catalog is a per-model allowlist; otherwise every mark reads unknown.",
   key: "Key usability: usable = your OpenRouter key can run this model (in the keyed catalog); blocked = the public catalog has it but your key cannot; unknown = the keyed catalog is inactive or the model is in neither catalog.",
   hideBlocked: "Drop rows your OpenRouter key cannot run (key = blocked). Applied after the text filter and the top-n slice.",
-  mergeProviders: "Merge providers: on = one row per model (the effective provider, the blended OpenRouter price, the model-level q — today's view). Off = one row per serving path (each OpenRouter route slug and each prioritized provider offer), each with its own price, throughput, q and value; duplicate model names are allowed and the path is shown under the name. Session-only; Preview and Export follow it.",
+  mergeProviders: "Merge providers: on = one row per model (the effective provider, the blended OpenRouter price, the model-level q — today's view). Off = the same model order and rank, each model expanded into its serving paths as sub-rows (each OpenRouter route slug and each prioritized provider offer); the path rows carry the model's merged q and value and differ only in price, throughput and provider. Duplicate model names are allowed and the path is shown under the name. Session-only; Preview and Export follow it.",
   lock: "Plugin settings lock file that Export writes to (the active scope's lock file).",
   scope: "Role-config source: the user-level scope, or a project where /project-roles was used. Switching re-reads that scope's roles and universe from disk and points Export at its lock file. A project whose lock file is gone is unavailable.",
   pool: "Ranked pool. raw = the full cached dataset (account-agnostic), key-blocked models included with their key verdicts. as-written = the pool the updater ranks on: the catalog/tier gate, the allowed-providers whitelist prune, and the keyed-catalog prune — key-blocked models are dropped here, so switch to raw to see them and their verdicts. It is not the written selector: hysteresis can keep a different model than this pool's leader, and Export always writes the authored role. Best-effort: a failed whitelist fetch degrades to the raw pool.",
@@ -991,7 +991,7 @@ function renderTable() {
   const wrap = document.getElementById("table-wrap");
   if (wrap) {
     for (const old of wrap.querySelectorAll(".bounded-note")) old.remove();
-    if (bounded) wrap.append(el("div", { class: "bounded-note muted", text: "showing " + rows.length + " of " + state.rows.length + " rows (top " + PER_MODEL + " paths per model)" }));
+    if (bounded) wrap.append(el("div", { class: "bounded-note muted", text: "showing " + rows.length + " of " + state.rows.length + " rows (first " + PER_MODEL + " paths per model)" }));
   }
   renderSelection();
 }
@@ -1101,14 +1101,15 @@ function renderExplain() {
     panel.append(ul);
     return;
   }
-  // A per-path explanation (issue #137): the clicked path's own price basis,
-  // throughput source, q and delta vs the merged row.
+  // A per-path explanation (issue #137): the clicked path's own price basis and
+  // throughput source, with the model's merged q and value (the path does not
+  // re-rank).
   if (ex.path) {
     panel.append(el("h2", { text: ex.model.name }));
     panel.append(el("p", { class: "sub", text: ex.model.org + " · path " + ex.path }));
     panel.append(el("p", { class: "cost", "data-tip": TIPS.provider, text: "provider: " + ex.provider + " (" + ex.priceSource + ")" }));
     panel.append(el("p", { class: "cost", text: "throughput: " + (ex.throughput === null ? "—" : fmt(ex.throughput, 0)) + " tok/s (" + ex.throughputSource + ")" }));
-    panel.append(el("p", { class: "cost", text: "q " + fmt(ex.q, 3) + " · value " + fmt(ex.value, 3) + (ex.valueDelta != null ? " · Δ vs merged " + fmtDelta(ex.valueDelta) : "") }));
+    panel.append(el("p", { class: "cost", text: "q " + fmt(ex.q, 3) + " · value " + fmt(ex.value, 3) }));
     return;
   }
 
@@ -2379,14 +2380,21 @@ async function boot() {
     state.hideBlocked = e.target.checked;
     renderTable();
   });
-  // The merge-providers toggle (issue #137): session state on the server, so the
-  // returned bootstrap payload rebuilds every panel (like the pool toggle).
+  // The merge-providers toggle (issue #137): session state on the server, but a
+  // pure view switch in the SPA. The response must not rebuild the working
+  // state (unsaved defs, edited settings, selection, filters), so only the flag
+  // is taken and the table and preview re-render from the current state.
   const mergeCb = document.getElementById("merge-providers");
   mergeCb.checked = state.mergeProviders;
   mergeCb.dataset.tip = TIPS.mergeProviders;
   mergeCb.addEventListener("change", async (e) => {
     try {
-      applyBootstrap(await api("/api/merge", { merge: e.target.checked }));
+      const data = await api("/api/merge", { merge: e.target.checked });
+      state.mergeProviders = data.mergeProviders !== false;
+      await recompute();
+      // Preview and Export follow the toggle, so the preview must re-run on the
+      // new session mode (it is computed server-side from `mergeProviders`).
+      schedulePreview();
     } catch (err) {
       alert("Merge toggle failed: " + err.message);
       e.target.checked = state.mergeProviders;

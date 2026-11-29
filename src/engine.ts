@@ -1482,39 +1482,42 @@ export function servingPathsFor(model: Model, def: RoleDef): ServingPath[] {
   return paths;
 }
 
-/** One (model, serving path) candidate row: the unmerged view. `q` is recomputed
- * per path from that path's throughput (the route's p50, or the OpenRouter blend
- * for a provider path / a route with no p50), so the same model on two paths can
- * have different `q` and `value`. */
+/** One (model, serving path) candidate row: the unmerged view. The model's
+ * merged `q`, `value` and `parts` are frozen — unchecking the toggle is a pure
+ * view expansion, never a re-rank — so only the path-specific price basis,
+ * throughput and provider fields differ between a model's paths. */
 export type PathRow = {
   model: Model;
   /** `openrouter@<slug>` or the provider id. */
   path: string;
   provider: string;
   routeSlug: string | null;
+  /** the model's merged value (frozen; the path does not re-rank) */
   value: number;
+  /** the model's merged q (frozen) */
   q: number;
+  /** the path's own thinking-adjusted price */
   priceEff: number;
   /** the path's throughput: the route's p50, or the OpenRouter blend for a
    * provider path / a route with no p50. */
   throughput: number | null;
+  /** the model's merged q parts (frozen) */
   parts: Record<string, number>;
   providerBonus: number;
   priceSource: PriceSource;
   thinking: SuffixLevel;
 };
 
-/** The per-path ranking: every eligible model expanded into its serving paths,
- * sorted `value` desc, then `priceEff` asc, then model id asc, then path id asc
- * (a total order, stable across duplicate model names). The merged ranking
- * (`rankRole`) is unchanged — this is the unmerged view only. */
+/** The unmerged view: every eligible model in the merged ranking's order,
+ * expanded into its serving paths as sub-rows under it. The model order, `q`
+ * and `value` are the merged ones, so unchecking the toggle never changes a
+ * model's rank; paths keep their own price basis, throughput and provider
+ * fields. There is no dedup and no re-sort. */
 export function rankPaths(def: RoleDef, models: Model[]): PathRow[] {
   const merged = rankRole(def, models);
   const order = providerOrder(def.providerPriority ?? []);
   const bonus = def.providerBonus ?? 0;
   const cacheHitRate = def.cacheHitRate ?? 0;
-  const lambda = roleLambda(def);
-  const qW = 1 - (def.weights.price ?? 0);
   const out: PathRow[] = [];
   for (const r of merged) {
     const em = r.model;
@@ -1524,30 +1527,24 @@ export function rankPaths(def: RoleDef, models: Model[]): PathRow[] {
       // labelled proxy when the offer has no price); an OpenRouter path prices
       // on the route (or the blend for the no-route fallback).
       const basisPrice = path.provider === "openrouter" ? em.price : (path.offer?.price ?? em.price);
-      const rv = roleValueOnRoute(em, def, path.route, cacheHitRate, lambda, qW, basisPrice, levels);
-      if (rv === null) continue;
+      const basePrice = path.route !== null ? routeEffectivePrice(path.route, cacheHitRate) : basisPrice;
+      if (basePrice == null) continue;
       out.push({
         model: em,
         path: path.id,
         provider: path.provider,
         routeSlug: path.routeSlug,
-        value: rv.value,
-        q: rv.q,
-        priceEff: rv.priceEff,
+        value: r.value,
+        q: r.q,
+        priceEff: thinkingAdjustedPrice(em, def, basePrice, levels),
         throughput: roleMetricValue(em, "throughput", path.route, cacheHitRate),
-        parts: rv.parts,
+        parts: r.parts,
         providerBonus: providerBonusFor(path.provider, order, bonus),
         priceSource: path.provider === "openrouter" ? "openrouter" : path.offer?.price != null ? "reference" : "openrouter-proxy",
         thinking: def.thinking === undefined ? "off" : effectiveThinkingLevel(def.thinking, levels, em.thinking),
       });
     }
   }
-  out.sort((a, b) => {
-    if (a.value !== b.value) return b.value - a.value;
-    if (a.priceEff !== b.priceEff) return a.priceEff - b.priceEff;
-    if (a.model.id !== b.model.id) return a.model.id < b.model.id ? -1 : 1;
-    return a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
-  });
   return out;
 }
 

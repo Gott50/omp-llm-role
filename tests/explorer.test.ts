@@ -2184,6 +2184,33 @@ test("POST /api/merge switches the merge-providers toggle and the rank rows foll
   }
 });
 
+test("POST /api/merge leaves the authored settings and roles untouched (issue #143)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "explorer-merge-state-"));
+  const lockPath = join(dir, "omp-plugins.lock.json");
+  writeFileSync(lockPath, JSON.stringify({ plugins: { "omp-llm-role": { enabled: true } }, settings: {} }, null, 2));
+  const settings = {
+    authored: { switchMargin: 0.05, "features.costCap": true },
+    resolved: { ...globalSettingsOf(DEFAULT_SETTINGS), switchMargin: 0.05, features: { costCap: true } },
+    defaults: globalSettingsOf(DEFAULT_SETTINGS),
+  };
+  const roles = { ...DEFAULT_ROLES, tiny: TINY };
+  const handle = await bootServer(
+    userScopeOpts(lockPath, () => ({ rank: PREVIEW_RANK, roles, universe: {}, defaults: DEFAULT_ROLES, availability: NO_AVAILABILITY, features: { costCap: true }, selection: NO_SELECTION, settings, raw: {} })),
+  );
+  try {
+    const boot = await getJson(handle.url, "/api/bootstrap");
+    const off = await postJson(handle.url, "/api/merge", { merge: false });
+    assert.equal(off.body.mergeProviders, false);
+    // The response carries the same authored working state bootstrap does, so a
+    // client that applied it would not lose unsaved edits.
+    assert.deepEqual(off.body.settings, boot.settings);
+    assert.deepEqual(off.body.roles, boot.roles);
+    assert.deepEqual(off.body.universe, boot.universe);
+  } finally {
+    await handle.close();
+  }
+});
+
 test("an unmerged Export writes the per-path chain to config.yml; a merged Export leaves it untouched (issue #137)", async () => {
   const dir = mkdtempSync(join(tmpdir(), "explorer-export-chains-"));
   const lockPath = join(dir, "omp-plugins.lock.json");
@@ -2304,7 +2331,9 @@ test("POST /api/explain with a path explains that path (issue #137)", async () =
     assert.equal(res.body.path, "openrouter@r1");
     assert.equal(res.body.provider, "openrouter");
     assert.equal(res.body.throughputSource, "route-p50");
-    assert.notEqual(res.body.mergedValue, null);
+    const merged = rankRole(TINY, [m])[0];
+    assert.equal(res.body.q, merged.q);
+    assert.equal(res.body.value, merged.value);
     // An unknown path is ineligible.
     const bad = await postJson(handle.url, "/api/explain", { role: "tiny", def: TINY, modelId: "alpha", path: "nope" });
     assert.equal(bad.body.eligible, false);
