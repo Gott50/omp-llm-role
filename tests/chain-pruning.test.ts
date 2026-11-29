@@ -152,11 +152,18 @@ test("a shared chain key is not dropped by one role's preserve (issue #137)", as
   const config = 'modelRoles:\n  default: openrouter/org/model-a:off\nretry:\n  fallbackChains:\n    openrouter/org/model-a:\n      - "openrouter/org/model-b:off"\n';
   const dir = setupAgentDir(config, { lastRunDay: null, managedRoles: [], roleLastSelector: {}, pluginWrittenChainKeys: ["openrouter/org/model-a"], previousModelRoles: null });
   const optOut = Object.fromEntries(["slow", "vision", "plan", "commit", "tiny", "task", "advisor", "designer"].map((r) => [r, { weights: null }]));
-  await runInTempDir(dir, () => runUpdater("manual", fakeDeps(MODELS, { roles: { ...optOut, smol: { thinking: "off" } } }), { force: true }));
+  // The default floor (0.9) would drop model-b/c (q ratio ≈0.88/0.73), leaving
+  // both plans with an empty chain; floor 0 keeps the next paths so the shared
+  // key is actually written.
+  await runInTempDir(dir, () => runUpdater("manual", fakeDeps(MODELS, { fallbackQualityFloor: 0, roles: { ...optOut, smol: { thinking: "off" } } }), { force: true }));
   const doc = parseYaml(readFileSync(join(dir, "config.yml"), "utf8")) as { retry?: { fallbackChains: Record<string, string[]> } };
   // The shared key is written from the per-path plans, not preserved as the
   // old merged chain.
-  assert.notDeepEqual(doc.retry?.fallbackChains?.["openrouter/org/model-a"], ["openrouter/org/model-b:off"]);
+  const chain = doc.retry?.fallbackChains?.["openrouter/org/model-a"];
+  assert.ok(chain, "the shared key must be written");
+  // The key is claimed by both `default` and `smol`, so it stays level-free.
+  assert.deepEqual(chain, ["openrouter/org/model-b", "openrouter/org/model-c"]);
+  assert.notDeepEqual(chain, ["openrouter/org/model-b:off"]);
 });
 
 test("writeFallbackChains: false leaves chains untouched and prunes nothing", async () => {
@@ -249,6 +256,10 @@ function chainCandidate(id: string, provider: string, selector: string, q = 1): 
     parts: {},
     provider,
     priceSource: provider === "openrouter" ? "openrouter" : "reference",
+    discount: 0,
+    basePrice: 1,
+    throughput: null,
+    routeSlug: null,
   };
   return { ranked, catalogId: `org/${id}`, selector };
 }

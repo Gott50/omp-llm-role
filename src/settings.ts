@@ -238,10 +238,10 @@ export type ResolvedSettings = {
   writeFallbackChains: boolean;
   fallbackChainDepth: number;
   /**
-   * Quality floor for the fallback chain's cheaper-or-equal candidates: a
-   * candidate priced at or below the chosen model qualifies only if it retains
-   * at least this fraction of the chosen model's `q`. 0 disables the floor (any
-   * cheaper-or-equal candidate qualifies); 1 requires an exact quality match.
+   * Quality floor for the fallback chain's paths: a fallback path qualifies
+   * only if it retains at least this fraction of the chosen path's `q`. 0
+   * disables the floor (any fallback qualifies); 1 requires an exact quality
+   * match.
    */
   fallbackQualityFloor: number;
   /**
@@ -383,7 +383,7 @@ export function deriveSettingsSchema(): Record<string, PluginSettingSchema> {
     },
     fallbackQualityFloor: {
       type: "number",
-      description: "Quality floor for a cheaper-or-equal fallback: the fraction of the chosen model's quality it must retain (0 disables)",
+      description: "Quality floor for a fallback path: the fraction of the chosen path's quality it must retain (0 disables)",
       default: DEFAULT_SETTINGS.fallbackQualityFloor,
       min: 0,
       max: 1,

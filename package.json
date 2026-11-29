@@ -65,7 +65,7 @@
       },
       "fallbackQualityFloor": {
         "type": "number",
-        "description": "Quality floor for a cheaper-or-equal fallback: the fraction of the chosen model's quality it must retain (0 disables)",
+        "description": "Quality floor for a fallback path: the fraction of the chosen path's quality it must retain (0 disables)",
         "default": 0.9,
         "min": 0,
         "max": 1,

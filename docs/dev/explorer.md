@@ -329,8 +329,9 @@ Pure, no I/O; all ranking math is delegated to `src/engine.ts`.
   supplied or the model has no usable route price), `gapAbove`/`gapToTop`/`above`, `closing` (the
   per-metric raw target that would close the gap, via `inverseCardinal`, with
   unreachable/extrapolated notes), `dominators` (models both cheaper and at
-  least as good on `q`, top 3), `ownProvider` (true when the model was priced on
-  the soft best route rather than the blend), `autoPin` (the **candidate** route's
+  least as good on `q`, top 3), `ownProvider` (true when the auto-pin applies and
+  the best path is an OpenRouter route — the soft best-route basis, not the
+  blend), `autoPin` (the **candidate** route's
   provider slug — `bestRoute(model, def)?.providerSlug`, the max-`vfm`
   route (scoring.md, *Route ordering*), when the role sets
   `preferOwnProvider` and carries no manual `providerPin`, else `null` — the
@@ -637,8 +638,9 @@ a scraped third-party site, so the DOM is built with
   marker) and a **disc** column showing the applied provider discount (`−90%`,
   empty for OpenRouter/proxy paths). The explain panel adds the provider line
   and, when a discount applies, `discount: 90% off (reference 2 → 0.2)`. The
-  Settings panel's provider-discounts editor feeds the same `resolvedDefForRank`
-  path, so an edited discount re-ranks the table. The header shows
+  Settings panel's provider-discounts editor feeds the same
+  `effectiveDiscounts`/`expandFeatures` path, so an edited discount re-ranks the
+  table. The header shows
   `N models · M paths` from the rank payload's `modelCount`/`pathCount`; the
   pick/bar readout names the top path (`pick` + `pickPath`).
 - **Recompute**: `selectRole` → `renderRoles`/`renderEditor`/`renderExplain` +

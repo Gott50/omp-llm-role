@@ -384,7 +384,7 @@ test("a per-role qualityFloor beats the global floor", async () => {
 
 /** A `Ranked` row carrying only the fields `barSelection` reads. */
 function rankedRow(id: string, q: number, priceEff: number): Ranked {
-  return { model: makeModel(id, 0, priceEff, 100), value: q - priceEff, q, priceEff, parts: {} };
+  return { model: makeModel(id, 0, priceEff, 100), value: q - priceEff, q, priceEff, parts: {}, provider: "openrouter", priceSource: "openrouter", discount: 0, basePrice: priceEff, throughput: null, routeSlug: null };
 }
 
 test("barSelection: an empty pool has no selection", () => {
@@ -441,6 +441,10 @@ function providerRow(id: string, q: number, priceEff: number, provider: string):
     parts: {},
     provider,
     priceSource: provider === "openrouter" ? "openrouter" : "reference",
+    discount: 0,
+    basePrice: priceEff,
+    throughput: null,
+    routeSlug: null,
   };
 }
 

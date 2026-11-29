@@ -75,7 +75,7 @@ export type ExplorerBootOpts = {
   /**
    * The daily provider-catalog cache the run wrote (default:
    * `providerCatalogCachePath()`). The explorer merges its fresh rows for the
-   * prioritized providers into the session catalog, so a model the run's daily
+   * providers into the session catalog, so a model the run's daily
    * refresh discovered is visible in the preview without a new session. A
    * missing/stale cache leaves the session catalog untouched.
    */

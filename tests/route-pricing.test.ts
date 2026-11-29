@@ -613,6 +613,10 @@ function rankedRow(id: string, priceEff: number, q: number): Ranked {
     parts: {},
     provider: "openrouter",
     priceSource: "openrouter",
+    discount: 0,
+    basePrice: priceEff,
+    throughput: null,
+    routeSlug: null,
   };
 }
 

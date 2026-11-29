@@ -18,7 +18,7 @@ function offered(price: number | null): Model {
   return m;
 }
 
-const DEF: RoleDef = { description: "", weights: { general: 0.5, price: 0.5 }, required: ["general", "price"], providerPriority: ["flocta"] };
+const DEF: RoleDef = { description: "", weights: { general: 0.5, price: 0.5 }, required: ["general", "price"] };
 
 test("a 0.9 discount reduces a reference path's priceEff to 10%", () => {
   const m = offered(2);

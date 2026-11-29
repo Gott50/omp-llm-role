@@ -222,7 +222,7 @@ test("merged mode is byte-identical: a golden fixture of the merged rows", () =>
   assert.ok(rankPaths(DEF, models).length > merged.length);
 });
 
-test("merged mode with a provider priority pins the thinking gate's merged effect", () => {
+test("merged mode with a provider offer pins the thinking gate's merged effect", () => {
   // flocta offers model-a with no thinking levels; the role pins `medium`, so
   // the thinking gate skips flocta and the merged row stays on OpenRouter at
   // the model's own level.

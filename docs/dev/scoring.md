@@ -182,9 +182,9 @@ the bar — the probe verdicts gate the **pick** alone. (The spec's Implementati
 Decisions phrase the pool as including "the probe walk's verdicts"; the Solution
 and the measured blast radius both define it as the as-written pool, and a
 probe-dependent bar would make two runs on the same data write different
-selectors.) The fallback chain, the
-auto-pin, the route expansion, the thinking levels and the prune-on-pin-change
-are unchanged; a locked role and a disabled role are untouched, and a manual
+selectors.) The auto-pin, the route expansion, the thinking levels and the
+prune-on-pin-change are unchanged; the fallback chain is the per-path chain
+(below). A locked role and a disabled role are untouched, and a manual
 `providerPin` keeps its **hard-gate** meaning — the rule picks within the
 pin-eligible pool (never the value leader), and a model with no matching route is
 ineligible. An empty or all-key-blocked pool leaves the role untouched.
@@ -274,15 +274,18 @@ differ — the probe is a routability check on the write side only and never fee
 the ranking. The per-path ranking prices each route on its own value, so the
 ranking's best path and the auto-pin's score-max route can also differ. The
 fallback chain follows the pin: it excludes the route the pin names (by slug, not
-by position) and, with a dropped pin, excludes none. Which **models** the chain
-falls back to is a separate choice (spec #95): its `fallbackChainDepth` fallback
-models come from the role's **ranked candidate list** below the chosen model —
-the cheaper-or-equal candidates that retain at least `fallbackQualityFloor` of
-its `q` first, then the pricier ones, each bucket in value order, truncated to
-the depth — **not** from the probe window, so the chain can reach a
-cheaper-or-equal model ranked below the `1 + fallbackChainDepth` window the walk
-probes (key-blocked and probe-`blocked` candidates are excluded; unprobed ones
-stay eligible — writes-and-state.md, *The provider-pin auto-configuration*).
+by position) and, with a dropped pin, excludes none. The chain is the **per-path
+rank order** (issue #153): the primary is the chosen path; the fallbacks are the
+next paths in the per-path rank order (value desc → priceEff asc → model id →
+path id) whose own `q` is at least `fallbackQualityFloor × primary.q`, truncated
+to `fallbackChainDepth`. The same model on another provider can precede a
+different model. The old cheaper-or-equal bucketing is gone — price is already
+inside the per-path value ordering — and the floor is the only quality gate. The
+chain is drawn from the role's whole per-path candidate list, **not** from the
+probe window, so it can reach a path ranked below the `1 + fallbackChainDepth`
+window the walk probes (key-blocked and probe-`blocked` candidates are excluded;
+unprobed ones stay eligible — writes-and-state.md, *The provider-pin
+auto-configuration*).
 
 - **Candidates.** A route is a candidate when it is non-degraded (`status === 0`),
   passes `routePassesEndpointFilters(route, def.filters)`, carries a usable billed

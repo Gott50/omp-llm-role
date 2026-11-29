@@ -97,9 +97,9 @@ ranking id) → **newest dated id** (max trailing `-MMDD`/date suffix) → **bar
 id** → `~org/…-latest` alias (last resort — a valid selector beats no update).
 Never `:batch`; `:free` only on the free-tier branch of the tier gate. Ties
 break lexicographically. The emitted selector is `openrouter/<catalogId>` for
-the OpenRouter gateway; a candidate whose effective provider is a prioritized
-non-OpenRouter provider is written `<provider>/<catalogId>` instead (spec #116;
-writes-and-state.md, *Provider paths: selectors, chains and settings*).
+the OpenRouter gateway; a candidate whose best path is a non-OpenRouter provider
+is written `<provider>/<catalogId>` instead (spec #116; writes-and-state.md,
+*Provider paths: selectors, chains and settings*).
 
 ## Data flow
 
@@ -208,9 +208,11 @@ The omp extension injects the production `Deps`; tests inject fakes.
    usable; a model whose every candidate is rejected (or whose probe budget ran
    out) drops the pin — the selector stays bare and `Decision.pinDropped` is set.
    Verdicts are cached per run by `catalogId@slug`; the walk spends at most
-   `ROUTE_PROBE_BUDGET = 12` new probes per role. It never runs for a manual pin,
-   a locked or disabled role, a non-OpenRouter selector or a model with no
-   candidate route. Contract:
+   `ROUTE_PROBE_BUDGET = 12` new probes per role. With the capability off, the
+   primary selector is bare (`openrouter/<id>[:level]`, no `@<slug>`) and no
+   route probe is spent; the ranking is per-path regardless. It never runs for a
+   manual pin, a locked or disabled role, a non-OpenRouter selector or a model
+   with no candidate route. Contract:
    [`writes-and-state.md`](writes-and-state.md), *The provider-pin
    auto-configuration*.
 9. **Suffix.** Append the **effective** level — `roles.<role>.thinking` clamped
@@ -220,21 +222,14 @@ The omp extension injects the production `Deps`; tests inject fakes.
    session default never applies.
 10. **Chains.** `buildChains(...)` in `src/selection.ts` (shared with the
    preview) computes, for every managed role, `chainUpserts` (bare key → the next
-   `fallbackChainDepth` fallback models drawn from the role's ranked candidate
-   list below the chosen model — the cheaper-or-equal candidates that retain at
-   least `fallbackQualityFloor` of its `q` first, then the pricier ones, each
-   bucket in value order, truncated to the depth — suffixed per target) and
-   `chainPrunes` (plugin-written keys no longer referenced). The list is the
-   ranked candidate list minus the key-blocked and probe-`blocked` candidates; an
-   unprobed candidate stays eligible, so the chain can reach a cheaper-or-equal
-   model below the probe window (writes-and-state.md, *Which models are
-   chained*). A key claimed by more than one role stays level-free.
-   **Provider paths (per-path #150).** The primary's cross-provider entries come
-   first — the chosen model on its other offering providers, in the per-path
-   rank order, `openrouter/*` (the wildcard value) or the enumerated
-   `openrouter/<id>`, then `<provider>/<catalog-id>` — and the next-best
-   candidates follow on their best paths (writes-and-state.md, *Provider paths:
-   selectors, chains and settings*).
+   `fallbackChainDepth` paths in the per-path rank order below the chosen path
+   whose own `q` is at least `fallbackQualityFloor × primary.q`, each value the
+   path's own selector) and `chainPrunes` (plugin-written keys no longer
+   referenced). The list is the per-path candidate list minus the key-blocked and
+   probe-`blocked` candidates; an unprobed candidate stays eligible, so the chain
+   can reach a path below the probe window (writes-and-state.md, *Chain shape*).
+   A key claimed by more than one role stays level-free. The same model on
+   another provider can precede a different model.
 11. **Config patch.** `writePatch` acquires the refresh lock, reads `config.yml`,
     `patchConfig` (surgical, self-checked), `writeConfigAtomic` (mtime-guarded
     tmp+rename, 3 conflict retries). Zero changes → no write, no mtime change.

@@ -101,7 +101,7 @@ const CHEAP_PRIMARY = [
   makeModel("cheap4", 80, 1, 100),
 ];
 
-test("scenario 1: a cheaper rank-4 candidate that clears the floor becomes the first fallback", async () => {
+test("scenario 1: a rank-4 path that clears the floor becomes the first fallback", async () => {
   const { chains, modelRoles } = await runWrite(CHEAP_PRIMARY, onlyDefault());
   assert.equal(modelRoles.default, "openrouter/org/chosen:off");
   // The next two paths in rank order: `p2`, `p3`.
@@ -119,13 +119,13 @@ const SUB_FLOOR_CHEAP = [
   makeModel("weak5", 30, 0.4, 100),
 ];
 
-test("scenario 2: a cheap primary with only sub-floor cheaper candidates keeps the next-best-by-value models", async () => {
+test("scenario 2: a cheap primary with only sub-floor paths keeps the next-best-by-value paths", async () => {
   const { chains } = await runWrite(SUB_FLOOR_CHEAP, onlyDefault());
   assert.deepEqual(chains["openrouter/org/chosen"], ["openrouter/org/p2:off", "openrouter/org/p3:off"]);
   assert.ok(!(chains["openrouter/org/chosen"] ?? []).some((v) => v.includes("weak")), "a sub-floor cheap model must not be chained");
 });
 
-test("scenario 3: fallbackQualityFloor 0 admits any cheaper-or-equal candidate", async () => {
+test("scenario 3: fallbackQualityFloor 0 admits any fallback path", async () => {
   const { chains } = await runWrite(SUB_FLOOR_CHEAP, onlyDefault({ fallbackQualityFloor: 0 }));
   // The same fixture as scenario 2: the next two paths in rank order.
   assert.deepEqual(chains["openrouter/org/chosen"], ["openrouter/org/p2:off", "openrouter/org/p3:off"]);
@@ -141,7 +141,7 @@ const TWIN_AND_NEAR = [
   makeModel("p4", 87, 4, 100),
 ];
 
-test("scenario 4: fallbackQualityFloor 1 admits only an exactly-equal-quality cheaper-or-equal candidate", async () => {
+test("scenario 4: fallbackQualityFloor 1 admits only an exactly-equal-quality path", async () => {
   const exact = await runWrite(TWIN_AND_NEAR, onlyDefault({ fallbackQualityFloor: 1 }));
   // `twin` matches the chosen model's q exactly; `near` (0.99·chosen) does not.
   assert.deepEqual(exact.chains["openrouter/org/chosen"], ["openrouter/org/twin:off"]);
@@ -164,7 +164,7 @@ test("an equal-priced candidate below the floor is in neither set and is dropped
 // rule reaches for first when the account's key can use it.
 const KEY_BLOCKABLE = [makeModel("chosen", 90, 2, 100), makeModel("ghost", 89, 1, 100), makeModel("p3", 88, 3, 100)];
 
-test("scenario 5: a key-blocked cheaper candidate never enters the chain", async () => {
+test("scenario 5: a key-blocked path never enters the chain", async () => {
   const blocked = await runWrite(KEY_BLOCKABLE, onlyDefault(), {
     getKeyAvailability: async () => availability(["ghost"], ["chosen", "p3"]),
   });
@@ -178,7 +178,7 @@ test("scenario 5: a key-blocked cheaper candidate never enters the chain", async
   assert.deepEqual(allowed.chains["openrouter/org/chosen"], ["openrouter/org/ghost:off", "openrouter/org/p3:off"]);
 });
 
-test("scenario 6: the chain stops at fallbackChainDepth, keeping the cheaper set's value order", async () => {
+test("scenario 6: the chain stops at fallbackChainDepth, keeping the rank order", async () => {
   const models = [...CHEAP_PRIMARY, makeModel("cheap6", 80, 0.5, 100)];
   const depth2 = await runWrite(models, onlyDefault());
   // The next two paths in rank order.
@@ -206,7 +206,7 @@ test("scenario 7: the manual-pin path is unchanged", async () => {
   assert.deepEqual(chains["openrouter/org/model-a@mid"], ["openrouter/org/model-b@mid:off"]);
 });
 
-test("scenario 8: the auto-pin chain shape is unchanged", async () => {
+test("scenario 8: the per-path chain shape is the rank order", async () => {
   const { chains, modelRoles } = await runWrite(PINNED_MODELS, onlyDefault({ roles: { default: { preferOwnProvider: true } } }));
   assert.equal(modelRoles.default, "openrouter/org/model-a@cheap:off");
   // The next two paths in rank order: the primary's other routes.

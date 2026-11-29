@@ -15,7 +15,7 @@
 
 import { readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { effectiveThinkingLevel, endpointFilterDrops, loadRankData, providerPinDrops, rankedRoutes, rankPaths, type Model, type RankData, type RoleDef } from "./engine.ts";
+import { autoPinApplies, effectiveThinkingLevel, endpointFilterDrops, loadRankData, providerPinDrops, rankedRoutes, rankPaths, type Model, type RankData, type RoleDef } from "./engine.ts";
 import { providerOf } from "./provider-priority.ts";
 import { currentRankingId, enrichCatalogData, fetchAllowedProviders, fetchKeyAvailability, fetchKeyMeta, filterCatalog, probeModel, probeRoute, pruneRoutesToAllowed, resolveProviderVariant, splitThinkingSuffix, tierGate, type CatalogEntry, type KeyAvailability, type KeyMeta, type ProbeVerdict } from "./availability.ts";
 import { getProviderCatalog, providerCatalogCachePath, providerDiscovery, providerIds, readProviderCatalogCache, refreshProviderCatalog, writeProviderCatalogCache, type ProviderRefresh } from "./provider-catalog.ts";
@@ -92,7 +92,7 @@ export type Deps = {
   /**
    * DI seam like `probeModel`; production defaults to the real
    * `refreshProviderCatalog` (`omp models refresh <provider>`, best-effort).
-   * The daily run refreshes each prioritized non-OpenRouter provider once per
+   * The daily run refreshes each non-OpenRouter provider once per
    * UTC day (spec #116).
    */
   refreshProviderCatalog?(provider: string): Promise<ProviderRefresh>;
@@ -661,7 +661,7 @@ export async function runUpdater(trigger: Trigger, deps: Deps, opts?: { force?: 
       // other gate-passing routes as fallbacks) regardless of the soft
       // `preferOwnProvider` write policy. A manual `providerPin` is a hard gate
       // and is never probed.
-      const autoRoutes = !kept && chosenProvider === "openrouter" && def.providerPin === undefined ? rankedRoutes(chosen.ranked.model, def) : [];
+      const autoRoutes = !kept && chosenProvider === "openrouter" && autoPinApplies(def) ? rankedRoutes(chosen.ranked.model, def) : [];
       // No gate-passing route means nothing to pin and nothing to drop: the bare
       // selector is default routing, not a dropped pin.
       const hasAutoRoutes = autoRoutes.length > 0;
@@ -731,7 +731,7 @@ export async function runUpdater(trigger: Trigger, deps: Deps, opts?: { force?: 
       // matches the active model id, never a level) plus the candidate list the
       // chain's fallback models are drawn from. Values are built after the loop,
       // once every key claim is known. The chain's fallback models come from the
-      // role's whole ranked candidate list, so a cheaper-or-equal model ranked
+      // role's whole ranked candidate list, so a path ranked
       // below the probe window can be chained. Only the candidates the probe
       // walk would never accept are dropped — key-blocked (the account's key
       // cannot use them) and probe-verdict-blocked (present in the public

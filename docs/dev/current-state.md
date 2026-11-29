@@ -7,8 +7,9 @@ regenerating the report (`node src/cli/llm-role-rank.ts --all --out docs/llm-rol
 copying the new numbers here; release prose belongs in
 [`../../CHANGELOG.md`](../../CHANGELOG.md), not in this file. The model-level
 ranking numbers below are the 2026-11-29 measurement (regenerated for the
-per-path ranking, #150; the per-path ranking is byte-identical on the default
-install, so the leader moves are the cache refresh, not the code). The pool held at 456 models; the daily caches moved the OpenRouter join —
+per-path ranking, #150; the per-path scoring changed values and prices and
+moved some leaders). The pool held at 456 models; the daily caches moved the
+OpenRouter join —
 throughput 152 → 151 and priced 151 → 150 — and the eligible count 144 → 143 for
 the eight non-vision roles (cache drift, not the code). The image roles shrank
 further because of the capability gate (vision 83 → 81, designer 100 → 98): two
@@ -96,18 +97,15 @@ Neither is re-derived on read.
   `openrouter-proxy` when the provider has no own price); the selector is the
   best path's (`<provider>/<catalog-id>[:<level>]` for a non-OpenRouter
   provider, `openrouter/<catalog-id>[@<slug>]` for the gateway), and the
-  fallback chain puts the same model on its other providers first (omp's
-  `openrouter/*` wildcard where it applies) then the next-best models. Each
-  non-OpenRouter provider's catalog is refreshed daily through omp
-  (`omp models refresh <provider>` + `omp models ls --json`, cached in
-  `cache/provider-catalog-fetched-data.json`), best-effort with a
+  fallback chain is the next paths in the per-path rank order (gated by
+  `fallbackQualityFloor`). Each non-OpenRouter provider's catalog is refreshed
+  daily through omp (`omp models refresh <provider>` + `omp models ls --json`,
+  cached in `cache/provider-catalog-fetched-data.json`), best-effort with a
   session-catalog fallback. The explorer's rank/explain/preview and the CLI
-  report surface the best path's provider and price source. **The default
-  install's ranking is byte-identical** — with no provider offers every model
-  ranks on its OpenRouter routes and the selector, chain and ranking are
-  unchanged — and the report is regenerated in #155: **456 models, 151 with
-  OpenRouter throughput, 150 priced**; the per-role eligible counts and leaders
-  are below and in `docs/llm-role-rankings.md`.
+  report surface the best path's provider and price source. The report is
+  regenerated in #155: **456 models, 151 with OpenRouter throughput, 150
+  priced**; the per-role eligible counts and leaders are below and in
+  `docs/llm-role-rankings.md`.
 
 - Release 1.6.0 (2026-10-25, cut `82b2a29`, tag `v1.6.0`): the spec #109 explorer
   settings editor and decision preview, and the spec #103 opt-in cheapest-model

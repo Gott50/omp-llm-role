@@ -245,56 +245,32 @@ itself chooses; clearing the manual pin resumes the automatic choice.
 
 **Chain shape.** The primary's chain key is the selector minus the trailing
 `:level` — so it **includes** the pin (`openrouter/<id>@<slug>`, or the bare
-`openrouter/<id>` when the pin was dropped). Its values, in order:
+`openrouter/<id>` when the pin was dropped). The chain is the **per-path rank
+order** (issue #153): the primary is the chosen path; the fallbacks are the next
+paths in the per-path rank order (value desc → priceEff asc → model id → path
+id) whose own `q` is at least `fallbackQualityFloor × primary.q`, truncated to
+`fallbackChainDepth`. The same model on another provider can precede a different
+model. The old cheaper-or-equal bucketing is gone — price is already inside the
+per-path value ordering — and the floor is the only quality gate. The chain is
+drawn from the role's whole per-path candidate list, **not** from the probe
+window, so it can reach a path ranked below the `1 + fallbackChainDepth` window
+the walk probes. Two classes of candidate are excluded, with the same predicates
+the probe walk uses: **key-blocked** models (the account's key cannot use them)
+and models whose probe verdict is `blocked`. An **unprobed** candidate stays —
+the chain's deeper entries are never probe-verified. `after` is the per-path
+list **below the chosen path** — the value leader on a fresh pick in `value`
+mode, the bar-clearing pick on a fresh pick in `cheapest` mode, the kept current
+candidate on a kept role (`kept-eligible` / `kept-margin`) — so candidates
+ranked above the chosen are never chained. `fallbackQualityFloor` (a number in
+`[0, 1]`, default `0.9`; `0` disables the floor, `1` requires an exact quality
+match — validated, never silently clamped) is documented in the README's
+settings table. The floor gates **chain membership only**: the primary choice,
+the hysteresis decision, the ranking, the probe walk's stop condition and
+budget, the chain key, the thinking levels, the dedup and the
+prune-on-pin-change are all unchanged.
 
-1. the same model on **every** gate-passing route except the pinned route, in
-   score order (the `vfm` route score desc — see scoring.md, *Route ordering*),
-2. then, for each of the `fallbackChainDepth` fallback models, that model on
-   **every** gate-passing route, in score order.
-
-**Which models are chained (spec #95).** The `fallbackChainDepth` fallback
-**models** come from the role's whole **ranked candidate list** — the
-tier-eligible ranking rows, in value order — not from the probe window (which is
-`1 + fallbackChainDepth` models, the same size as the chain, so a reorder of it
-can never reach a cheaper model at rank 4 or deeper). Two classes of candidate
-are excluded, with the same predicates the probe walk uses: **key-blocked**
-models (the account's key cannot use them) and models whose probe verdict is
-`blocked`. An **unprobed** candidate stays — the chain's deeper entries are
-never probe-verified (they are not a new class: chain entries are already
-route-level unprobed, and omp fails over on an unroutable entry). `after` is
-that list **below the chosen model** — the value leader on a fresh pick in
-`value` mode, the bar-clearing pick on a fresh pick in `cheapest` mode, the kept
-current candidate on a kept role (`kept-eligible` / `kept-margin`) — so the
-`after` set and the floor both key off the model the selector actually names —
-the previous `pool.slice(chosenIdx + 1)` keyed off the same index in the
-probe-clean pool — and candidates ranked above the chosen are never chained. The
-set is then split:
-
-```
-cheaper = after where priceEff <= chosen.priceEff AND q >= chosen.q · fallbackQualityFloor
-pricier = after where priceEff > chosen.priceEff            (never floor-filtered)
-chain   = [...cheaper, ...pricier].slice(0, fallbackChainDepth)
-```
-
-so a cheaper-or-equal fallback keeps the role's quality (the floor is a fraction
-of the chosen model's **own** `q`, so it reads the same on every role's quality
-scale) and a cheap-but-weak candidate set cannot starve the chain (the pricier
-bucket always fills any remaining depth with the next-best by value). Both
-buckets keep value order, so a cheaper candidate deep in the ranking is reached
-only when fewer than `fallbackChainDepth` cheaper-or-equal candidates clear the
-floor — a bounded search, not a cheapest-first sort. A candidate priced exactly
-at the chosen model's price whose `q` is below the floor is in **neither** bucket
-and drops out. `fallbackQualityFloor` (a number in `[0, 1]`, default `0.9`; `0`
-disables the floor, `1` requires an exact quality match — validated, never
-silently clamped) is documented in the README's settings table. The floor gates
-**chain membership only**: the primary choice, the hysteresis decision, the
-ranking, the probe walk's stop condition and budget, the chain key, the route
-expansion, the thinking levels, the dedup and the prune-on-pin-change are all
-unchanged.
-
-The chain is the next `fallbackChainDepth` paths in the per-path rank order
-(see *The chain values* above); there is no per-model route expansion and no
-slug-based exclusion. The primary pin is the only probed route — chain entries
+The chain values are the fallback paths' own selectors (their `@<slug>` is the
+path, not an auto-pin). The primary pin is the only probed route — chain entries
 are not probed (one unroutable entry is survivable, omp fails over). The gates
 are the engine's `rankedRoutes` set: non-degraded (`status === 0`), the endpoint
 capability filters (`tools` / `minContextTokens` / `minOutputTokens`), a usable
@@ -306,12 +282,14 @@ allowed providers before ranking, which is what makes `rankedRoutes`
 whitelist-aware. The probe walk target is `1 + fallbackChainDepth` — it counts
 per-path candidates, not models.
 
-**Outside the auto-pin.** The per-path primary is a specific OpenRouter route,
-so the updater route-probes it and writes its `@<slug>` for any non-pinned,
-non-locked/disabled role — the soft `preferOwnProvider` policy no longer gates
-the selector. The chain is the next `fallbackChainDepth` paths in rank order
-(see *The chain values* above). A manual `providerPin` is a hard gate: the
-selector carries the manual slug and the route probe is not consulted.
+**Outside the auto-pin.** The per-path primary is a specific OpenRouter route.
+The soft `preferOwnProvider` policy gates the written `@<slug>`: with the
+capability on (and no manual pin), the updater route-probes the chosen path and
+writes its `@<slug>`; with the capability off, the primary selector is bare
+(`openrouter/<id>[:level]`, no `@<slug>`) and no route probe is spent. The
+ranking is per-path regardless. The chain is the next `fallbackChainDepth` paths
+in rank order (see *The chain values* above). A manual `providerPin` is a hard
+gate: the selector carries the manual slug and the route probe is not consulted.
 
 **Prune on a pin change.** Because the chain key includes the pin, a pin change
 changes the key; the updater's chain prune (`state.pluginWrittenChainKeys`) drops
@@ -445,10 +423,9 @@ rule: `selection` (`"value"` default, or
 overrides the global. The rule and its math are in scoring.md, *Selection rule —
 the cheapest model above the bar*; this section is the write path's view.
 
-`"value"` mode (the default) is unchanged apart from the provider bonus: the
-challenger is the **effective-value leader** (`value + providerBonus`) and the
-hysteresis ladder is `switchMargin`-first on the effective values; with a zero
-bonus it reduces to the value leader. `"cheapest"` mode replaces the
+`"value"` mode (the default): the challenger is the **value leader** (the
+per-path ranking's top path) and the hysteresis ladder is `switchMargin`-first
+on the values. `"cheapest"` mode replaces the
 objective with the cheapest candidate at or above `qualityFloor × anchor.q`
 (anchor = the pool's highest-`q` candidate). The decision table itself lives
 there (a fact has one home); the write-path-specific facts are:

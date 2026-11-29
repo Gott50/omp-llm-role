@@ -246,7 +246,7 @@ export function formatRankings(
  * through the same catalog/variant resolution the plugin uses (tier "billed"),
  * emitted as the effective provider's selector (issue #116):
  * `openrouter/<catalogId>` for the gateway, `<provider>/<catalogId>` for a
- * prioritized non-OpenRouter provider. The walk mirrors the plugin's candidate
+ * non-OpenRouter provider. The walk mirrors the plugin's candidate
  * building — a model with no routable catalog row is skipped and the next
  * ranked model is tried — so the block matches what the plugin would write; the
  * ranking table above stays the honest raw ranking. The thinking suffix follows

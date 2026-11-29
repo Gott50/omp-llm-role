@@ -485,7 +485,7 @@ test("the preview builds per-path primaries and per-path chains (issue #153)", (
   const catalog = makeCatalog(["model-a"]);
   const p = preview(onlyDefault(), { models, catalog });
   assert.equal(p.decisions.length, 1);
-  assert.match(p.decisions[0].to, /^openrouter\/org\/model-a@r[12]:off$/);
+  assert.match(p.decisions[0].to, /^openrouter\/org\/model-a:off$/);
   const key = p.decisions[0].chainKey;
   assert.ok(p.chains[key], `no chain for ${key}`);
   assert.equal(p.chains[key].length, 1);
@@ -547,15 +547,32 @@ test("agreement: the preview matches a real dry run under a provider priority", 
   assert.deepEqual(preview.chains["flocta/org/model-a"], ["openrouter/org/model-a:off", "openrouter/org/model-b:off"]);
 });
 
-test("agreement: a routed OpenRouter primary writes the same per-path selector with the capability off", async () => {
+test("agreement: a routed OpenRouter primary writes a bare selector with the capability off", async () => {
   // The per-path primary is a specific route, so the preview and the updater
   // both write its `@<slug>` even with the soft `preferOwnProvider` policy off.
   const models = [routed("model-a", 90, 1, 100, ["r1", "r2"])];
   const catalog = makeCatalog(["model-a"]);
   const { result, preview } = await agreement(onlyDefault(), models, "other: 1\n", {}, { catalog });
   assertAgrees(result, preview);
-  assert.match(preview.decisions[0].to, /^openrouter\/org\/model-a@r[12]:off$/);
+  assert.match(preview.decisions[0].to, /^openrouter\/org\/model-a:off$/);
   assert.equal(result.decisions[0].to, preview.decisions[0].to);
+});
+
+test("agreement: a current selector naming a non-top provider path is the incumbent at depth 0", async () => {
+  // The incumbent is `flocta/org/model-a` (priced 5), worse than the
+  // `openrouter/org/model-a@r1` path (priced 1). At `fallbackChainDepth: 0` the
+  // probe window is the incumbent alone, so both the preview and the run must
+  // keep it (`kept-eligible`), not switch to the better OpenRouter path. The
+  // preview used to match the incumbent by model id only, so it picked the
+  // OpenRouter row and reported `switched`.
+  const models = [routed("model-a", 90, 1, 100, ["r1"])];
+  const flocta = providerCatalog("flocta", ["model-a"]).map((e) => ({ ...e, cost: { input: 5, output: 5 } }));
+  const catalog = [...makeCatalog(["model-a"]), ...flocta];
+  const { result, preview } = await agreement(onlyDefault({ fallbackChainDepth: 0 }), models, 'modelRoles:\n  default: "flocta/org/model-a"\n', {}, { catalog });
+  assertAgrees(result, preview);
+  assert.equal(preview.decisions[0].reason, "kept-eligible");
+  assert.equal(preview.decisions[0].to, "flocta/org/model-a");
+  assert.equal(result.decisions[0].reason, "kept-eligible");
 });
 
 test("agreement: a provider change is a margin switch, not a kept-eligible rewrite", async () => {

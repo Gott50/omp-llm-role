@@ -411,6 +411,10 @@ function rankedRow(id: string, value: number, priceEff: number, provider: string
     parts: {},
     provider,
     priceSource: provider === "openrouter" ? "openrouter" : "reference",
+    discount: 0,
+    basePrice: priceEff,
+    throughput: null,
+    routeSlug: null,
   };
 }
 

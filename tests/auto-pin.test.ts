@@ -13,11 +13,12 @@ import { fakeDeps, makeCatalog, makeModel, runInTempDir, setupAgentDir } from ".
 // Auto-pin (issue #61, spec #58; expanded by #69): when a role's expanded def
 // has `preferOwnProvider === true` and no manual `providerPin`, the updater
 // writes the chosen model's best route as the selector's `@<slug>` suffix and
-// fills the fallback chain with every gate-passing route of the primary model
-// (all but the pinned best) and of each fallback model, in the role's
-// value-for-money score order (`rankedRoutes`, spec #71), deduped by chain
-// value. A manual pin is a hard gate and always wins; a model
-// with no candidate route keeps default routing (bare selector).
+// spends route probes on the gate-passing routes. With the capability off (or a
+// manual `providerPin`), the primary selector is bare — no `@<slug>`, no route
+// probe — while the per-path fallback chain still carries the fallback paths'
+// own selectors (the chain is not the auto-pin). A manual pin is a hard gate
+// and always wins; a model with no candidate route keeps default routing (bare
+// selector).
 
 function route(over: Partial<OpenRouterEndpointRecord> = {}): OpenRouterEndpointRecord {
   return {
@@ -96,17 +97,20 @@ test("the providerPinning feature flag enables the auto-pin", async () => {
   assert.equal(readConfig(dir).modelRoles.default, "openrouter/org/model-a@cheap:off");
 });
 
-test("the capability off still writes the primary path's route", async () => {
+test("the capability off writes a bare selector and spends no route probe", async () => {
   const dir = setupAgentDir("other: 1\n");
-  const deps = fakeDeps(MODELS, onlyDefault());
+  const counter = { n: 0 };
+  const deps = fakeDeps(MODELS, onlyDefault(), { probeRoute: probeBlocking([], counter) });
   const result = await runInTempDir(dir, () => runUpdater("manual", deps, { force: true }));
   assert.equal(result.aborted, undefined);
   const doc = readConfig(dir);
-  // The per-path primary is a specific route, so the selector carries it even
-  // with the soft `preferOwnProvider` policy off.
-  assert.equal(doc.modelRoles.default, "openrouter/org/model-a@cheap:off");
-  // The per-path chain is the next `fallbackChainDepth` paths in rank order.
-  assert.deepEqual(doc.retry.fallbackChains["openrouter/org/model-a@cheap"], ["openrouter/org/model-a@mid:off", "openrouter/org/model-a@exp:off"]);
+  // The soft `preferOwnProvider` policy is off, so the primary is bare: no
+  // `@<slug>` and no route probe.
+  assert.equal(doc.modelRoles.default, "openrouter/org/model-a:off");
+  assert.equal(counter.n, 0);
+  // The per-path chain is the next `fallbackChainDepth` paths in rank order;
+  // the chain values are the fallback paths' own selectors, not the auto-pin.
+  assert.deepEqual(doc.retry.fallbackChains["openrouter/org/model-a"], ["openrouter/org/model-a@mid:off", "openrouter/org/model-a@exp:off"]);
 });
 
 // --- manual pin wins ---------------------------------------------------------
@@ -541,14 +545,14 @@ test("every route clean writes today's config byte for byte", async () => {
   assert.equal(autoPinBlocks(readFileSync(join(dir, "config.yml"), "utf8")), TODAYS_AUTOPIN_BLOCKS);
 });
 
-test("the route probe runs for the primary path even with the capability off", async () => {
+test("the route probe is not spent with the capability off", async () => {
   const dir = setupAgentDir("other: 1\n");
   const counter = { n: 0 };
   const deps = fakeDeps(MODELS, onlyDefault(), { probeRoute: probeBlocking([], counter) });
   const result = await runInTempDir(dir, () => runUpdater("manual", deps, { force: true }));
   assert.equal(result.aborted, undefined);
-  assert.equal(counter.n, 1);
-  assert.equal(readConfig(dir).modelRoles.default, "openrouter/org/model-a@cheap:off");
+  assert.equal(counter.n, 0);
+  assert.equal(readConfig(dir).modelRoles.default, "openrouter/org/model-a:off");
 });
 
 test("the probe is never consulted with a manual providerPin", async () => {
@@ -745,7 +749,7 @@ test("a failed provider catalog read degrades to the session catalog with a note
   });
   const result = await runInTempDir(dir, () => runUpdater("manual", deps, { force: true }));
   assert.equal(result.aborted, undefined);
-  assert.equal(readConfig(dir).modelRoles.default, "openrouter/org/model-a@cheap:off");
+  assert.equal(readConfig(dir).modelRoles.default, "openrouter/org/model-a:off");
   assert.ok(notified.some((l) => l.includes("@flocta: catalog refresh failed (provider flocta not found) — using the session catalog")));
 });
 
@@ -772,7 +776,7 @@ test("a provider with no catalog rows is noted and not used", async () => {
   });
   const result = await runInTempDir(dir, () => runUpdater("manual", deps, { force: true }));
   assert.equal(result.aborted, undefined);
-  assert.equal(readConfig(dir).modelRoles.default, "openrouter/org/model-a@cheap:off");
+  assert.equal(readConfig(dir).modelRoles.default, "openrouter/org/model-a:off");
   assert.ok(notified.some((l) => l.includes("@flocta: no catalog rows — the provider is not used")));
 });
 

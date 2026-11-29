@@ -134,6 +134,8 @@ test("the merged row equals the model's best path (issue #154)", () => {
     assert.equal(row.provider, best.provider);
     assert.equal(row.priceSource, best.priceSource);
     assert.equal(row.discount, best.discount);
+    assert.equal(row.throughput, best.throughput);
+    assert.equal(row.routeSlug, best.routeSlug);
   }
 });
 
@@ -2320,7 +2322,7 @@ test("Export always writes the per-path chain; the merge toggle is view-only (is
     assert.equal(readFileSync(configPath, "utf8"), afterMerged);
     const doc = parseYaml(readFileSync(configPath, "utf8")) as { modelRoles: Record<string, string>; retry: { fallbackChains: Record<string, string[]> } };
     // The role selector is written too, so the chain key is not orphaned.
-    assert.match(doc.modelRoles.tiny, /^openrouter\/org\/alpha@r[12]:off$/);
+    assert.match(doc.modelRoles.tiny, /^openrouter\/org\/alpha:off$/);
     const keys = Object.keys(doc.retry.fallbackChains);
     assert.equal(keys.length, 1);
     assert.equal(keys[0], doc.modelRoles.tiny.replace(/:off$/, ""));
@@ -2433,7 +2435,7 @@ test("rankRows and explainModel: a model with no provider offer reads openrouter
   assert.equal(ex.providerLine, "openrouter (OpenRouter price)");
 });
 
-test("POST /api/preview routes a provider-priority pick to the provider's selector", async () => {
+test("POST /api/preview routes a provider-offer pick to the provider's selector", async () => {
   const dir = mkdtempSync(join(tmpdir(), "explorer-preview-provider-"));
   const lockPath = join(dir, "omp-plugins.lock.json");
   writeFileSync(lockPath, JSON.stringify({ plugins: { "omp-llm-role": { enabled: true } }, settings: {} }, null, 2));

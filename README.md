@@ -62,12 +62,12 @@ omp plugin install omp-llm-role@gott50-plugins
   following a fallback cooldown. An unpinned OpenRouter model's display is
   unchanged, and the suffix is display-only: it rides the model object's `name`,
   so attribution, usage recording and model comparison are unaffected.
-- **Provider catalog refresh.** When a provider priority is set, the day's run
-  also refreshes each prioritized non-OpenRouter provider's catalog through omp
-  (`omp models refresh <provider>` then `omp models ls --json`), once per UTC
-  day, and uses the fresh list for that run. It is best-effort: a failed refresh
-  or read falls back to the session catalog with a note, and a provider with no
-  `discovery` block is noted with the snippet to add.
+- **Provider catalog refresh.** The day's run refreshes every non-OpenRouter
+  provider omp has set up through omp (`omp models refresh <provider>` then
+  `omp models ls --json`), once per UTC day, and uses the fresh list for that
+  run. It is best-effort: a failed refresh or read falls back to the session
+  catalog with a note, and a provider with no `discovery` block is noted with
+  the snippet to add.
 - **Surgical writes.** Only managed role lines, managed chain keys, and the
   plugin-managed `task.disabledAgents` names change; comments, blank lines and
   unknown keys stay byte-identical, and a no-change run writes nothing.
@@ -143,7 +143,7 @@ Global knobs:
 | `priceSwitchFraction` | `0.5` | Inside the margin, adopt a challenger at least this fraction cheaper (0.5 = half the $/M); `0` disables |
 | `writeFallbackChains` | `true` | Write per-role fallback chains into `config.yml` |
 | `fallbackChainDepth` | `2` | Fallback models per role chain |
-| `fallbackQualityFloor` | `0.9` | A cheaper-or-equal fallback must retain at least this fraction of the chosen model's quality; `0` disables |
+| `fallbackQualityFloor` | `0.9` | A fallback path must retain at least this fraction of the chosen path's quality; `0` disables |
 | `activateDefaultOnEmptySession` | `true` | Reapply the new `default` selector to an empty session's active model |
 | `tokenProfile` | unset | `{ inputTokens, outputTokens }` per task for the explorer's `$/task` column, used when a role has no recorded usage. Display-only; the recorded usage takes precedence. Unset = the column reads `—` |
 | `errorReporting` | `off` | Opt-in reporting of **unexpected** plugin errors as GitHub issues on `Gott50/omp-llm-role`; one of `off`, `ask`, `auto` (see below) |
@@ -184,7 +184,7 @@ defaults.
 |---|---|---|
 | `endpointCeilings` | `filters.tools: true`, `filters.minOutputTokens: 16384` | Routes that cannot call tools and routes whose output ceiling is below 16 384 tokens leave the pool — a reasoning model is not cut off mid-thought |
 | `cachePricing` | `cacheHitRate: 0.5` | The role is priced on a cache-heavy agent loop's invoice (the endpoint's `cacheReadPrice` blended in) rather than the sticker price |
-| `providerPinning` | `preferOwnProvider: true`, `filters.preferredMinThroughput: 50` | Each request is bound to a provider route **that OpenRouter actually serves**: the updater walks the model's value-for-money route order (the `vfm` score, with a soft 50 tok/s floor that deprioritizes a pathologically slow route without dropping it) and **probes each candidate with a one-token request bound to it** (`provider: { only: [slug] }`), pinning the first route the request does not reject and **dropping the pin** (bare selector, OpenRouter's own routing) when no candidate is routable — so a role never 404s on a route the endpoints data still called healthy. The selector gains `@<slug>`, and the fallback chain carries the primary model on every gate-passing route except the pinned one, then each of the next `fallbackChainDepth` fallback models on every gate-passing route — each drawn from the role's own ranking below the primary, the cheaper-or-equal ones that keep at least `fallbackQualityFloor` of its quality first, then the pricier — so a down provider fails over to another provider of the same model before the chain switches models, and a failover never silently multiplies the spend or drops the role onto a much weaker model. The model is priced **and measured** on its score-max route (its billed price and p50 throughput, so `q` moves too), falling back to the default blend only when it has no candidate route |
+| `providerPinning` | `preferOwnProvider: true`, `filters.preferredMinThroughput: 50` | Each request is bound to a provider route **that OpenRouter actually serves**: the updater walks the model's value-for-money route order (the `vfm` score, with a soft 50 tok/s floor that deprioritizes a pathologically slow route without dropping it) and **probes each candidate with a one-token request bound to it** (`provider: { only: [slug] }`), pinning the first route the request does not reject and **dropping the pin** (bare selector, OpenRouter's own routing) when no candidate is routable — so a role never 404s on a route the endpoints data still called healthy. The selector gains `@<slug>`, and the fallback chain is the next `fallbackChainDepth` paths in the per-path rank order whose own `q` keeps at least `fallbackQualityFloor` of the primary's — so a down provider fails over to another provider of the same model before the chain switches models, and a failover never silently multiplies the spend or drops the role onto a much weaker model. With the capability off, the primary selector is bare and no route probe is spent. The model is priced **and measured** on its score-max route (its billed price and p50 throughput, so `q` moves too), falling back to the default blend only when it has no candidate route |
 | `costCap` | `filters.maxPriceUsdPerM: 10` | The priciest tail of the eligible pool leaves it, so the pick cannot be an expensive outlier |
 
 Precedence is one rule:
@@ -222,9 +222,10 @@ throughput and its own `priceEff` from its own price. The merged view is the
 model's best path by value, and the plugin writes that path's selector —
 `<provider>/<model-id>[:<level>]` for a non-OpenRouter provider (no `@<slug>` —
 the provider is the route) and `openrouter/<model-id>[@<slug>]` for the gateway.
-The fallback chain carries the same model on its other providers first (omp's
-`provider/*` wildcard where it applies), then the next-best models, so a
-provider outage fails over without changing the model. A non-OpenRouter pick is
+The fallback chain is the next paths in the per-path rank order (gated by
+`fallbackQualityFloor`), so the same model on another provider can precede a
+different model and a provider outage fails over without changing the model. A
+non-OpenRouter pick is
 **not probe-verified** (the probe walk is OpenRouter-only); the chain's
 OpenRouter entries are the runtime safety net. The legacy
 `providerPriority`/`providerBonus` keys are stripped on the next settings write;

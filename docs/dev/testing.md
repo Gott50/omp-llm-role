@@ -199,9 +199,9 @@ passing.
     and the full one in `raw`; the bootstrap payload carries `poolMode` and
     `tokenProfile`; the explain response carries `leaderFlip`/`thinkingLevels`.
     The auto-pin indicator (spec #90): `explainModel`'s `autoPin` is the route the
-    updater's walk pins when every route probes clean, and it deliberately differs
-    from the written pin when the walk skips a blocked leader — the panel names
-    the *candidate*. The selection surface (spec #103): the rank payload's
+    updater's walk pins when the `preferOwnProvider` capability is on and every
+    route probes clean, and it deliberately differs from the written pin when the
+    walk skips a blocked leader — the panel names the *candidate*. The selection surface (spec #103): the rank payload's
     `selection` names the prospective pick and the bar (`anchor`/`anchorQ`/`floor`/
     `bar`) in `cheapest` mode, marks the value leader as `pick` with `bar: null` in
     `value` mode (the anchor stays the highest-`q` model in either mode), and a
@@ -230,9 +230,10 @@ passing.
     `config.yml` and agents dir, and the user scope's preview harvests the
     session cwd's project agent pins and reads its `config.yml`/state from the
     agent dir (not the ledger dir); `POST /api/export` writes a global key and a
-    role key in one lock file, and — unmerged — also writes the per-path role
-    selectors and chains into the scope's `config.yml` (a merged Export leaves
-    it untouched; a chain-write failure is reported as a partial success); an
+    role key in one lock file, and also writes the per-path role selectors and
+    chains into the scope's `config.yml` (a merged Export writes the same chain —
+    the toggle is view-only; a chain-write failure is reported as a partial
+    success); an
     out-of-range `switchMargin` is refused with
     `switchMargin: must be a number in [0, 1]` and no write; `startExplorer`
     serves the preview from the scope's lock file and `config.yml` and writes
@@ -421,17 +422,15 @@ passing.
     implementation. The preview's
     HTTP surface (the spec's second seam) is covered in the Explorer seam (23).
 
-39. **Provider priority** (`provider-priority.test.ts`, `provider-catalog.test.ts`,
+39. **Provider paths** (`provider-priority.test.ts`, `provider-catalog.test.ts`,
     `provider-enrichment.test.ts`, `cli-report.test.ts`, `explorer-spa.test.ts`,
     spec #116) — the pure provider module with fixtures: an empty list adds no
     provider paths (OpenRouter routes only); a single provider, a multi-provider
-    list, a model offered by several providers (its highest-priority provider's
-    bonus), a model offered by none (stays in the OpenRouter pool); a provider
-    with a known price
+    list, a model offered by several providers (its best path by value), a model
+    offered by none (stays in the OpenRouter pool); a provider with a known price
     (`reference`), an unknown price (the `openrouter-proxy`), and no routable row;
-    the positional bonus decay; the dated-id match; the `auto` exclusion; and the
-    provider-scoped thinking join (a provider's level never leaks into another
-    provider's selector). The catalog seams (`provider-catalog.test.ts`):
+    the dated-id match; the `auto` exclusion; and the provider-scoped thinking
+    join (a provider's level never leaks into another provider's selector). The catalog seams (`provider-catalog.test.ts`):
     `refreshProviderCatalog`/`getProviderCatalog` with an injected exec (a
     non-zero exit / unparseable payload → `null`, an empty array is a valid "no
     rows"), the daily cache (`readProviderCatalogCache` fresh only on the same
@@ -474,9 +473,9 @@ passing.
     The discount map applies only to a `reference` path and can flip the merged
     provider. `rankPathRows` carries `path`, `routeSlug` and the path's own rank.
     The explorer toggle (`POST /api/merge`, the SPA checkbox, the per-path
-    table/explain, the bounded view) and the unmerged Export's chain write (the
-    per-path selectors and chains into the scope's `config.yml`, a merged Export
-    leaving it untouched, a custom role's chain preserved, a chain-write failure
+    table/explain, the bounded view) and the Export's chain write (the per-path
+    selectors and chains into the scope's `config.yml`, a merged Export writing
+    the same chain, a custom role's chain preserved, a chain-write failure
     reported as a partial success) are covered in the Explorer seam (23) and the
     SPA seam (39). The toggle's state preservation (issue #143) is covered by a
     server test that `POST /api/merge` returns the same authored settings/roles

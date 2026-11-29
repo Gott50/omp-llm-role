@@ -175,7 +175,7 @@ export type Model = {
   /** Per-provider offers of this model (provider id -> offer), attached by the
    * same enrichment step that sets `thinkingLevels` (issue #116). OpenRouter is
    * never a key — the model's own price/throughput are the OpenRouter blend.
-   * Undefined when no prioritized provider offers the model. */
+   * Undefined when no provider offers the model. */
   providerOffers?: Record<string, ProviderOffer>;
 };
 
@@ -260,6 +260,9 @@ export type Ranked = {
   discount: number;
   /** The best path's undiscounted base price. */
   basePrice: number;
+  /** The best path's throughput (the route's p50, or the OpenRouter blend for a
+   * provider path / a route with no p50). */
+  throughput: number | null;
   /** The best path's OpenRouter route slug (null for a provider path or the
    * blend fallback). */
   routeSlug: string | null;
@@ -1311,6 +1314,7 @@ export function rankRole(def: RoleDef, models: Model[], discounts: ProviderDisco
     priceSource: p.priceSource,
     discount: p.discount,
     basePrice: p.basePrice,
+    throughput: p.throughput,
     routeSlug: p.routeSlug,
   }));
   ranked.sort((a, b) => {

@@ -101,7 +101,7 @@ export type ExplorerOpts = {
    * The inputs the `as-written` pool ranks with: the omp catalog, the key's
    * tier, the account's allowed-providers whitelist (`null` = no whitelist /
    * harvest failed, which leaves every route in place), and the scope's global
-   * provider priority list (spec #116). Re-derived per call, so a project's
+   * provider offers (spec #116). Re-derived per call, so a project's
    * whitelist and priority can never leak into another scope's view.
    */
   getPoolInputs(scope: Scope): PoolInputs;
@@ -423,6 +423,8 @@ async function handleRank(req: IncomingMessage, res: ServerResponse, opts: Explo
     priceSource: p.priceSource,
     discount: p.discount,
     basePrice: p.basePrice,
+    throughput: p.throughput,
+    routeSlug: p.routeSlug,
   }));
   const mode = def.selection ?? state.selection.mode;
   const floor = def.qualityFloor ?? state.selection.qualityFloor;

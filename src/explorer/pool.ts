@@ -17,14 +17,14 @@
  *    not kept-and-marked: the pool's contract is "the pool the updater writes
  *    from", so its leader must be the model the updater would pick. An inactive
  *    keyed catalog (`active: false`) leaves the pool byte-identical to the
- *    two-filter result. The prune is OpenRouter-only: a model whose effective
- *    provider is a prioritized non-OpenRouter provider is not key-blocked (the
- *    keyed set describes the OpenRouter key, not the provider's catalog).
+ *    two-filter result. The prune is OpenRouter-only: a model whose best path is
+ *    a non-OpenRouter provider is not key-blocked (the keyed set describes the
+ *    OpenRouter key, not the provider's catalog).
  *
- * Provider priority (spec #116): the catalog/tier gate keeps a model when it
- * resolves on OpenRouter OR on any prioritized provider, so a provider-only
- * model stays in the pool. An empty priority list leaves the pool byte-identical
- * to the pre-#116 result.
+ * Provider paths (spec #116): the catalog/tier gate keeps a model when it
+ * resolves on OpenRouter OR on any provider offer, so a provider-only model
+ * stays in the pool. A model with no provider offers leaves the pool
+ * byte-identical to the pre-#116 result.
  *
  * Pure: the input `RankData` and its models are never mutated. The fetch
  * metadata (`fetchedAt`, `source`, `orMatched`, `orPriced`) describes the fetch,

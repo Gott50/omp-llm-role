@@ -73,7 +73,7 @@ export type Candidate = { ranked: Ranked; catalogId: string; path?: string; rout
  * expanded def for `rankedRoutes`, and whether the pin was auto-derived).
  * `candidates` is the role's ranked candidate list minus the candidates no
  * chain entry may name (key-blocked, probe-blocked) — not the probe-clean pool
- * — so the chain can reach a cheaper-or-equal model ranked below the probe
+ * — so the chain can reach a path ranked below the probe
  * window. `pinnedSlug` is the route the auto-pin wrote — undefined for a manual
  * pin, for a dropped pin and with the capability off — so the chain builder can
  * exclude the pinned route by slug rather than by its position in the route
@@ -175,7 +175,7 @@ export function incumbentOnProvider(model: Model, def: RoleDef, provider: string
   const catalogId = resolveProviderVariant(model.id, provider, catalog, tier);
   if (catalogId === null) return null;
   return {
-    ranked: { model: path.model, value: path.value, q: path.q, priceEff: path.priceEff, parts: path.parts, provider: path.provider, priceSource: path.priceSource },
+    ranked: { model: path.model, value: path.value, q: path.q, priceEff: path.priceEff, parts: path.parts, provider: path.provider, priceSource: path.priceSource, discount: path.discount, basePrice: path.basePrice, throughput: path.throughput, routeSlug: path.routeSlug },
     catalogId,
   };
 }
@@ -691,7 +691,7 @@ export function previewSelection(input: {
       skipped.push({ role, reason: `no usable candidate (key-blocked: ${keyBlockedCount})` });
       continue;
     }
-    const currentIdx = currentId === null ? -1 : usable.findIndex((c) => c.ranked.model.id === currentId);
+    const currentIdx = currentId === null || currentSelector === null ? -1 : usable.findIndex((c) => matchesCurrentPath(c, currentSelector, currentId));
     const pool = probeWindow(usable, currentIdx, settings.fallbackChainDepth);
     const mode = def.selection ?? settings.selection;
     // The incumbent on the provider its current selector names: the pool row
@@ -732,10 +732,11 @@ export function previewSelection(input: {
     // the route leader and no route is ever blocked. The unmerged view writes the
     // chosen path's own selector (its `@<slug>` is the path, not an auto-pin).
     const kept = (reason === "kept-eligible" || reason === "kept-margin") && currentSelector !== null && currentId !== null && matchesCurrentPath(chosen, currentSelector, currentId);
+    const chosenProvider = chosen.ranked.provider ?? "openrouter";
     const parts =
       kept && currentSelector !== null
         ? keptParts(currentSelector, def, chosen, rowById)
-        : chosen.selector !== undefined
+        : chosen.selector !== undefined && (chosenProvider !== "openrouter" || autoPinApplies(def))
           ? (() => {
               // The chain key is the selector minus its trailing `:level` — the
               // same level-length slice the merged path uses, so a `:free` model
