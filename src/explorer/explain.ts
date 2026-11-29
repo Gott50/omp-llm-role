@@ -222,9 +222,6 @@ export type RankRow = {
   path: string | null;
   /** the OpenRouter route slug for an unmerged route row, else null. */
   routeSlug: string | null;
-  /** the merged row's value for the same model (the unmerged row's delta vs the
-   * merged view), or null for a merged row. */
-  mergedValue: number | null;
   name: string;
   org: string;
   price: number | null;
@@ -321,7 +318,6 @@ export function rankRows(def: RoleDef, models: Model[], baseline: Ranked[], avai
       id: r.model.id,
       path: null,
       routeSlug: null,
-      mergedValue: null,
       name: r.model.name,
       org: r.model.org,
       price: r.model.price,
@@ -356,34 +352,28 @@ export function rankRows(def: RoleDef, models: Model[], baseline: Ranked[], avai
   });
 }
 
-/** The unmerged ranking: one row per (model, serving path), with the same
- * annotations `rankRows` adds. `q` is recomputed per path (the engine's
- * `rankPaths`), so the same model on two paths can have different `q` and
- * `value`. The frontier is computed over the path rows (a path is dominated
- * when another path is both cheaper and at least as good). */
+/** The unmerged view: one row per (model, serving path), in the merged
+ * ranking's order with each model's paths grouped under it. The model's rank,
+ * delta, q and value are the merged ones — unchecking the toggle never
+ * re-ranks — and the frontier is the model's merged frontier; only the
+ * path-specific price basis, throughput and provider fields differ. */
 export function rankPathRows(def: RoleDef, models: Model[], baseline: Ranked[], availability?: KeyAvailability, profile?: TokenProfile | null, bar?: BarSelection | null): RankRow[] {
   const paths = rankPaths(def, models);
+  const merged = rankRole(def, models);
+  const mergedRank = new Map<string, number>();
+  merged.forEach((r, i) => mergedRank.set(r.model.id, i + 1));
+  const frontier = paretoFrontier(merged);
   const baselineRank = new Map<string, number>();
-  const baselineValue = new Map<string, number>();
-  baseline.forEach((r, i) => {
-    baselineRank.set(r.model.id, i + 1);
-    baselineValue.set(r.model.id, r.value);
-  });
+  baseline.forEach((r, i) => baselineRank.set(r.model.id, i + 1));
   const weightedNonPrice = Object.keys(def.weights).filter((k) => k !== "price");
   const good = bar == null ? null : new Set(bar.good.map((g) => g.model.id));
-  const frontier = new Set<string>();
-  for (const a of paths) {
-    const dominated = paths.some((b) => b !== a && b.priceEff <= a.priceEff && b.q >= a.q && (b.priceEff < a.priceEff || b.q > a.q));
-    if (!dominated) frontier.add(`${a.model.id}\u0000${a.path}`);
-  }
-  return paths.map((p, i) => {
-    const rank = i + 1;
+  return paths.map((p) => {
+    const rank = mergedRank.get(p.model.id) ?? 0;
     const b = baselineRank.get(p.model.id) ?? null;
     return {
       id: p.model.id,
       path: p.path,
       routeSlug: p.routeSlug,
-      mergedValue: baselineValue.get(p.model.id) ?? null,
       name: p.model.name,
       org: p.model.org,
       price: p.model.price,
@@ -396,7 +386,7 @@ export function rankPathRows(def: RoleDef, models: Model[], baseline: Ranked[], 
       parts: p.parts,
       missing: weightedNonPrice.filter((k) => p.model.metrics[k] == null),
       key: keyVerdict(availability, p.model.id),
-      frontier: frontier.has(`${p.model.id}\u0000${p.path}`),
+      frontier: frontier.has(p.model.id),
       rank,
       baselineRank: b,
       delta: b == null ? null : b - rank,
@@ -412,8 +402,8 @@ export function rankPathRows(def: RoleDef, models: Model[], baseline: Ranked[], 
 }
 
 /** The per-path explanation (issue #137): the clicked serving path's price
- * basis, throughput source, q and value, plus the delta against the merged row
- * for the same model. */
+ * basis and throughput source, plus the model's merged q and value (the path
+ * does not re-rank). */
 export type PathExplanation =
   | { eligible: false; reasons: string[] }
   | {
@@ -428,13 +418,11 @@ export type PathExplanation =
       throughputSource: "route-p50" | "openrouter-blend";
       q: number;
       value: number;
-      mergedValue: number | null;
-      valueDelta: number | null;
       thinking: SuffixLevel;
     };
 
-/** Explain one serving path of a model: the unmerged row's own price basis,
- * throughput source and q, with the delta against the merged row. */
+/** Explain one serving path of a model: the unmerged row's own price basis and
+ * throughput source, with the model's merged q and value. */
 export function explainPath(def: RoleDef, models: Model[], modelId: string, path: string, availability?: KeyAvailability): PathExplanation {
   const rows = rankPathRows(def, models, rankRole(def, models), availability);
   const row = rows.find((r) => r.id === modelId && r.path === path);
@@ -451,8 +439,6 @@ export function explainPath(def: RoleDef, models: Model[], modelId: string, path
     throughputSource: row.routeSlug !== null ? "route-p50" : "openrouter-blend",
     q: row.q,
     value: row.value,
-    mergedValue: row.mergedValue,
-    valueDelta: row.mergedValue === null ? null : row.value - row.mergedValue,
     thinking: row.thinking,
   };
 }

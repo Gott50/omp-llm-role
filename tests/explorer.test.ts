@@ -2304,7 +2304,9 @@ test("POST /api/explain with a path explains that path (issue #137)", async () =
     assert.equal(res.body.path, "openrouter@r1");
     assert.equal(res.body.provider, "openrouter");
     assert.equal(res.body.throughputSource, "route-p50");
-    assert.notEqual(res.body.mergedValue, null);
+    const merged = rankRole(TINY, [m])[0];
+    assert.equal(res.body.q, merged.q);
+    assert.equal(res.body.value, merged.value);
     // An unknown path is ineligible.
     const bad = await postJson(handle.url, "/api/explain", { role: "tiny", def: TINY, modelId: "alpha", path: "nope" });
     assert.equal(bad.body.eligible, false);

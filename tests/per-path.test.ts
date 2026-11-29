@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { rankPaths, rankRole, roleLambda, thinkingPriceFactor, type Model, type OpenRouterEndpointRecord, type RoleDef } from "../src/engine.ts";
 import { enrichCatalogData, type CatalogEntry } from "../src/availability.ts";
-import { rankPathRows } from "../src/explorer/explain.ts";
+import { rankPathRows, rankRows } from "../src/explorer/explain.ts";
 import { makeModel } from "./helpers.ts";
 
 // Issue #137: per-serving-path candidates. A candidate is (model, serving path);
@@ -61,35 +61,56 @@ test("rankPaths adds a provider offer as its own path (no dedup)", () => {
   assert.equal(flocta.priceEff, 1.5); // (3·1 + 3)/4
 });
 
-test("q is recomputed per path from that path's throughput", () => {
+test("path rows carry the model's merged q and the path's own throughput", () => {
   const m = makeModel("a", 90, 1, 100);
   m.routes = [
     route({ id: "a-slow", providerSlug: "slow", price: 1, weightPrice: 1, tput: 20 }),
     route({ id: "a-fast", providerSlug: "fast", price: 1, weightPrice: 1, tput: 200 }),
   ];
   const def: RoleDef = { description: "", weights: { general: 0.5, throughput: 0.5 }, required: ["general", "throughput"] };
+  const merged = rankRole(def, [m]);
   const paths = rankPaths(def, [m]);
   const slow = paths.find((p) => p.path === "openrouter@slow");
   const fast = paths.find((p) => p.path === "openrouter@fast");
   assert.ok(slow && fast);
   assert.equal(slow.throughput, 20);
   assert.equal(fast.throughput, 200);
-  assert.ok(fast.q > slow.q, "the faster route has the higher q");
+  // The path does not re-rank: both rows carry the model's merged q and value.
+  assert.equal(slow.q, merged[0].q);
+  assert.equal(fast.q, merged[0].q);
+  assert.equal(slow.value, merged[0].value);
+  assert.equal(fast.value, merged[0].value);
 });
 
-test("rankPaths sorts value desc, then priceEff asc, then model id, then path id", () => {
-  const m1 = makeModel("a", 80, 1, 100);
-  m1.routes = [
-    route({ id: "a-r2", providerSlug: "r2", price: 1, weightPrice: 1, tput: 100 }),
-    route({ id: "a-r1", providerSlug: "r1", price: 1, weightPrice: 1, tput: 100 }),
+test("the unmerged view freezes the merged model order and groups paths under each model (issue #142)", () => {
+  // `a`'s slow path would sort below `b` by per-path value; the frozen view
+  // keeps `a`'s paths together, in the merged order.
+  const a = makeModel("a", 90, 1, 100);
+  a.routes = [
+    route({ id: "a-slow", providerSlug: "slow", price: 1, weightPrice: 1, tput: 20 }),
+    route({ id: "a-fast", providerSlug: "fast", price: 1, weightPrice: 1, tput: 200 }),
   ];
-  const m2 = makeModel("b", 80, 1, 100);
-  m2.routes = [route({ id: "b-r1", providerSlug: "r1", price: 1, weightPrice: 1, tput: 100 })];
-  const paths = rankPaths(DEF, [m1, m2]);
-  assert.deepEqual(
-    paths.map((p) => `${p.model.id}:${p.path}`),
-    ["a:openrouter@r1", "a:openrouter@r2", "b:openrouter@r1"],
-  );
+  const b = makeModel("b", 80, 1, 100);
+  b.routes = [route({ id: "b-r1", providerSlug: "r1", price: 1, weightPrice: 1, tput: 100 })];
+  const def: RoleDef = { description: "", weights: { general: 0.5, throughput: 0.5 }, required: ["general", "throughput"] };
+  const merged = rankRole(def, [a, b]);
+  assert.deepEqual(merged.map((r) => r.model.id), ["a", "b"]);
+  const paths = rankPaths(def, [a, b]);
+  // The model sequence is the merged one, and each model's paths are contiguous.
+  const sequence: string[] = [];
+  for (const p of paths) if (sequence[sequence.length - 1] !== p.model.id) sequence.push(p.model.id);
+  assert.deepEqual(sequence, merged.map((r) => r.model.id));
+  assert.deepEqual(paths.map((p) => `${p.model.id}:${p.path}`), ["a:openrouter@fast", "a:openrouter@slow", "b:openrouter@r1"]);
+  // The toggle on (merged rows) and off (path rows) agree on every model's
+  // rank, delta, q and value; the path rows repeat them.
+  const mergedRows = rankRows(def, [a, b], merged);
+  const pathRows = rankPathRows(def, [a, b], merged);
+  for (const row of mergedRows) {
+    const sub = pathRows.filter((r) => r.id === row.id);
+    assert.ok(sub.length > 0, `${row.id} has path rows`);
+    assert.ok(sub.every((r) => r.rank === row.rank && r.delta === row.delta && r.q === row.q && r.value === row.value));
+  }
+  assert.deepEqual(pathRows.map((r) => r.rank), [1, 1, 2]);
 });
 
 test("merged mode is byte-identical: a golden fixture of the merged rows", () => {
@@ -132,14 +153,11 @@ test("merged mode with a provider priority pins the thinking gate's merged effec
   assert.deepEqual(rankPaths(def, [m]).map((p) => p.path), ["openrouter"]);
 });
 
-test("rankPathRows carries the path and the merged value delta", () => {
+test("rankPathRows carries the path and the model's merged rank", () => {
   const models = [routed("a", 90, 1, 100, ["r1", "r2"])];
   const baseline = rankRole(DEF, models);
   const rows = rankPathRows(DEF, models, baseline);
   assert.equal(rows.length, 2);
   assert.ok(rows.every((r) => r.path !== null));
-  assert.ok(rows.every((r) => r.mergedValue === baseline[0].value));
-  // A merged row carries no path and no merged delta.
-  const mergedRows = rankPathRows(DEF, models, baseline).map((r) => r.path);
-  assert.ok(mergedRows.every((p) => p !== null));
+  assert.ok(rows.every((r) => r.rank === 1 && r.q === baseline[0].q && r.value === baseline[0].value));
 });

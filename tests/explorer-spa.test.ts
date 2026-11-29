@@ -59,13 +59,15 @@ test("the merge-providers checkbox is beside hide-key-blocked and session-only (
 test("an unmerged row shows its path as a sub-label and the bounded view notes truncation (issue #137)", () => {
   assert.match(app, /el\("span", \{ class: "path-sub", text: r\.path \}\)/);
   assert.match(app, /const BOUND = 2000;/);
-  assert.match(app, /showing " \+ rows\.length \+ " of " \+ state\.rows\.length \+ " rows \(top " \+ PER_MODEL \+ " paths per model\)/);
-  // The per-path explain panel names the path, price basis, throughput source, q
-  // and the delta vs the merged row (the server's `explainPath`).
+  assert.match(app, /showing " \+ rows\.length \+ " of " \+ state\.rows\.length \+ " rows \(first " \+ PER_MODEL \+ " paths per model\)/);
+  // The per-path explain panel names the path, price basis, throughput source and
+  // the model's merged q/value (the server's `explainPath`; the path does not
+  // re-rank, so there is no delta vs the merged row).
   assert.match(app, /if \(ex\.path\) \{/);
   assert.match(app, /text: ex\.model\.org \+ " · path " \+ ex\.path/);
   assert.match(app, /text: "throughput: " \+ \(ex\.throughput === null \? "—" : fmt\(ex\.throughput, 0\)\) \+ " tok\/s \(" \+ ex\.throughputSource \+ "\)"/);
-  assert.match(app, /" · Δ vs merged " \+ fmtDelta\(ex\.valueDelta\)/);
+  assert.match(app, /text: "q " \+ fmt\(ex\.q, 3\) \+ " · value " \+ fmt\(ex\.value, 3\) \}\)\);/);
+  assert.doesNotMatch(app, /Δ vs merged/);
   // The clicked path is posted to /api/explain.
   assert.match(app, /const path = row && row\.path \? row\.path : null;/);
   assert.match(app, /modelId, path, settings: state\.settingsEdited/);
