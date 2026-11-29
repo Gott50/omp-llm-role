@@ -474,8 +474,8 @@ role that requires image input can refuse a provider serving a text-only build
 (the row's modalities, not the model's, are authoritative per provider). The
 OpenRouter row's `input` lands on the model as `catalogInput`, so the image gate
 can refuse a model the gateway itself calls text-only even when llm-stats says
-multimodal. The join and the offer map live in `src/provider-priority.ts` (scoring.md, *Provider
-paths*).
+multimodal. The join and the offer map live in `src/provider-priority.ts`
+(scoring.md, *Provider paths*).
 
 **The daily refresh.** For every non-OpenRouter provider omp has set up
 (`providerIds()` reads the `providers:` block of `models.yml`; the discount keys

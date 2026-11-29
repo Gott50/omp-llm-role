@@ -230,6 +230,7 @@ The omp extension injects the production `Deps`; tests inject fakes.
    can reach a path below the probe window (writes-and-state.md, *Chain shape*).
    A key claimed by more than one role stays level-free. The same model on
    another provider can precede a different model.
+
 11. **Config patch.** `writePatch` acquires the refresh lock, reads `config.yml`,
     `patchConfig` (surgical, self-checked), `writeConfigAtomic` (mtime-guarded
     tmp+rename, 3 conflict retries). Zero changes → no write, no mtime change.

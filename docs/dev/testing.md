@@ -233,8 +233,7 @@ passing.
     role key in one lock file, and also writes the per-path role selectors and
     chains into the scope's `config.yml` (a merged Export writes the same chain —
     the toggle is view-only; a chain-write failure is reported as a partial
-    success); an
-    out-of-range `switchMargin` is refused with
+    success); an out-of-range `switchMargin` is refused with
     `switchMargin: must be a number in [0, 1]` and no write; `startExplorer`
     serves the preview from the scope's lock file and `config.yml` and writes
     nothing.
