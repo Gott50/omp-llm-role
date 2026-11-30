@@ -8,6 +8,14 @@ Entry and version-bump policy: [`docs/dev/releasing.md`](docs/dev/releasing.md).
 
 ## [Unreleased]
 
+### Changed
+
+- **`maxPriceUsdPerM` gates the discounted price** — the cap now applies after
+  the provider discount, so a discounted reference path is admitted when its
+  effective price is under the cap (previously the cap read the undiscounted
+  reference price and dropped it). OpenRouter and proxy paths are unaffected
+  (they are never discounted).
+
 ## [2.0.0] - 2026-11-29
 
 ### Added

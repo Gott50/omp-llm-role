@@ -1493,7 +1493,7 @@ export type PathRow = {
  * price × 0.1). It applies only to a provider path whose price source is
  * `reference` (the provider's own catalog cost); an `openrouter-proxy` path and
  * every OpenRouter path are never discounted. `maxPriceUsdPerM` gates the
- * undiscounted price. */
+ * discounted price. */
 export function rankPaths(def: RoleDef, models: Model[], discounts: ProviderDiscounts = {}): PathRow[] {
   const wPrice = def.weights.price ?? 0;
   const qW = 1 - wPrice;
@@ -1520,16 +1520,16 @@ export function rankPaths(def: RoleDef, models: Model[], discounts: ProviderDisc
       const basePrice = pathBasePrice(path, em, cacheHitRate);
       if (basePrice == null) continue;
       const priceSource: PriceSource = path.route !== null || path.provider === "openrouter" ? "openrouter" : path.offer?.price != null ? "reference" : "openrouter-proxy";
-      // The cap gates the undiscounted price the role would pay before any
-      // provider discount (the discount is an overlay, not a price claim).
-      if (cap > 0 && thinkingAdjustedPrice(em, def, basePrice, levels) > cap) continue;
+      // A discount applies only to a provider's own reference price.
+      const discount = priceSource === "reference" ? (discounts[path.provider] ?? 0) : 0;
+      const discounted = discount === 0 ? basePrice : basePrice * (1 - discount);
+      // The cap gates the price the role actually pays, after any provider
+      // discount (the discount is a real price reduction, not an overlay).
+      if (cap > 0 && thinkingAdjustedPrice(em, def, discounted, levels) > cap) continue;
       // Required metrics are per path: a provider path's price is its offer, an
       // OpenRouter path's is its route (or the blend).
       const priceBasis = path.provider === "openrouter" ? null : basePrice;
       if (def.required.some((k) => roleMetricValue(em, k, path.route, cacheHitRate, priceBasis) == null)) continue;
-      // A discount applies only to a provider's own reference price.
-      const discount = priceSource === "reference" ? (discounts[path.provider] ?? 0) : 0;
-      const discounted = discount === 0 ? basePrice : basePrice * (1 - discount);
       const rv = roleValueOnRoute(em, def, path.route, cacheHitRate, lambda, qW, discounted, levels);
       if (rv === null) continue;
       out.push({

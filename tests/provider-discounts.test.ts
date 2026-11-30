@@ -10,7 +10,7 @@ import { fakeDeps, makeModel, runInTempDir, setupAgentDir } from "./helpers.ts";
 // Issue #151: the global provider-discount overlay. A discount applies only to
 // a provider path priced on its own `reference` price; a proxy path and every
 // OpenRouter path are never discounted, and `maxPriceUsdPerM` gates the
-// undiscounted reference price.
+// discounted reference price.
 
 function offered(price: number | null): Model {
   const m = makeModel("m", 40, 5, 100);
@@ -41,18 +41,19 @@ test("a proxy path is unchanged by a discount", () => {
   assert.equal(discounted.value, base.value);
 });
 
-test("maxPriceUsdPerM rejects on the undiscounted reference price", () => {
+test("maxPriceUsdPerM gates the discounted reference price", () => {
   const m = offered(6);
-  // The discounted price is 0.6, but the cap gates the undiscounted 6.
-  const capped = rankPaths({ ...DEF, filters: { maxPriceUsdPerM: 5 } }, [m], { flocta: 0.9 });
-  assert.equal(capped.some((p) => p.path === "flocta"), false);
-  // The OpenRouter path (price 5) is at the cap and survives.
-  assert.equal(capped.some((p) => p.path === "openrouter"), true);
-  // A cap above the undiscounted price admits the discounted path.
-  const admitted = rankPaths({ ...DEF, filters: { maxPriceUsdPerM: 7 } }, [m], { flocta: 0.9 });
+  // The discounted price is 0.6, so a cap of 5 admits the flocta path.
+  const admitted = rankPaths({ ...DEF, filters: { maxPriceUsdPerM: 5 } }, [m], { flocta: 0.9 });
   const flocta = admitted.find((p) => p.path === "flocta");
   assert.ok(flocta);
   assert.ok(Math.abs(flocta.priceEff - 0.6) < 1e-12);
+  // A cap below the discounted price drops it.
+  const capped = rankPaths({ ...DEF, filters: { maxPriceUsdPerM: 0.5 } }, [m], { flocta: 0.9 });
+  assert.equal(capped.some((p) => p.path === "flocta"), false);
+  // Without a discount the cap gates the full 6.
+  const undiscounted = rankPaths({ ...DEF, filters: { maxPriceUsdPerM: 5 } }, [m]);
+  assert.equal(undiscounted.some((p) => p.path === "flocta"), false);
 });
 
 test("a legacy lock file loads with a warning and is stripped on write", async () => {

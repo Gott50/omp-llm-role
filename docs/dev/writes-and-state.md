@@ -368,7 +368,7 @@ accepts both and validates each value as a finite number in `[0, 1]`
 (`providerDiscounts.<provider>: must be a number in [0, 1]`). The ranking applies
 it only to a provider path priced on its own `reference` price; a proxy path and
 every OpenRouter path are never discounted, and `maxPriceUsdPerM` gates the
-undiscounted price. The daily provider-catalog refresh walks every provider omp
+discounted price. The daily provider-catalog refresh walks every provider omp
 has set up (`providerIds()` from `models.yml`), not the discount keys.
 
 **Legacy provider keys.** `providerPriority`/`providerBonus` (global and

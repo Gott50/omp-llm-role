@@ -455,7 +455,7 @@ passing.
     a provider-priority case, so the preview and the run cannot drift on the
     provider, the selector or the chain. **The provider-discounts seam**
     (`provider-discounts.test.ts`, issue #151) covers the 0.9 → 10% reference
-    price, the unchanged proxy path, the undiscounted `maxPriceUsdPerM` cap, and
+    price, the unchanged proxy path, the discounted `maxPriceUsdPerM` cap, and
     the legacy warn/strip; `settings.test.ts` covers the record/JSON-string
     validation and `provider-catalog.test.ts` covers `providerIds`.
 

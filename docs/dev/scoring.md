@@ -115,7 +115,7 @@ own throughput and its own `priceEff` from its own price:
 - **`discounts`** is the provider-discount overlay (fraction off, `0.9` = 90%
   off, price × 0.1). It applies only to a provider path whose price source is
   `reference`; an `openrouter-proxy` path and every OpenRouter path are never
-  discounted. `maxPriceUsdPerM` gates the **undiscounted** price. The setting is
+  discounted. `maxPriceUsdPerM` gates the **discounted** price. The setting is
   the global `providerDiscounts` record (default `{}`; each value a finite
   number in `[0, 1]`); `rankPaths`/`rankRole`/`computeRankings` take it as a
   parameter, and every ranking/config-decision caller passes
@@ -506,9 +506,10 @@ on the 2026-10-11 cache):
   already prices every gate-passing route, so `preferOwnProvider` only decides
   whether the updater writes the best route's `@<slug>`. A model with no
   candidate route keeps the blend path and is never dropped, so the flag
-  **never changes eligibility**. `maxPriceUsdPerM` gates each path's own price
-  (a path over the cap is dropped; the model stays if another path is under it),
-  and the candidate-route cap filter keeps the written pin at or below the cap.
+  **never changes eligibility**. `maxPriceUsdPerM` gates each path's own
+  (discounted) price (a path over the cap is dropped; the model stays if another
+  path is under it), and the candidate-route cap filter keeps the written pin at
+  or below the cap.
   Measured coverage on the 2026-10-11 cache: all 144 routed models have a
   candidate route (the old own-lab slug-prefix rule matched only 51 of 149). The
   pre-#150 measurement (the soft basis vs the blend) is historical: the blend
