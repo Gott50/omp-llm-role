@@ -23,6 +23,31 @@ provider-priority numbers are the 2026-11-27 measurement (spec #116) and the
 provider-pin numbers the 2026-10-11 measurement (spec #71; see the top bullet).
 Neither is re-derived on read.
 
+- Release 2.0.0 (2026-11-29, issues #150–#156): the per-path ranking is the
+  real ranking — one row per (model, provider/route) pair, each with its own
+  `q` and `priceEff`; the merged view is the model's best path; Preview, Export
+  and the headless updater write the per-path selectors and chains (strict
+  per-path rank order gated by `fallbackQualityFloor`); `providerPriority` and
+  `providerBonus` are removed and replaced by the global `providerDiscounts`
+  map (fraction off, applied only to a provider path priced on its own
+  reference price; the cap gates the undiscounted price; legacy keys warn and
+  strip on the next settings write). The explorer shows the merged best-path
+  row, the unmerged 1..N path ranks, the applied discount, and a per-path
+  header pick/bar; the CLI report stays merged and shows `prov`/`disc`/`base`.
+  Published by CD (tag `v2.0.0`, commit `228d94a`): npm `latest` 2.0.0,
+  `gitHead` `228d94a`, GitHub Release created, tag CI run 46325172187 green.
+  E2E on the published artifact (throwaway HOME): npm install + doctor + a real
+  session wrote `modelRoles`/chains with no legacy keys; a 0.9
+  `providerDiscounts` flip moved the `default` pick
+  `openrouter@google-vertex/global` → `flocta` and `priceEff` 11.142857 →
+  1.114286 (×0.1); the explorer's 143 merged rows equal the best path (0
+  mismatches), 804 unmerged rows rank 1..N, and the toggle leaves the preview
+  and exported config bytes identical; the installed CLI report exits 0 with
+  the `prov`/`disc`/`base` columns (456 models, 150 priced, default eligible
+  143). Two expected nuances: the settings live in the plugin lock file, not
+  `config.yml`, and the legacy keys strip on the next settings write (Export),
+  not on `/refresh-roles`.
+
 - Release 1.9.0 batch (2026-11-29, issues #139–#143): the explorer's
   **merge-providers toggle is a pure view switch** — unchecking it freezes every
   model's rank and groups its serving paths as sub-rows carrying the model's
