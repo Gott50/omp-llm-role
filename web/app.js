@@ -405,7 +405,7 @@ const GLOBAL_TIPS = {
   fallbackQualityFloor: "Quality floor for a fallback path: the fraction of the chosen path's quality it must retain (0 disables).",
   selection: "Model selection rule: value (best value) or cheapest (the cheapest model clearing qualityFloor).",
   qualityFloor: "In cheapest mode, the fraction of the pool's highest-q model's quality a cheaper candidate must retain (0 disables; inert in value mode).",
-  providerDiscounts: "Provider discounts: provider id → fraction off (0.9 = 90% off, price × 0.1). Applied only to a provider path priced on its own reference price; OpenRouter and proxy paths are never discounted. The maxPriceUsdPerM cap still gates the undiscounted price.",
+  providerDiscounts: "Provider discounts: provider id → fraction off (0.9 = 90% off, price × 0.1). Applied only to a provider path priced on its own reference price; OpenRouter and proxy paths are never discounted. The maxPriceUsdPerM cap gates the discounted price.",
   activateDefaultOnEmptySession: "Reapply the new default selector to an empty session's active model. No visual impact.",
   errorReporting: "File unexpected plugin errors as GitHub issues (off, ask, auto). No visual impact.",
   "tokenProfile.inputTokens": "Input tokens per task for the per-task price (used when the role has no recorded usage).",

@@ -30,7 +30,7 @@ Neither is re-derived on read.
   per-path rank order gated by `fallbackQualityFloor`); `providerPriority` and
   `providerBonus` are removed and replaced by the global `providerDiscounts`
   map (fraction off, applied only to a provider path priced on its own
-  reference price; the cap gates the undiscounted price; legacy keys warn and
+  reference price; the cap gates the discounted price; legacy keys warn and
   strip on the next settings write). The explorer shows the merged best-path
   row, the unmerged 1..N path ranks, the applied discount, and a per-path
   header pick/bar; the CLI report stays merged and shows `prov`/`disc`/`base`.

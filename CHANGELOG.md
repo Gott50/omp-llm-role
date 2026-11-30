@@ -16,6 +16,12 @@ Entry and version-bump policy: [`docs/dev/releasing.md`](docs/dev/releasing.md).
   reference price and dropped it). OpenRouter and proxy paths are unaffected
   (they are never discounted).
 
+### Fixed
+
+- **Provider-discounts tooltip** — the explorer's Settings tooltip now says the
+  `maxPriceUsdPerM` cap gates the discounted price, matching the ranking and
+  `docs/dev/scoring.md` (it previously said undiscounted).
+
 ## [2.0.0] - 2026-11-29
 
 ### Added
