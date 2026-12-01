@@ -8,6 +8,17 @@ Entry and version-bump policy: [`docs/dev/releasing.md`](docs/dev/releasing.md).
 
 ## [Unreleased]
 
+### Fixed
+
+- **Route verification sends the real tool shape** — the provider-route probe
+  now sends the same strict tool definition the session sends (`strict: true`
+  with an `anyOf`-null property), and a `400` from that tool-bearing route probe
+  counts as `blocked` (the tool-less `probeModel` keeps `400` → `unknown`). The
+  fallback chain is built only from routes the route probe accepts, reusing the
+  same `catalogId@slug` verdict cache and `ROUTE_PROBE_BUDGET`; a blocked chain
+  entry is dropped and a chain with no usable entries is not written. (issue
+  #159)
+
 ## [3.0.0] - 2026-11-30
 
 ### Changed

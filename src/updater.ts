@@ -738,7 +738,42 @@ export async function runUpdater(trigger: Trigger, deps: Deps, opts?: { force?: 
       // catalog but not for this key). An unprobed candidate stays: the chain's
       // deeper entries are no longer required to be probe-verified.
       if (settings.writeFallbackChains) {
-        chainPlanByRole[role] = chainPlanFor({ role, chosen, candidates, selector: parts, def, keep: (c) => !keyBlocked(c) && probeVerdicts.get(verdictKey(c)) !== "blocked" }).plan;
+        // Verify the chain entries' routes before the chain is built (spec
+        // #159): a chain must never name a route the provider rejects. The
+        // chain's fallback paths are the candidates after the chosen one; probe
+        // each OpenRouter route, reusing the auto-pin's `catalogId@slug` verdict
+        // cache and the same `ROUTE_PROBE_BUDGET` (cached verdicts are free).
+        const chosenIdx = candidates.indexOf(chosen);
+        let chainProbeBudgetExhausted = false;
+        for (const c of candidates.slice(chosenIdx + 1)) {
+          if ((c.ranked.provider ?? "openrouter") !== "openrouter" || c.routeSlug === null) continue;
+          const key = `${c.catalogId}@${c.routeSlug}`;
+          if (routeVerdicts.has(key)) continue;
+          if (routeProbesSpent >= ROUTE_PROBE_BUDGET) {
+            // The budget is shared with the auto-pin walk. A candidate left
+            // unprobed keeps its `undefined` verdict, which the keep predicate
+            // treats as usable — so the chain is written with an unverified
+            // entry. Say so rather than silently claiming verification.
+            chainProbeBudgetExhausted = true;
+            break;
+          }
+          routeVerdicts.set(key, await routeProbe(token, c.catalogId, c.routeSlug));
+          routeProbesSpent++;
+        }
+        if (chainProbeBudgetExhausted) {
+          notes.push(`@${role}: route-verification budget exhausted (${ROUTE_PROBE_BUDGET}); unverified chain entries kept`);
+        }
+        chainPlanByRole[role] = chainPlanFor({
+          role,
+          chosen,
+          candidates,
+          selector: parts,
+          def,
+          keep: (c) =>
+            !keyBlocked(c) &&
+            probeVerdicts.get(verdictKey(c)) !== "blocked" &&
+            ((c.ranked.provider ?? "openrouter") !== "openrouter" || c.routeSlug === null || routeVerdicts.get(`${c.catalogId}@${c.routeSlug}`) !== "blocked"),
+        }).plan;
       }
     }
 

@@ -73,9 +73,15 @@ const MODELS = [
 ];
 
 function readConfig(dir: string): { modelRoles: Record<string, string>; retry: { fallbackChains: Record<string, string[]> } } {
-  return parseYaml(readFileSync(join(dir, "config.yml"), "utf8")) as {
-    modelRoles: Record<string, string>;
-    retry: { fallbackChains: Record<string, string[]> };
+  const doc = parseYaml(readFileSync(join(dir, "config.yml"), "utf8")) as {
+    modelRoles?: Record<string, string>;
+    retry?: { fallbackChains?: Record<string, string[]> };
+  };
+  // A run that writes no chain (every route blocked, spec #159) leaves the
+  // `retry:` block out entirely, so tolerate a missing key rather than crash.
+  return {
+    modelRoles: doc.modelRoles ?? {},
+    retry: { fallbackChains: doc.retry?.fallbackChains ?? {} },
   };
 }
 
@@ -97,7 +103,7 @@ test("the providerPinning feature flag enables the auto-pin", async () => {
   assert.equal(readConfig(dir).modelRoles.default, "openrouter/org/model-a@cheap:off");
 });
 
-test("the capability off writes a bare selector and spends no route probe", async () => {
+test("the capability off writes a bare selector and still verifies the chain", async () => {
   const dir = setupAgentDir("other: 1\n");
   const counter = { n: 0 };
   const deps = fakeDeps(MODELS, onlyDefault(), { probeRoute: probeBlocking([], counter) });
@@ -105,9 +111,12 @@ test("the capability off writes a bare selector and spends no route probe", asyn
   assert.equal(result.aborted, undefined);
   const doc = readConfig(dir);
   // The soft `preferOwnProvider` policy is off, so the primary is bare: no
-  // `@<slug>` and no route probe.
+  // `@<slug>` and no primary route probe.
   assert.equal(doc.modelRoles.default, "openrouter/org/model-a:off");
-  assert.equal(counter.n, 0);
+  // The per-path chain is still route-verified (spec #159): every candidate
+  // after the chosen one is probed, so the chain spends 8 probes (one per
+  // remaining candidate) even though the primary is never probed.
+  assert.equal(counter.n, 8);
   // The per-path chain is the next `fallbackChainDepth` paths in rank order;
   // the chain values are the fallback paths' own selectors, not the auto-pin.
   assert.deepEqual(doc.retry.fallbackChains["openrouter/org/model-a"], ["openrouter/org/model-a@mid:off", "openrouter/org/model-a@exp:off"]);
@@ -467,6 +476,38 @@ async function mutedProbeRun(
   };
 }
 
+/** Run one fixture twice in fresh temp dirs — once with a primary-muted route
+ * probe (throws for the primary route, returns `ok` for every other route, so
+ * the chain entries are still verified) and once with the hermetic control —
+ * and report both written config.yml texts plus the probed `catalogId@slug`
+ * keys. Spec #159: the primary is not probed, but the chain is. */
+async function mutedPrimaryRun(
+  configText: string,
+  settings: Record<string, unknown>,
+  primary: (catalogId: string, slug: string) => boolean,
+  models: Model[] = MODELS,
+): Promise<{ muted: string; control: string; probed: string[]; aborted: string | undefined }> {
+  const probed: string[] = [];
+  const mutedDir = setupAgentDir(configText);
+  const mutedDeps = fakeDeps(models, settings, {
+    probeRoute: async (_token, catalogId, slug) => {
+      probed.push(`${catalogId}@${slug}`);
+      if (primary(catalogId, slug)) throw new Error(`the primary route ${catalogId}@${slug} must not be probed`);
+      return "ok";
+    },
+  });
+  const mutedResult = await runInTempDir(mutedDir, () => runUpdater("manual", mutedDeps, { force: true }));
+  const controlDir = setupAgentDir(configText);
+  const controlResult = await runInTempDir(controlDir, () => runUpdater("manual", fakeDeps(models, settings), { force: true }));
+  assert.equal(controlResult.aborted, undefined);
+  return {
+    muted: readFileSync(join(mutedDir, "config.yml"), "utf8"),
+    control: readFileSync(join(controlDir, "config.yml"), "utf8"),
+    probed,
+    aborted: mutedResult.aborted,
+  };
+}
+
 test("a blocked best route pins the next route and records the skipped slug", async () => {
   const dir = setupAgentDir("other: 1\n");
   const notified: string[] = [];
@@ -487,6 +528,23 @@ test("a blocked best route pins the next route and records the skipped slug", as
   // The per-path chain is the next path after the pinned `mid` route that
   // clears the quality floor.
   assert.deepEqual(doc.retry.fallbackChains["openrouter/org/model-a@mid"], ["openrouter/org/model-a@exp:off"]);
+});
+
+test("a blocked chain entry is dropped and the next usable route is the chain", async () => {
+  const dir = setupAgentDir("other: 1\n");
+  const deps = fakeDeps(MODELS, onlyDefault({ roles: { default: { preferOwnProvider: true } } }), {
+    probeRoute: probeBlocking(["mid"]),
+  });
+  const result = await runInTempDir(dir, () => runUpdater("manual", deps, { force: true }));
+  assert.equal(result.aborted, undefined);
+  const doc = readConfig(dir);
+  // The primary `cheap` is clean; the chain's next entry `mid` is blocked, so
+  // the chain's next usable route is `exp`, then the next model's route fills
+  // the second depth slot (spec #159).
+  assert.equal(doc.modelRoles.default, "openrouter/org/model-a@cheap:off");
+  const chain = doc.retry.fallbackChains["openrouter/org/model-a@cheap"];
+  assert.deepEqual(chain, ["openrouter/org/model-a@exp:off", "openrouter/org/model-b@b1:off"]);
+  assert.ok(!chain.some((v) => v.includes("@mid")), chain.join(", "));
 });
 
 test("a route probe that cannot tell (unknown) is usable and stays pinned", async () => {
@@ -521,11 +579,9 @@ test("every route blocked writes a bare selector and drops the pin", async () =>
   assert.ok(notified.some((l) => l.includes("@default:") && l.includes("pin dropped")));
   const doc = readConfig(dir);
   assert.equal(doc.modelRoles.default, "openrouter/org/model-a:off");
-  // No pin was written, so the chain is the next two paths in rank order.
-  assert.deepEqual(doc.retry.fallbackChains["openrouter/org/model-a"], [
-    "openrouter/org/model-a@mid:off",
-    "openrouter/org/model-a@exp:off",
-  ]);
+  // Every route is blocked, so the chain has no usable entries and is not
+  // written at all (spec #159) — the `retry:` block is absent.
+  assert.deepEqual(doc.retry.fallbackChains, {});
 });
 
 test("every route clean writes today's config byte for byte", async () => {
@@ -540,25 +596,36 @@ test("every route clean writes today's config byte for byte", async () => {
   assert.ok(d);
   assert.deepEqual(d.routeBlockedSlugs, []);
   assert.equal(d.pinDropped, false);
-  // The clean leader ends the walk: one probe, not one per route.
-  assert.equal(counter.n, 1);
+  // The clean leader ends the auto-pin walk (1 probe); the chain verification
+  // then probes the remaining 8 candidates (spec #159), so all 9 distinct
+  // routes are probed exactly once.
+  assert.equal(counter.n, 9);
   assert.equal(autoPinBlocks(readFileSync(join(dir, "config.yml"), "utf8")), TODAYS_AUTOPIN_BLOCKS);
 });
 
-test("the route probe is not spent with the capability off", async () => {
+test("the route probe is not spent on the primary with the capability off", async () => {
   const dir = setupAgentDir("other: 1\n");
   const counter = { n: 0 };
   const deps = fakeDeps(MODELS, onlyDefault(), { probeRoute: probeBlocking([], counter) });
   const result = await runInTempDir(dir, () => runUpdater("manual", deps, { force: true }));
   assert.equal(result.aborted, undefined);
-  assert.equal(counter.n, 0);
+  // The primary is bare, so the auto-pin walk spends no probe. The chain is
+  // still verified (spec #159): 8 candidates after the chosen one.
+  assert.equal(counter.n, 8);
   assert.equal(readConfig(dir).modelRoles.default, "openrouter/org/model-a:off");
 });
 
-test("the probe is never consulted with a manual providerPin", async () => {
-  const r = await mutedProbeRun("other: 1\n", onlyDefault({ roles: { default: { providerPin: "mid", preferOwnProvider: true } } }));
+test("the primary probe is never consulted with a manual providerPin", async () => {
+  const r = await mutedPrimaryRun(
+    "other: 1\n",
+    onlyDefault({ roles: { default: { providerPin: "mid", preferOwnProvider: true } } }),
+    (catalogId, slug) => catalogId === "org/model-a" && slug === "mid",
+  );
   assert.equal(r.aborted, undefined);
-  assert.equal(r.called, 0);
+  // The manual pin is a hard gate: the primary route is never probed.
+  assert.ok(!r.probed.includes("org/model-a@mid"), r.probed.join(", "));
+  // The chain is still route-verified (spec #159): the fallback route is probed.
+  assert.ok(r.probed.includes("org/model-b@mid"), r.probed.join(", "));
   assert.equal(r.muted, r.control);
 });
 
@@ -580,9 +647,18 @@ test("the probe is never consulted when the chosen model has no route data", asy
   const a = makeModel("model-a", 90, 1, 100);
   a.routes = [route({ providerSlug: "degraded", status: 1, price: 1 })]; // degraded ⇒ no gate-passing route
   const models = [a, routed("model-b", 80, 5, 60, ["b1"]), routed("model-c", 70, 10, 30, ["c1"])];
-  const r = await mutedProbeRun("other: 1\n", onlyDefault({ roles: { default: { preferOwnProvider: true } } }), models);
+  const r = await mutedPrimaryRun(
+    "other: 1\n",
+    onlyDefault({ roles: { default: { preferOwnProvider: true } } }),
+    (catalogId) => catalogId === "org/model-a",
+    models,
+  );
   assert.equal(r.aborted, undefined);
-  assert.equal(r.called, 0);
+  // The chosen model has no route, so the primary route is never probed.
+  assert.ok(!r.probed.includes("org/model-a@degraded"), r.probed.join(", "));
+  // The chain is still route-verified (spec #159): the fallback routes are probed.
+  assert.ok(r.probed.includes("org/model-b@b1"), r.probed.join(", "));
+  assert.ok(r.probed.includes("org/model-c@c1"), r.probed.join(", "));
   assert.equal(r.muted, r.control);
 });
 
@@ -608,6 +684,28 @@ test("a role whose whole route pool is blocked issues at most ROUTE_PROBE_BUDGET
   assert.equal(readConfig(dir).modelRoles.default, "openrouter/org/model-a:off");
 });
 
+test("a budget-exhausted chain run notes the unverified chain entries", async () => {
+  const slugs = Array.from({ length: ROUTE_PROBE_BUDGET + 8 }, (_, i) => `p${i}`);
+  const models = [routed("model-a", 90, 1, 100, slugs), routed("model-b", 80, 5, 60, ["b1"]), routed("model-c", 70, 10, 30, ["c1"])];
+  const dir = setupAgentDir("other: 1\n");
+  const notified: string[] = [];
+  const deps = fakeDeps(models, onlyDefault({ roles: { default: { preferOwnProvider: true } } }), {
+    probeRoute: async () => "blocked",
+    notify: (lines) => notified.push(...lines),
+  });
+  const result = await runInTempDir(dir, () => runUpdater("manual", deps, { force: true }));
+  assert.equal(result.aborted, undefined);
+  // The auto-pin walk exhausts the shared budget, so the chain's first
+  // unprobed candidate keeps its `undefined` verdict (usable) and the run
+  // notes the degradation instead of silently claiming verification.
+  assert.ok(
+    notified.some((l) => l.includes(`@default: route-verification budget exhausted (${ROUTE_PROBE_BUDGET}); unverified chain entries kept`)),
+    notified.join("\n"),
+  );
+  // The chain is still written with the unverified entries.
+  assert.ok(readConfig(dir).retry.fallbackChains["openrouter/org/model-a"]);
+});
+
 test("a route already probed for another role is not probed again", async () => {
   const dir = setupAgentDir("other: 1\n");
   const counter = { n: 0 };
@@ -618,12 +716,16 @@ test("a route already probed for another role is not probed again", async () => 
   assert.equal(result.aborted, undefined);
   const doc = readConfig(dir);
   // Both roles land on model-a and walk the same route order — so the shared
-  // verdicts collapse to one probe each: `cheap` (blocked) and `mid` (ok).
+  // verdicts collapse to one probe per distinct route: 9 routes, not 9 × 2
+  // roles. The chain verification (spec #159) probes every candidate after the
+  // chosen one, so the first role spends all 9 and the second spends none.
   assert.equal(doc.modelRoles.default, "openrouter/org/model-a@mid:off");
   // `slow` pins `:high`, which the fixture's catalog does not advertise, so the
   // clamp runs it at `off` (the empty list is authoritative).
   assert.equal(doc.modelRoles.slow, "openrouter/org/model-a@mid:off");
-  assert.equal(counter.n, 2);
+  assert.equal(counter.n, 9);
+  // The bound that proves the cache is shared: 9 routes × 2 roles = 18.
+  assert.ok(counter.n < 18, `expected the shared cache to keep the count under 18, got ${counter.n}`);
 });
 
 test("two blocked routes sharing a provider slug are recorded once", async () => {

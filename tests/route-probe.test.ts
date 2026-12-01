@@ -18,6 +18,13 @@ test("probeRoute: 200 completion -> ok", async () => {
   assert.equal(await probeRoute("tok", "deepseek/deepseek-v4.1-flash", "relace", fetchResponding(200, { id: "x" })), "ok");
 });
 
+test("probeRoute: 400 strict-tool rejection -> blocked", async () => {
+  assert.equal(
+    await probeRoute("tok", "deepseek/deepseek-v4.1-flash", "coreweave", fetchResponding(400, { error: { message: "Invalid request: strict tool schema" } })),
+    "blocked",
+  );
+});
+
 test("probeRoute: 404 no-allowed-providers -> blocked", async () => {
   assert.equal(await probeRoute("tok", "deepseek/deepseek-v4.1-flash", "relace", fetchResponding(404, ALLOWED_404)), "blocked");
 });
@@ -44,7 +51,7 @@ test("probeRoute: transport throw -> unknown (usable)", async () => {
   assert.equal(await probeRoute("tok", "deepseek/deepseek-v4.1-flash", "relace", throwing), "unknown");
 });
 
-test("probeRoute: request is a one-token completion pinned to the slug", async () => {
+test("probeRoute: request is a one-token completion carrying the strict tool, pinned to the slug", async () => {
   let url = "";
   let init: RequestInit | undefined;
   const capturing: typeof fetch = async (input, requestInit) => {
@@ -60,6 +67,24 @@ test("probeRoute: request is a one-token completion pinned to the slug", async (
     model: "deepseek/deepseek-v4.1-flash",
     messages: [{ role: "user", content: "ok" }],
     max_tokens: 1,
+    tools: [
+      {
+        type: "function",
+        function: {
+          name: "omp_probe",
+          description: "Probe the route's strict tool-schema support.",
+          parameters: {
+            type: "object",
+            properties: {
+              value: { anyOf: [{ type: "string" }, { type: "null" }] },
+            },
+            required: ["value"],
+            additionalProperties: false,
+          },
+          strict: true,
+        },
+      },
+    ],
     provider: { only: ["relace"] },
   });
 });
