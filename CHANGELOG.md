@@ -8,6 +8,13 @@ Entry and version-bump policy: [`docs/dev/releasing.md`](docs/dev/releasing.md).
 
 ## [Unreleased]
 
+### Fixed
+
+- **Chain route verification probes lazily** — stops once the chain has its
+  `fallbackChainDepth` usable entries instead of probing every remaining
+  candidate; a cold session-start refresh completes inside omp's 30s handler
+  budget again (regression introduced in 3.0.1).
+
 ## [3.0.1] - 2026-12-01
 
 ### Fixed
