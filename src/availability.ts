@@ -120,9 +120,15 @@ const BLOCKED_RE = /no allowed providers/i;
  * narrow no-allowed-providers 404 is `blocked`, and everything else is
  * `unknown` (usable) — any other status (a 429, a 5xx), a 404 with any other
  * body, an unparseable body. Never throws.
+ *
+ * `toolBearing` scopes the `400 -> blocked` arm to the route probe: a 400 on a
+ * request carrying omp's strict tool schema means the route rejects the shape
+ * the real session sends. The tool-less model probe keeps `400 -> unknown` — a
+ * 400 there is unrelated to the tool shape and must not block the whole model.
  */
-async function verdictOf(res: Response): Promise<ProbeVerdict> {
+async function verdictOf(res: Response, toolBearing = false): Promise<ProbeVerdict> {
   if (res.ok) return "ok";
+  if (res.status === 400) return toolBearing ? "blocked" : "unknown";
   if (res.status !== 404) return "unknown";
   const body: unknown = await res.json().catch(() => null);
   return BLOCKED_RE.test(errorMessage(body)) ? "blocked" : "unknown";
@@ -146,23 +152,55 @@ export async function probeModel(token: string, catalogId: string, fetchImpl: ty
 }
 
 /**
+ * The tool definition omp sends on a real session: one minimal function tool
+ * with `strict: true` and an `anyOf`-null property. Some providers (CoreWeave's
+ * DeepSeek upstream) reject this shape with a 400 while accepting a tool-less
+ * completion, so the route probe must carry it to see the real verdict.
+ */
+const ROUTE_PROBE_TOOLS = [
+  {
+    type: "function",
+    function: {
+      name: "omp_probe",
+      description: "Probe the route's strict tool-schema support.",
+      parameters: {
+        type: "object",
+        properties: {
+          value: { anyOf: [{ type: "string" }, { type: "null" }] },
+        },
+        required: ["value"],
+        additionalProperties: false,
+      },
+      strict: true,
+    },
+  },
+] as const;
+
+/**
  * One-token completion bound to a single provider route (`provider.only`), the
- * same request skeleton as `probeModel` plus the route pin. The endpoints API
- * and OpenRouter's routing table disagree — an endpoint can list `status: 0`
- * with 100% uptime and still 404 — so a real request is the only reliable
- * signal for whether a route is routable. Only the narrow no-allowed-providers
- * 404 blocks a route; a non-404 status, a 404 with any other body and a
- * transport throw are all "unknown" and count as usable, exactly as
- * `probeModel` does. Never throws.
+ * same request skeleton as `probeModel` plus the route pin and omp's real tool
+ * definition. The endpoints API and OpenRouter's routing table disagree — an
+ * endpoint can list `status: 0` with 100% uptime and still 404 — so a real
+ * request is the only reliable signal for whether a route is routable. The
+ * narrow no-allowed-providers 404 blocks a route, and so does a 400: the route
+ * rejected the strict tool shape the real session sends. Every other status
+ * (a 5xx, a 429), a 404 with any other body and a transport throw are
+ * "unknown" and count as usable, exactly as `probeModel` does. Never throws.
  */
 export async function probeRoute(token: string, catalogId: string, providerSlug: string, fetchImpl: typeof fetch = fetch): Promise<ProbeVerdict> {
   try {
     const res = await completionRequest(
       token,
-      { model: catalogId, messages: [{ role: "user", content: "ok" }], max_tokens: 1, provider: { only: [providerSlug] } },
+      {
+        model: catalogId,
+        messages: [{ role: "user", content: "ok" }],
+        max_tokens: 1,
+        tools: ROUTE_PROBE_TOOLS,
+        provider: { only: [providerSlug] },
+      },
       fetchImpl,
     );
-    return await verdictOf(res);
+    return await verdictOf(res, true);
   } catch {
     return "unknown";
   }

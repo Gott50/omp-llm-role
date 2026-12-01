@@ -207,16 +207,25 @@ run, so it follows the ranking when the chosen model changes.
 score-max route unconditionally: the updater walks the role's route order
 (`rankedRoutes(chosenModel, def)` — the `vfm` order the chain also uses; see
 scoring.md, *Route ordering*) and probes each candidate with `probeRoute`: a
-one-token completion carrying `provider: { only: [slug] }`, the same request
-skeleton and the same narrow no-allowed-providers pattern as `probeModel`. The
-verdict vocabulary is `probeModel`'s:
+one-token completion carrying `provider: { only: [slug] }` and the same
+tool-definition shape the real session sends (a minimal function tool whose
+`parameters` carry `strict: true` and an `anyOf`-null property, spec #159). The
+verdict vocabulary is `probeModel`'s, with one extra arm:
 
-- `blocked` — the narrow no-allowed-providers 404 — skips the route and the walk
-  continues to the next candidate;
+- `blocked` — the narrow no-allowed-providers 404 **or a `400` from the
+  tool-bearing probe** — skips the route and the walk continues to the next
+  candidate. A `400` is the provider rejecting the real request shape (the
+  strict-mode tool schema), so it is a route failure, not a transient error;
 - `ok` and **`unknown` are both usable**. A non-404 status (a 429, a 5xx), a 404
   whose body does not carry the pattern, and a transport throw (a timeout, a
   connection reset) are all `unknown`: a transient blip must never silently unpin
   a role, and a rate limit is omp's runtime-fallback domain, not this plugin's.
+
+The `400 -> blocked` arm is scoped to the tool-bearing route probe: `probeModel`
+keeps its tool-less body and a `400` there stays `unknown` (a tool-less model
+probe's `400` says nothing about the tool shape, so it must not block the whole
+model). The shared `verdictOf` carries a `toolBearing` flag so the two probes
+cannot drift on the `200`/`404`/`500`/`429`/transport arms.
 
 Verdicts are cached per run by `catalogId@slug`, so a route shared by several
 roles is probed once, and the walk is capped per role at **`ROUTE_PROBE_BUDGET =
@@ -256,8 +265,16 @@ drawn from the role's whole per-path candidate list, **not** from the probe
 window, so it can reach a path ranked below the `1 + fallbackChainDepth` window
 the walk probes. Two classes of candidate are excluded, with the same predicates
 the probe walk uses: **key-blocked** models (the account's key cannot use them)
-and models whose probe verdict is `blocked`. An **unprobed** candidate stays —
-the chain's deeper entries are never probe-verified. `after` is the per-path
+and models whose route verdict is `blocked`. The chain's route entries are
+route-verified too (spec #159): each OpenRouter entry's route is the
+`catalogId@slug` the walk probes, and the chain builder reuses the same verdict
+cache — so a route shared by the auto-pin and a chain entry is probed once, and
+`ROUTE_PROBE_BUDGET` caps the run's new probes. A blocked entry is dropped from
+the chain; a chain with no usable entries is not written. The chain and the
+auto-pin therefore cannot disagree about a route. When the shared budget is
+exhausted with chain candidates still unprobed, the run keeps those entries
+unverified and notes it (`route-verification budget exhausted`), so the
+degradation is visible rather than silent. `after` is the per-path
 list **below the chosen path** — the value leader on a fresh pick in `value`
 mode, the bar-clearing pick on a fresh pick in `cheapest` mode, the kept current
 candidate on a kept role (`kept-eligible` / `kept-margin`) — so candidates
@@ -270,8 +287,10 @@ budget, the chain key, the thinking levels, the dedup and the
 prune-on-pin-change are all unchanged.
 
 The chain values are the fallback paths' own selectors (their `@<slug>` is the
-path, not an auto-pin). The primary pin is the only probed route — chain entries
-are not probed (one unroutable entry is survivable, omp fails over). The gates
+path, not an auto-pin). Chain entries are route-verified too (spec #159): the
+chain builder consults the same `probeRoute` verdicts as the auto-pin, so a
+route the provider rejects is dropped from the chain and a chain with no usable
+entries is not written. The gates
 are the engine's `rankedRoutes` set: non-degraded (`status === 0`), the endpoint
 capability filters (`tools` / `minContextTokens` / `minOutputTokens`), a usable
 billed price, and the `maxPriceUsdPerM` cap (thinking-adjusted). The soft
@@ -555,8 +574,9 @@ settings entry the global behavior is unchanged.
   `; endpoint-blocked: …` on the decision line; `pinBlocked[]` records the ranking ids
   the role's provider pin dropped (no route matching the pin), rendered
   `; pin-blocked: …`. `routeBlockedSlugs[]` records the provider slugs the auto-pin's
-  route probe rejected on the chosen model, in walk order and deduped by slug
-  (two routes of one model can share a slug), rendered `; route-blocked: …`;
+  route probe rejected on the chosen model — a no-allowed-providers 404 or a
+  `400` from the tool-bearing probe — in walk order and deduped by slug (two
+  routes of one model can share a slug), rendered `; route-blocked: …`;
   `pinDropped` is `true` when the auto-pin applies and the model has gate-passing
   routes but no candidate survived the probe (or the `ROUTE_PROBE_BUDGET` ran
   out), rendered `; pin dropped (no routable route)` — the selector is bare in

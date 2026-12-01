@@ -1,4 +1,4 @@
-# Current state (2026-11-29)
+# Current state (2026-12-01)
 
 Dated snapshot of the ranking and the landed work as of the date in the heading —
 matched/priced/eligible counts, per-role leaders, the open defects, and the
@@ -22,6 +22,15 @@ range), so the **ranking table** moved for the `medium`-pinned roles and the
 provider-priority numbers are the 2026-11-27 measurement (spec #116) and the
 provider-pin numbers the 2026-10-11 measurement (spec #71; see the top bullet).
 Neither is re-derived on read.
+
+- Route verification (2026-12-01, issue #159): the provider-route probe now
+  sends the real session tool shape (`strict: true` + an `anyOf`-null property)
+  and treats a `400` from that tool-bearing probe as `blocked` (the tool-less
+  `probeModel` keeps `400` → `unknown`). The auto-pin walk skips a route the
+  provider rejects, and the fallback chain is built only from routes the route
+  probe accepts — reusing the same `catalogId@slug` verdict cache and
+  `ROUTE_PROBE_BUDGET`; a blocked chain entry is dropped and a chain with no
+  usable entries is not written. No ranking change.
 
 - Release 2.0.0 (2026-11-29, issues #150–#156): the per-path ranking is the
   real ranking — one row per (model, provider/route) pair, each with its own

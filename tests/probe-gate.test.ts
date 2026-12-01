@@ -25,6 +25,10 @@ test("probeModel: 200 completion -> ok", async () => {
   assert.equal(await probeModel("tok", "org/m", fetchResponding(200, { id: "x" })), "ok");
 });
 
+test("probeModel: 400 -> unknown (usable; tool-less probe must not block the model)", async () => {
+  assert.equal(await probeModel("tok", "org/m", fetchResponding(400, { error: { message: "Invalid request" } })), "unknown");
+});
+
 test("probeModel: 404 no-allowed-providers -> blocked", async () => {
   assert.equal(await probeModel("tok", "org/m", fetchResponding(404, ALLOWED_404)), "blocked");
 });
