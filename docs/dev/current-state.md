@@ -23,6 +23,16 @@ provider-priority numbers are the 2026-11-27 measurement (spec #116) and the
 provider-pin numbers the 2026-10-11 measurement (spec #71; see the top bullet).
 Neither is re-derived on read.
 
+- Chain-probe regression (2026-12-01, issue #159): 3.0.1's chain verification
+  probed every route candidate after the chosen one, so a cold run spent ~120
+  sequential live probes across the ten roles and exceeded omp's 30s
+  `session_start` handler budget — the session wrote nothing. 3.0.2 probes
+  lazily: it stops at the first `fallbackChainDepth` usable entries, so the
+  verification is bounded. E2E on the published artifact (throwaway HOME): cold
+  HOME 17.25s, warm 2.95s, `config.yml` written, and no `@coreweave/fp8` in the
+  written config (the live route probes return `coreweave/fp8` = `blocked`,
+  `ionstream` = `ok`).
+
 - Route verification (2026-12-01, issue #159): the provider-route probe now
   sends the real session tool shape (`strict: true` + an `anyOf`-null property)
   and treats a `400` from that tool-bearing probe as `blocked` (the tool-less
