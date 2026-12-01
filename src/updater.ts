@@ -743,22 +743,39 @@ export async function runUpdater(trigger: Trigger, deps: Deps, opts?: { force?: 
         // chain's fallback paths are the candidates after the chosen one; probe
         // each OpenRouter route, reusing the auto-pin's `catalogId@slug` verdict
         // cache and the same `ROUTE_PROBE_BUDGET` (cached verdicts are free).
+        //
+        // Probe lazily: the chain only needs `fallbackChainDepth` usable
+        // entries, so stop at the first `fallbackChainDepth` candidates the
+        // keep predicate accepts. A candidate beyond the depth is never
+        // written, so probing it is wasted work — and the session-start
+        // handler has a 30s budget, so probing every remaining candidate (up
+        // to the shared budget per role) can time the whole refresh out.
+        const keep = (c: Candidate) =>
+          !keyBlocked(c) &&
+          probeVerdicts.get(verdictKey(c)) !== "blocked" &&
+          ((c.ranked.provider ?? "openrouter") !== "openrouter" || c.routeSlug === null || routeVerdicts.get(`${c.catalogId}@${c.routeSlug}`) !== "blocked");
         const chosenIdx = candidates.indexOf(chosen);
         let chainProbeBudgetExhausted = false;
+        let keptCount = 0;
         for (const c of candidates.slice(chosenIdx + 1)) {
-          if ((c.ranked.provider ?? "openrouter") !== "openrouter" || c.routeSlug === null) continue;
-          const key = `${c.catalogId}@${c.routeSlug}`;
-          if (routeVerdicts.has(key)) continue;
-          if (routeProbesSpent >= ROUTE_PROBE_BUDGET) {
-            // The budget is shared with the auto-pin walk. A candidate left
-            // unprobed keeps its `undefined` verdict, which the keep predicate
-            // treats as usable — so the chain is written with an unverified
-            // entry. Say so rather than silently claiming verification.
-            chainProbeBudgetExhausted = true;
-            break;
+          if (keptCount >= settings.fallbackChainDepth) break;
+          if ((c.ranked.provider ?? "openrouter") === "openrouter" && c.routeSlug !== null) {
+            const key = `${c.catalogId}@${c.routeSlug}`;
+            if (!routeVerdicts.has(key)) {
+              if (routeProbesSpent >= ROUTE_PROBE_BUDGET) {
+                // The budget is shared with the auto-pin walk. A candidate left
+                // unprobed keeps its `undefined` verdict, which the keep
+                // predicate treats as usable — so the chain is written with an
+                // unverified entry. Say so rather than silently claiming
+                // verification.
+                chainProbeBudgetExhausted = true;
+                break;
+              }
+              routeVerdicts.set(key, await routeProbe(token, c.catalogId, c.routeSlug));
+              routeProbesSpent++;
+            }
           }
-          routeVerdicts.set(key, await routeProbe(token, c.catalogId, c.routeSlug));
-          routeProbesSpent++;
+          if (keep(c)) keptCount++;
         }
         if (chainProbeBudgetExhausted) {
           notes.push(`@${role}: route-verification budget exhausted (${ROUTE_PROBE_BUDGET}); unverified chain entries kept`);
@@ -769,10 +786,7 @@ export async function runUpdater(trigger: Trigger, deps: Deps, opts?: { force?: 
           candidates,
           selector: parts,
           def,
-          keep: (c) =>
-            !keyBlocked(c) &&
-            probeVerdicts.get(verdictKey(c)) !== "blocked" &&
-            ((c.ranked.provider ?? "openrouter") !== "openrouter" || c.routeSlug === null || routeVerdicts.get(`${c.catalogId}@${c.routeSlug}`) !== "blocked"),
+          keep,
         }).plan;
       }
     }
