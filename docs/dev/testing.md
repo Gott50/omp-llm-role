@@ -84,6 +84,16 @@ passing.
    roles; all-blocked → role untouched with a note. The chain follows the
    per-path rank order; a kept role's chain is filled from the paths below the
    kept path; the walk still stops at `1 + fallbackChainDepth` clean candidates.
+   Spec #159 (chain route verification): the fallback chain's OpenRouter entries
+   are route-verified with the same `probeRoute` verdicts (seam 36), cached per
+   `catalogId@slug` across roles and the auto-pin; a `blocked` entry is dropped;
+   a chain with no usable entries is not written. Probing is LAZY — the loop
+   stops once `fallbackChainDepth` usable entries are kept, it does not probe
+   every remaining candidate (3.0.1 regressed this; fixed in 3.0.2). Budget
+   exhaustion (shared `ROUTE_PROBE_BUDGET` = 12) leaves later candidates
+   unverified and the run notes it (`route-verification budget exhausted`). The
+   primary is never probed for a manual `providerPin` or a model with no route
+   data, but the chain entries still are (`mutedPrimaryRun` helper).
 9. **Keyed catalog** (`keyed-catalog.test.ts`) — key-blocked candidates pruned
    from the walk; only candidates in neither catalog are probed; key-blocked
    never in a chain; no-filter/unavailable degrade to the probe walk.
