@@ -513,7 +513,7 @@ passing.
     kept role's existing chain is not rewritten) is covered in the
     chain-pruning seam (6).
 
-41. **Refresh progress** (`refresh-progress.test.ts`, `engine-progress.test.ts`,
+41. **Refresh progress** (`updater-progress.test.ts`, `engine-progress.test.ts`,
     `progress.test.ts`, spec #160) — the updater's event sequence through a
     `Deps.progress` collector on the fake-deps harness: a full run emits
     `rankings` → `key` → `provider-catalog` (one event per provider,
