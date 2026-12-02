@@ -744,21 +744,39 @@ export async function runUpdater(trigger: Trigger, deps: Deps, opts?: { force?: 
         // each OpenRouter route, reusing the auto-pin's `catalogId@slug` verdict
         // cache and the same `ROUTE_PROBE_BUDGET` (cached verdicts are free).
         //
-        // Probe lazily: the chain only needs `fallbackChainDepth` usable
-        // entries, so stop at the first `fallbackChainDepth` candidates the
-        // keep predicate accepts. A candidate beyond the depth is never
-        // written, so probing it is wasted work — and the session-start
-        // handler has a 30s budget, so probing every remaining candidate (up
-        // to the shared budget per role) can time the whole refresh out.
+        // Probe lazily: the chain only needs `fallbackChainDepth` entries that
+        // can actually be written, so stop at the first `fallbackChainDepth`
+        // candidates that pass the keep predicate AND the quality floor. A
+        // candidate beyond that is never written, so probing it is wasted work
+        // — and the session-start handler has a 30s budget, so probing every
+        // remaining candidate (up to the shared budget per role) can time the
+        // whole refresh out. The floor must be part of the stop condition: the
+        // chain builder drops a below-floor candidate, so counting it would let
+        // the window end before the chain's real entries and write them
+        // unverified.
         const keep = (c: Candidate) =>
           !keyBlocked(c) &&
           probeVerdicts.get(verdictKey(c)) !== "blocked" &&
           ((c.ranked.provider ?? "openrouter") !== "openrouter" || c.routeSlug === null || routeVerdicts.get(`${c.catalogId}@${c.routeSlug}`) !== "blocked");
+        // The chain builder inserts a chosen candidate that is not in the pool
+        // at its value-rank position (`chainPlanFor`), so the probe window must
+        // start where the chain's `after` set does.
         const chosenIdx = candidates.indexOf(chosen);
+        const afterStart =
+          chosenIdx >= 0
+            ? chosenIdx + 1
+            : (() => {
+                const i = candidates.findIndex((c) => c.ranked.value < chosen.ranked.value);
+                return i === -1 ? candidates.length : i;
+              })();
+        const floor = chosen.ranked.q * settings.fallbackQualityFloor;
         let chainProbeBudgetExhausted = false;
         let keptCount = 0;
-        for (const c of candidates.slice(chosenIdx + 1)) {
+        for (const c of candidates.slice(afterStart)) {
           if (keptCount >= settings.fallbackChainDepth) break;
+          // A below-floor or non-route-blocked candidate can never be chained:
+          // skip it without spending a route probe.
+          if (c.ranked.q < floor || keyBlocked(c) || probeVerdicts.get(verdictKey(c)) === "blocked") continue;
           if ((c.ranked.provider ?? "openrouter") === "openrouter" && c.routeSlug !== null) {
             const key = `${c.catalogId}@${c.routeSlug}`;
             if (!routeVerdicts.has(key)) {

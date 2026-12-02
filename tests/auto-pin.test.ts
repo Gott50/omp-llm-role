@@ -624,6 +624,36 @@ test("the chain probe stops at fallbackChainDepth usable entries", async () => {
   assert.deepEqual(doc.retry.fallbackChains["openrouter/org/model-a@a1"], ["openrouter/org/model-a@a2:off", "openrouter/org/model-a@a3:off"]);
 });
 
+test("the chain probe window skips below-floor candidates and verifies the entries it writes", async () => {
+  // model-a is the chosen path. model-b is below the 0.9 quality floor but
+  // ranks ahead of model-c/model-d on price. The chain builder drops model-b,
+  // so the probe window must not count it: otherwise it stops after model-b +
+  // model-c and writes model-d's blocked route unverified.
+  const models = [
+    routed("model-a", 90, 1, 100, ["a1"]),
+    routed("model-b", 78, 1, 100, ["b1"]),
+    routed("model-c", 80, 6, 100, ["c1"]),
+    routed("model-d", 80, 7, 100, ["d1"]),
+  ];
+  const dir = setupAgentDir("other: 1\n");
+  const probed: string[] = [];
+  const deps = fakeDeps(models, onlyDefault({ roles: { default: { preferOwnProvider: true } } }), {
+    probeRoute: async (_token, catalogId, slug) => {
+      probed.push(`${catalogId}@${slug}`);
+      return slug === "d1" ? "blocked" : "ok";
+    },
+  });
+  const result = await runInTempDir(dir, () => runUpdater("manual", deps, { force: true }));
+  assert.equal(result.aborted, undefined);
+  const doc = readConfig(dir);
+  assert.equal(doc.modelRoles.default, "openrouter/org/model-a@a1:off");
+  // model-b is below the floor and never probed; model-d's route is probed and
+  // blocked, so it is dropped instead of written unverified.
+  assert.ok(!probed.includes("org/model-b@b1"), probed.join(", "));
+  assert.ok(probed.includes("org/model-d@d1"), probed.join(", "));
+  assert.deepEqual(doc.retry.fallbackChains["openrouter/org/model-a@a1"], ["openrouter/org/model-c@c1:off"]);
+});
+
 test("the route probe is not spent on the primary with the capability off", async () => {
   const dir = setupAgentDir("other: 1\n");
   const counter = { n: 0 };
@@ -677,9 +707,11 @@ test("the probe is never consulted when the chosen model has no route data", asy
   assert.equal(r.aborted, undefined);
   // The chosen model has no route, so the primary route is never probed.
   assert.ok(!r.probed.includes("org/model-a@degraded"), r.probed.join(", "));
-  // The chain is still route-verified (spec #159): the fallback routes are probed.
+  // The chain is still route-verified (spec #159): the floor-passing fallback
+  // route is probed. model-c is below the quality floor, so it can never be
+  // chained and its route is not probed.
   assert.ok(r.probed.includes("org/model-b@b1"), r.probed.join(", "));
-  assert.ok(r.probed.includes("org/model-c@c1"), r.probed.join(", "));
+  assert.ok(!r.probed.includes("org/model-c@c1"), r.probed.join(", "));
   assert.equal(r.muted, r.control);
 });
 

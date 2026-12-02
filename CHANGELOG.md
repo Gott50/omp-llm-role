@@ -8,6 +8,16 @@ Entry and version-bump policy: [`docs/dev/releasing.md`](docs/dev/releasing.md).
 
 ## [Unreleased]
 
+### Fixed
+
+- **Chain route verification's lazy window matches the chain builder** — the
+  probe loop now stops at the first `fallbackChainDepth` candidates that pass
+  both the keep predicate and `fallbackQualityFloor`, and starts where the
+  chain's `after` set starts (including a chosen incumbent not in the pool).
+  Previously a below-floor candidate counted toward the stop, so the window
+  could end before the chain's real entries and write their routes unverified;
+  below-floor candidates are also no longer probed at all.
+
 ## [3.0.2] - 2026-12-01
 
 ### Fixed

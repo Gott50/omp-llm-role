@@ -269,8 +269,12 @@ and models whose route verdict is `blocked`. The chain's route entries are
 route-verified too (spec #159): each OpenRouter entry's route is the
 `catalogId@slug` the walk probes, and the chain builder reuses the same verdict
 cache — so a route shared by the auto-pin and a chain entry is probed once, and
-`ROUTE_PROBE_BUDGET` caps the run's new probes. A blocked entry is dropped from
-the chain; a chain with no usable entries is not written. The chain and the
+`ROUTE_PROBE_BUDGET` caps the run's new probes. The probe window is lazy and
+mirrors the chain builder: it starts where the chain's `after` set starts and
+stops at the first `fallbackChainDepth` candidates that pass both the keep
+predicate and `fallbackQualityFloor`; a below-floor candidate can never be
+chained, so it is neither probed nor counted toward the stop. A blocked entry is
+dropped from the chain; a chain with no usable entries is not written. The chain and the
 auto-pin therefore cannot disagree about a route. When the shared budget is
 exhausted with chain candidates still unprobed, the run keeps those entries
 unverified and notes it (`route-verification budget exhausted`), so the
