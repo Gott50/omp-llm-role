@@ -8,6 +8,8 @@ Entry and version-bump policy: [`docs/dev/releasing.md`](docs/dev/releasing.md).
 
 ## [Unreleased]
 
+## [3.1.0] - 2026-12-02
+
 ### Added
 
 - **Live refresh progress widget** — a refresh run (the day-gated session start
@@ -1147,7 +1149,8 @@ install routes verified end-to-end).
   showed it disabled again until the server restarted. Every request now
   re-reads the lock file (`getState()`), so a reload reflects the Export.
 
-[Unreleased]: https://github.com/Gott50/omp-llm-role/compare/v3.0.4...HEAD
+[Unreleased]: https://github.com/Gott50/omp-llm-role/compare/v3.1.0...HEAD
+[3.1.0]: https://github.com/Gott50/omp-llm-role/releases/tag/v3.1.0
 [3.0.4]: https://github.com/Gott50/omp-llm-role/releases/tag/v3.0.4
 [3.0.3]: https://github.com/Gott50/omp-llm-role/releases/tag/v3.0.3
 [3.0.2]: https://github.com/Gott50/omp-llm-role/releases/tag/v3.0.2
