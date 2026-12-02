@@ -25,6 +25,7 @@ import { discoverAgentPins } from "./agent-pins.ts";
 import { registerProject } from "./project-registry.ts";
 import { agentDir, acquireLock, appendHistory, loadState, releaseLock, saveState } from "./state.ts";
 import { agentDisablePatch, buildChains, chainPlanFor, cheapestOrder, decide, incumbentCandidate, keptParts, ladderInputs, matchesCurrentPath, pathSelector, PROBE_BUDGET, selectorFor, type Candidate, type ChainPlan, type Decision, type DecisionReason } from "./selection.ts";
+import type { RefreshProgress } from "./progress.ts";
 
 // The decision core lives in `src/selection.ts` (spec #109) so the explorer's
 // preview and the run share one implementation; re-exported here so every
@@ -114,6 +115,12 @@ export type Deps = {
    * temp dir so parallel test files never share the cache file.
    */
   providerCatalogCachePath?: string;
+  /**
+   * Best-effort progress channel (spec #160): phase boundaries and per-role
+   * sub-steps. The updater never awaits it and swallows a throw, so a broken
+   * renderer can never abort the refresh.
+   */
+  progress?(event: RefreshProgress): void;
 };
 
 const CONFLICT_RETRIES = 3;
@@ -217,13 +224,19 @@ export function resolveProjectDir(): string | null {
  * `models.yml` entry has no `discovery` block is noted with the exact snippet
  * to add (the plugin never writes `models.yml`).
  */
-async function providerMergedCatalog(providers: readonly string[], today: string, deps: Deps, notes: string[]): Promise<CatalogEntry[]> {
+async function providerMergedCatalog(
+  providers: readonly string[],
+  today: string,
+  deps: Deps,
+  notes: string[],
+  onProvider?: (provider: string, done: number, total: number) => void,
+): Promise<CatalogEntry[]> {
   const catalog = await deps.getCatalog();
   if (providers.length === 0) return catalog;
   const cachePath = deps.providerCatalogCachePath ?? providerCatalogCachePath();
   const cached = readProviderCatalogCache(today, cachePath) ?? {};
   let fetched = false;
-  for (const provider of providers) {
+  for (const [index, provider] of providers.entries()) {
     if (!(provider in cached)) {
       const refresh = await (deps.refreshProviderCatalog ?? refreshProviderCatalog)(provider);
       const rows = await (deps.getProviderCatalog ?? getProviderCatalog)(provider);
@@ -240,6 +253,7 @@ async function providerMergedCatalog(providers: readonly string[], today: string
     if (providerDiscovery(provider) === "static") {
       notes.push(`@${provider}: catalog is static — add discovery: { type: openai-models-list } to its models.yml entry`);
     }
+    onProvider?.(provider, index + 1, providers.length);
   }
   if (fetched) {
     try {
@@ -282,7 +296,16 @@ function chainLevelsCurrent(existing: readonly string[], def: RoleDef, models: r
 
 export async function runUpdater(trigger: Trigger, deps: Deps, opts?: { force?: boolean; dryRun?: boolean; switchMargin?: number }): Promise<RunResult> {
   const notifyAll = trigger !== "session-start" || opts?.dryRun === true;
+  // Best-effort: a throwing renderer must never abort the refresh.
+  const emit = (event: RefreshProgress): void => {
+    try {
+      deps.progress?.(event);
+    } catch {
+      // swallowed by design
+    }
+  };
   const abort = (lines: string[]): RunResult => {
+    emit({ phase: "aborted", detail: lines[0] });
     deps.notify(lines);
     return { decisions: [], wrote: false, aborted: lines[0] };
   };
@@ -334,9 +357,15 @@ export async function runUpdater(trigger: Trigger, deps: Deps, opts?: { force?: 
       return { decisions: [], wrote: res.status === "written", patch };
     }
 
+    emit({ phase: "rankings" });
     let rank: RankData;
     try {
-      rank = (await deps.getRankData?.()) ?? (await loadRankData({ roles: settings.roles }));
+      rank =
+        (await deps.getRankData?.()) ??
+        (await loadRankData({
+          roles: settings.roles,
+          onProgress: (step) => emit({ phase: "rankings", detail: step.label, done: step.done, total: step.total }),
+        }));
     } catch (err) {
       return abort([`omp-llm-role: ranking data unavailable, no write: ${err instanceof Error ? err.message : err}`]);
     }
@@ -344,6 +373,7 @@ export async function runUpdater(trigger: Trigger, deps: Deps, opts?: { force?: 
     // A key-fetch failure (a missing/expired token, an OpenRouter outage) is an
     // enumerated environment abort, not a defect: notify-only, `defect` unset.
     // The message text is unchanged from the catch-all it used to reach.
+    emit({ phase: "key" });
     let token: string;
     let keyMeta: KeyMeta;
     try {
@@ -372,11 +402,14 @@ export async function runUpdater(trigger: Trigger, deps: Deps, opts?: { force?: 
     // replace the session catalog's rows for that provider. Best-effort — a
     // failed refresh or read degrades to the session catalog with a note.
     const refreshProviders = (deps.providerIds?.() ?? providerIds()).filter((p) => p !== "openrouter");
-    const mergedCatalog = await providerMergedCatalog(refreshProviders, today, deps, notes);
+    const mergedCatalog = await providerMergedCatalog(refreshProviders, today, deps, notes, (provider, done, total) =>
+      emit({ phase: "provider-catalog", detail: provider, done, total }),
+    );
     const eligible = filterCatalog(mergedCatalog, tier);
     // Keyed-catalog availability: fetched once per run and shared
     // across roles. Never throws — an unavailable allowlist degrades to the
     // probe walk with no abort path.
+    emit({ phase: "availability" });
     const availability = await (deps.getKeyAvailability?.(token) ?? fetchKeyAvailability(token));
     const rowById = new Map(eligible.map((c) => [c.id, c]));
     enrichCatalogData(rank.models, mergedCatalog);
@@ -426,6 +459,7 @@ export async function runUpdater(trigger: Trigger, deps: Deps, opts?: { force?: 
     // before ranking makes the soft basis, the auto-pin and the fallback chains
     // whitelist-aware through the single `m.routes` seam. A null result (no
     // whitelist set / harvest failed) leaves the pools untouched.
+    emit({ phase: "whitelist" });
     const canaryModelId = eligible[0]?.id;
     const allowed =
       canaryModelId === undefined
@@ -449,9 +483,17 @@ export async function runUpdater(trigger: Trigger, deps: Deps, opts?: { force?: 
     /** Route verdicts, cached by `catalogId@slug` across roles: a route shared by
      * several roles is probed once per run. */
     const routeVerdicts = new Map<string, ProbeVerdict>();
+    const roleTotal = Object.keys(settings.roles).filter((r) => !lockedRoles.has(r)).length;
+    emit({ phase: "roles", done: 0, total: roleTotal });
+    let rolesDone = 0;
+    const finishRole = (role: string): void => {
+      rolesDone++;
+      emit({ phase: "roles", role, done: rolesDone, total: roleTotal });
+    };
     for (const [role, def] of Object.entries(settings.roles)) {
       // Locked: no ranking, no probe, no decision, no selector/chain write.
       if (lockedRoles.has(role)) continue;
+      emit({ phase: "roles", role, detail: "probing candidates" });
       // Per-path candidates (issue #153): one per (model, serving path), in the
       // real per-path ranking's order. Each row carries its own q/value.
       const candidates: Candidate[] = [];
@@ -482,6 +524,7 @@ export async function runUpdater(trigger: Trigger, deps: Deps, opts?: { force?: 
           notes.push(`@${role}: providerPin "${def.providerPin}" matches no route — role untouched`);
           pinUnmatched.push(role);
         }
+        finishRole(role);
         continue; // nothing eligible — role untouched
       }
 
@@ -557,6 +600,7 @@ export async function runUpdater(trigger: Trigger, deps: Deps, opts?: { force?: 
       if (pool.length === 0) {
         const keyed = availability.active ? `key-blocked: ${keyBlockedCount}, ` : "";
         notes.push(`@${role}: no probe-clean candidate among ${probed.length} probed (${keyed}blocked: ${blockedForRole.join(", ")}) — role untouched`);
+        finishRole(role);
         continue;
       }
       const best = pool[0];
@@ -573,6 +617,7 @@ export async function runUpdater(trigger: Trigger, deps: Deps, opts?: { force?: 
       if (mode === "cheapest") {
         if (usable.length === 0) {
           notes.push(`@${role}: no usable candidate (key-blocked: ${keyBlockedCount}) — role untouched`);
+          finishRole(role);
           continue;
         }
         ordered = cheapestOrder(usable, def.qualityFloor ?? settings.qualityFloor);
@@ -624,6 +669,7 @@ export async function runUpdater(trigger: Trigger, deps: Deps, opts?: { force?: 
       const inputs = ladderInputs({ mode, settings: hysteresis, pool, currentEntry, ordered, pick });
       if (inputs === null) {
         notes.push(`@${role}: no probe-clean candidate at or above the bar (key-blocked: ${keyBlockedCount}) — role untouched`);
+        finishRole(role);
         continue;
       }
       // The six-arm decision ladder, shared by both modes (see `decide`).
@@ -660,6 +706,7 @@ export async function runUpdater(trigger: Trigger, deps: Deps, opts?: { force?: 
       // incumbent boundary spec #159 originally left open). One cached probe
       // per kept role per run; a 500/429/transport stays "unknown" (usable), so
       // only a real rejection unpins.
+      emit({ phase: "roles", role, detail: "pinning route" });
       let kept = (reason === "kept-eligible" || reason === "kept-margin") && currentSelector !== null && currentId !== null && matchesCurrentPath(chosen, currentSelector, currentId);
       const routeBlockedSlugs: string[] = [];
       let routeProbesSpent = 0;
@@ -755,6 +802,7 @@ export async function runUpdater(trigger: Trigger, deps: Deps, opts?: { force?: 
       // catalog but not for this key). An unprobed candidate stays: the chain's
       // deeper entries are no longer required to be probe-verified.
       if (settings.writeFallbackChains) {
+        emit({ phase: "roles", role, detail: "building chain" });
         // Verify the chain entries' routes before the chain is built (spec
         // #159): a chain must never name a route the provider rejects. The
         // chain's fallback paths are the candidates after the chosen one; probe
@@ -824,6 +872,7 @@ export async function runUpdater(trigger: Trigger, deps: Deps, opts?: { force?: 
           keep,
         }).plan;
       }
+      finishRole(role);
     }
 
     const roleSelectors: Record<string, string> = {};
@@ -840,6 +889,7 @@ export async function runUpdater(trigger: Trigger, deps: Deps, opts?: { force?: 
       if (sel === undefined) continue;
       keepKeys.push(splitThinkingSuffix(sel).base);
     }
+    emit({ phase: "chains" });
     const plans = settings.writeFallbackChains ? decisions.map((d) => ({ role: d.role, plan: chainPlanByRole[d.role] })) : [];
     const { chainUpserts, chainPrunes } = buildChains({ plans, settings, rowById, keepKeys, writtenKeys: state.pluginWrittenChainKeys, tier });
     // Preserve, never revert (issue #137): a role whose primary selector is
@@ -885,6 +935,7 @@ export async function runUpdater(trigger: Trigger, deps: Deps, opts?: { force?: 
     // Dry runs stop here: decisions are reported, but nothing is written, no
     // day gate is stamped, and no history row is appended.
     if (!opts?.dryRun) {
+      emit({ phase: "write" });
       const res = writePatch(configPath, dir, patch); // throws ConfigEditError -> abort, no write
       if (res.status === "locked") return abort([LOCK_ABORT]);
       if (res.status === "conflict") return abort([CONFLICT_ABORT]);
@@ -943,9 +994,11 @@ export async function runUpdater(trigger: Trigger, deps: Deps, opts?: { force?: 
       }
       if (lines.length > 0 || notes.length > 0) deps.notify([...notes, ...lines]);
     }
+    emit({ phase: "done", detail: wrote ? `wrote ${configPath}` : "no changes" });
     return { decisions, wrote, defaultSelector, patch };
   } catch (err) {
     const message = err instanceof ConfigEditError ? `config edit refused: ${err.message}` : err instanceof Error ? err.message : String(err);
+    emit({ phase: "aborted", detail: message });
     deps.notify([`omp-llm-role: aborted, no write: ${message}`]);
     // An exception escaping the run is a defect (a bug), unlike the enumerated
     // environment aborts above: mark it so the extension can report it.
