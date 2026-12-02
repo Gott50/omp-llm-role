@@ -74,8 +74,9 @@ passing.
 7. **Chain suffixes** (`chain-suffix.test.ts`) — chain values carry the target's
    own effective level, the key stays bare; an entry without thinking support
    runs `off`; two roles on one model share a level-free chain.
-8. **Probe gate** (`probe-gate.test.ts`) — 200 → ok; the no-allowed-providers 404
-   → blocked; any other failure → usable; a `400` from the tool-less `probeModel`
+8. **Probe gate** (`probe-gate.test.ts`) — 200 → ok; the no-allowed-providers /
+   guardrail / ZDR 404 → blocked; any other failure → usable; a `400` from the
+   tool-less `probeModel`
    → `unknown` (the `400 -> blocked` arm is scoped to the tool-bearing route
    probe, so a tool-less model probe cannot block the whole model); blocked best
    → next adopted; blocked current → replaced; a probe-`blocked` candidate never
@@ -322,7 +323,10 @@ passing.
     is reused by another; two blocked routes sharing a provider slug are recorded
     once; and the capability off, a manual pin, a locked role, a disabled role and
     a model with no gate-passing route never consult the probe (a throwing stub
-    proves it) and leave the config byte-identical. The chain-entry route
+    proves it) and leave the config byte-identical. A kept incumbent's route is
+    re-verified: a `blocked` kept route re-pins the next clean route, records the
+    slug, and rebuilds the chain under the new key (the old key's chain is not
+    preserved). The chain-entry route
     verification (spec #159): a chain entry whose route is `blocked` (the `400`
     verdict) is dropped from the written chain and the chain's next entry is the
     next usable route; a chain with no usable entries is not written; the chain
@@ -393,8 +397,9 @@ passing.
     one-token completion shape (POST, bearer, `max_tokens: 1`, `provider: { only:
     [slug] }`) plus the real tool-definition payload (a minimal function tool
     whose `parameters` carry `strict: true` and an `anyOf`-null property, spec
-    #159): 200 → `ok`; the no-allowed-providers 404 → `blocked`; a `400` from the
-    tool-bearing probe → `blocked` (the provider rejects the real request shape);
+    #159): 200 → `ok`; the no-allowed-providers / guardrail / ZDR 404 →
+    `blocked`; a `400` from the tool-bearing probe → `blocked` (the provider
+    rejects the real request shape);
     a 404 with any other body, a 5xx, a 429 and a transport throw → `unknown`
     (usable). The walk that consumes it (skip a `blocked` route, accept
     `unknown`, drop the pin when nothing is clean, the per-role budget, the

@@ -654,9 +654,28 @@ export async function runUpdater(trigger: Trigger, deps: Deps, opts?: { force?: 
       // A non-OpenRouter provider IS the route: no `@<slug>`, no auto-pin.
       const chosenProvider = chosen.ranked.provider ?? "openrouter";
       const chosenRouteSlug = chosen.routeSlug;
-      // A kept decision preserves the incumbent's current selector: no route
-      // probe, no rewrite to a different path (issue #153).
-      const kept = (reason === "kept-eligible" || reason === "kept-margin") && currentSelector !== null && currentId !== null && matchesCurrentPath(chosen, currentSelector, currentId);
+      // A kept decision preserves the incumbent's current selector — but only
+      // after re-verifying its route. A provider regression after the pin was
+      // written must not leave a 400-ing route pinned forever (the kept-
+      // incumbent boundary spec #159 originally left open). One cached probe
+      // per kept role per run; a 500/429/transport stays "unknown" (usable), so
+      // only a real rejection unpins.
+      let kept = (reason === "kept-eligible" || reason === "kept-margin") && currentSelector !== null && currentId !== null && matchesCurrentPath(chosen, currentSelector, currentId);
+      const routeBlockedSlugs: string[] = [];
+      let routeProbesSpent = 0;
+      if (kept && autoPinApplies(def) && chosenProvider === "openrouter" && chosenRouteSlug !== null) {
+        const key = `${chosen.catalogId}@${chosenRouteSlug}`;
+        let verdict = routeVerdicts.get(key);
+        if (verdict === undefined && routeProbesSpent < ROUTE_PROBE_BUDGET) {
+          verdict = await routeProbe(token, chosen.catalogId, chosenRouteSlug);
+          routeVerdicts.set(key, verdict);
+          routeProbesSpent++;
+        }
+        if (verdict === "blocked") {
+          kept = false;
+          routeBlockedSlugs.push(chosenRouteSlug);
+        }
+      }
       // The per-path primary is a specific OpenRouter route: probe it (and the
       // other gate-passing routes as fallbacks) regardless of the soft
       // `preferOwnProvider` write policy. A manual `providerPin` is a hard gate
@@ -665,9 +684,7 @@ export async function runUpdater(trigger: Trigger, deps: Deps, opts?: { force?: 
       // No gate-passing route means nothing to pin and nothing to drop: the bare
       // selector is default routing, not a dropped pin.
       const hasAutoRoutes = autoRoutes.length > 0;
-      const routeBlockedSlugs: string[] = [];
       let autoSlug: string | undefined;
-      let routeProbesSpent = 0;
       // Probe the chosen path's route first, then the other gate-passing routes.
       const orderedRoutes =
         chosenRouteSlug !== null
@@ -844,6 +861,10 @@ export async function runUpdater(trigger: Trigger, deps: Deps, opts?: { force?: 
     const providers = new Set(mergedCatalog.map((c) => c.provider));
     for (const d of decisions) {
       if (d.reason !== "kept-eligible" && d.reason !== "kept-margin") continue;
+      // A kept reason no longer implies an unchanged selector: a kept route
+      // that failed re-verification is re-pinned (or dropped), so the chain key
+      // moved. Preserve only when the selector's model+pin is unchanged.
+      if (d.from === null || splitThinkingSuffix(d.from).base !== d.chainKey) continue;
       if ((claims[d.chainKey] ?? 0) > 1) continue;
       const existing = current.chainValues[d.chainKey];
       if (existing === undefined || existing.length === 0) continue;

@@ -212,10 +212,11 @@ tool-definition shape the real session sends (a minimal function tool whose
 `parameters` carry `strict: true` and an `anyOf`-null property, spec #159). The
 verdict vocabulary is `probeModel`'s, with one extra arm:
 
-- `blocked` — the narrow no-allowed-providers 404 **or a `400` from the
-  tool-bearing probe** — skips the route and the walk continues to the next
-  candidate. A `400` is the provider rejecting the real request shape (the
-  strict-mode tool schema), so it is a route failure, not a transient error;
+- `blocked` — a no-allowed-providers, guardrail-restriction or ZDR/data-policy
+  404 **or a `400` from the tool-bearing probe** — skips the route and the walk
+  continues to the next candidate. A `400` is the provider rejecting the real
+  request shape (the strict-mode tool schema), so it is a route failure, not a
+  transient error;
 - `ok` and **`unknown` are both usable**. A non-404 status (a 429, a 5xx), a 404
   whose body does not carry the pattern, and a transport throw (a timeout, a
   connection reset) are all `unknown`: a transient blip must never silently unpin
@@ -226,6 +227,14 @@ keeps its tool-less body and a `400` there stays `unknown` (a tool-less model
 probe's `400` says nothing about the tool shape, so it must not block the whole
 model). The shared `verdictOf` carries a `toolBearing` flag so the two probes
 cannot drift on the `200`/`404`/`500`/`429`/transport arms.
+
+A **kept incumbent's route is re-verified** before the kept decision is honored:
+one cached probe per kept role per run (only when the auto-pin applies and the
+selector carries an `@<slug>`). A `blocked` route re-pins the next clean route
+(or drops the pin) and the chain is rebuilt under the new key; `unknown` keeps
+the pin, so a transient blip never churns a working selector. This closes the
+kept-incumbent boundary spec #159 originally left open: a provider regression
+after the pin was written no longer leaves a 400-ing route pinned forever.
 
 Verdicts are cached per run by `catalogId@slug`, so a route shared by several
 roles is probed once, and the walk is capped per role at **`ROUTE_PROBE_BUDGET =
@@ -418,10 +427,11 @@ lock-file-only.
 
 **Preserve, never revert (issue #137).** The explorer's merge-providers toggle
 is session-only; the headless updater has no toggle. When a role's decision is
-**kept** (`kept-eligible` / `kept-margin` — the reason, not `from === to`: `from`
-is the raw config selector, a bare `openrouter/org/kept`, while `to` is the
-normalized `openrouter/org/kept:off`) and the config already carries a non-empty
-chain under its chain key, the updater leaves that chain alone — it does not
+**kept** (`kept-eligible` / `kept-margin` — the reason plus an unchanged
+selector base, not `from === to`: `from` is the raw config selector, a bare
+`openrouter/org/kept`, while `to` is the normalized `openrouter/org/kept:off`)
+and the config already carries a non-empty chain under its chain key, the
+updater leaves that chain alone — it does not
 rewrite a chain it did not choose, so per-path chains written from the
 explorer's unmerged view survive a daily run. Two guards keep the rule honest:
 every existing entry's level must equal the level the current def assigns to
@@ -578,8 +588,9 @@ settings entry the global behavior is unchanged.
   `; endpoint-blocked: …` on the decision line; `pinBlocked[]` records the ranking ids
   the role's provider pin dropped (no route matching the pin), rendered
   `; pin-blocked: …`. `routeBlockedSlugs[]` records the provider slugs the auto-pin's
-  route probe rejected on the chosen model — a no-allowed-providers 404 or a
-  `400` from the tool-bearing probe — in walk order and deduped by slug (two
+  route probe rejected on the chosen model — a no-allowed-providers, guardrail
+  or ZDR/data-policy 404, or a `400` from the tool-bearing probe — in walk order
+  and deduped by slug (two
   routes of one model can share a slug), rendered `; route-blocked: …`;
   `pinDropped` is `true` when the auto-pin applies and the model has gate-passing
   routes but no candidate survived the probe (or the `ROUTE_PROBE_BUDGET` ran

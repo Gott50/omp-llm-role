@@ -8,6 +8,19 @@ Entry and version-bump policy: [`docs/dev/releasing.md`](docs/dev/releasing.md).
 
 ## [Unreleased]
 
+### Fixed
+
+- **Kept incumbents' routes are re-verified** — a role whose selector is kept
+  now probes its pinned route before honoring the kept decision. A route that
+  started rejecting the real request shape (a `400`) is re-pinned to the next
+  clean route (or dropped) and the chain is rebuilt under the new key, instead
+  of leaving a broken pin in place forever. `unknown` (a 5xx, a 429, a transport
+  blip) keeps the pin, so a transient error never churns a working selector.
+- **Guardrail/ZDR 404s count as blocked** — the route probe's `blocked` 404
+  pattern now also matches OpenRouter's "guardrail restrictions and data policy"
+  / "ZDR violation" body, so a route excluded by the account's privacy settings
+  is skipped instead of being written as usable.
+
 ## [3.0.3] - 2026-12-02
 
 ### Fixed

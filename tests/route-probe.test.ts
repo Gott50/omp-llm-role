@@ -29,6 +29,17 @@ test("probeRoute: 404 no-allowed-providers -> blocked", async () => {
   assert.equal(await probeRoute("tok", "deepseek/deepseek-v4.1-flash", "relace", fetchResponding(404, ALLOWED_404)), "blocked");
 });
 
+test("probeRoute: 404 guardrail/ZDR restriction -> blocked", async () => {
+  const zdr = {
+    error: {
+      message:
+        "0 endpoints out of 1 requested are available matching your guardrail restrictions and data policy. We removed them for the following reasons (an endpoint may have matched multiple reasons): ZDR violation (account settings): 1 endpoint excluded; configurable at https://openrouter.ai/settings/privacy",
+      code: 404,
+    },
+  };
+  assert.equal(await probeRoute("tok", "deepseek/deepseek-v4.1-flash-1017", "novita/fp8", fetchResponding(404, zdr)), "blocked");
+});
+
 test("probeRoute: 404 with another body -> unknown (usable)", async () => {
   assert.equal(
     await probeRoute("tok", "deepseek/deepseek-v4.1-flash", "relace", fetchResponding(404, { error: { message: "No such model deepseek/deepseek-v4.1-flash" } })),

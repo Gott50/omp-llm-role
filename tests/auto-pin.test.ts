@@ -547,6 +547,29 @@ test("a blocked chain entry is dropped and the next usable route is the chain", 
   assert.ok(!chain.some((v) => v.includes("@mid")), chain.join(", "));
 });
 
+test("a kept incumbent whose route is blocked is re-pinned and its chain rebuilt", async () => {
+  const config = 'modelRoles:\n  default: "openrouter/org/model-a@cheap:off"\n';
+  const dir = setupAgentDir(config);
+  const deps = fakeDeps(MODELS, onlyDefault({ roles: { default: { preferOwnProvider: true } } }), {
+    probeRoute: probeBlocking(["cheap"]),
+  });
+  const result = await runInTempDir(dir, () => runUpdater("manual", deps, { force: true }));
+  assert.equal(result.aborted, undefined);
+  const d = result.decisions.find((x) => x.role === "default");
+  assert.ok(d);
+  // The model is still the value leader (kept-eligible), but its pinned route
+  // now 400s, so the run re-pins the next clean route and records the skip.
+  assert.equal(d.reason, "kept-eligible");
+  assert.equal(d.to, "openrouter/org/model-a@mid:off");
+  assert.deepEqual(d.routeBlockedSlugs, ["cheap"]);
+  const doc = readConfig(dir);
+  assert.equal(doc.modelRoles.default, "openrouter/org/model-a@mid:off");
+  // The chain moved to the new pin's key and is rebuilt, not preserved under
+  // the old `@cheap` key.
+  assert.ok(doc.retry.fallbackChains["openrouter/org/model-a@mid"]);
+  assert.equal(doc.retry.fallbackChains["openrouter/org/model-a@cheap"], undefined);
+});
+
 test("a route probe that cannot tell (unknown) is usable and stays pinned", async () => {
   const dir = setupAgentDir("other: 1\n");
   const deps = fakeDeps(MODELS, onlyDefault({ roles: { default: { preferOwnProvider: true } } }), {

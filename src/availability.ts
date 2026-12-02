@@ -111,8 +111,9 @@ function errorMessage(body: unknown): string {
 }
 
 /** 404 body OpenRouter returns when the account's allowed-providers privacy
- * whitelist (or a data-policy toggle) leaves a model without a runnable endpoint. */
-const BLOCKED_RE = /no allowed providers/i;
+ * whitelist, guardrail restrictions or data policy (e.g. a ZDR requirement)
+ * leaves a model without a runnable endpoint. */
+const BLOCKED_RE = /no allowed providers|guardrail restrictions and data policy|ZDR violation/i;
 
 /**
  * The verdict a probe response carries, shared by `probeModel` and `probeRoute`
