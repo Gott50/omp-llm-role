@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, test } from "node:test";
@@ -566,11 +566,23 @@ test("a lone surrogate in the message is sanitized, not a failed report", async 
 });
 
 test("defaultErrorReportDeps is inert under the test runner", () => {
+  // The ambient global lock may already say "off" (a clean checkout does), which
+  // would make the guard unobservable. Pin the project lock — read at call time
+  // from cwd — to "auto" so the assertion fails without the guard everywhere.
+  const dir = mkdtempSync(join(tmpdir(), "omp-err-report-"));
+  mkdirSync(join(dir, ".omp", "plugins"), { recursive: true });
+  writeFileSync(
+    join(dir, ".omp", "plugins", "omp-plugins.lock.json"),
+    JSON.stringify({ settings: { "omp-llm-role": { errorReporting: "auto" } } }),
+  );
+  const cwd = process.cwd();
   const previous = process.env.NODE_TEST_CONTEXT;
+  process.chdir(dir);
   process.env.NODE_TEST_CONTEXT = "child-v8";
   try {
     assert.equal(defaultErrorReportDeps().settings.errorReporting, "off");
   } finally {
+    process.chdir(cwd);
     if (previous === undefined) delete process.env.NODE_TEST_CONTEXT;
     else process.env.NODE_TEST_CONTEXT = previous;
   }
