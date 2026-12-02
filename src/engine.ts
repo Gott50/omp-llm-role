@@ -44,14 +44,10 @@ const ENGINE_DIR = dirname(fileURLToPath(import.meta.url)); // <repo>/src
 const REPO_ROOT = dirname(ENGINE_DIR); // <repo>
 /** Daily UTC caches live in one gitignored dir, not scattered at the repo root. */
 const CACHE_DIR = join(REPO_ROOT, "cache");
-const CACHE_PATH = join(CACHE_DIR, "llm-stats-fetched-rankings.json");
-const OPENROUTER_CACHE_PATH = join(CACHE_DIR, "openrouter-fetched-data.json");
 const OPENROUTER_FIND_URL =
   "https://openrouter.ai/api/frontend/v1/models/find?active=true&fmt=cards&order=top-weekly";
-const OPENROUTER_ENDPOINTS_CACHE_PATH = join(CACHE_DIR, "openrouter-endpoints-fetched-data.json");
 /** Model pages are ~1-2 MB of RSC flight each; fetched with a small worker pool. */
 const OPENROUTER_PAGE_CONCURRENCY = 8;
-const DESIGN_ARENA_CACHE_PATH = join(CACHE_DIR, "designarena-fetched-data.json");
 const DESIGN_ARENA_URL = "https://www.designarena.ai/api/leaderboard";
 /** Minimum battles for an endpoint Elo to be trusted over the OR mirror's snapshot. */
 const DESIGN_MIN_BATTLES = 300;
@@ -275,6 +271,10 @@ export type RankData = {
   orMatched: number;
   orPriced: number;
 };
+
+/** One per-source progress step from `loadRankData` (spec #160): a short human
+ * label, plus a determinate counter when the step walks a known set. */
+export type RankProgressStep = { label: string; done?: number; total?: number };
 
 /** A global provider-discount overlay: provider id → fraction off (`0.9` = 90%
  * off, price × 0.1). Applied only to a provider path priced on its own
@@ -669,10 +669,12 @@ export async function fetchPageRecords(slug: string): Promise<OpenRouterEndpoint
 }
 
 /** Fetch the model pages for `slugs` with a small worker pool. A page that fails is
- * simply absent — those models keep the single-route find enrichment. */
-async function fetchEndpointPages(slugs: string[]): Promise<OpenRouterEndpointPages> {
+ * simply absent — those models keep the single-route find enrichment. `onPage`
+ * fires once per completed slug (success or failure) with the running count. */
+async function fetchEndpointPages(slugs: string[], onPage?: (done: number, total: number) => void): Promise<OpenRouterEndpointPages> {
   const out: OpenRouterEndpointPages = {};
   const queue = [...slugs];
+  let done = 0;
   const workers: Array<Promise<void>> = [];
   for (let i = 0; i < OPENROUTER_PAGE_CONCURRENCY && i < slugs.length; i++) {
     workers.push(
@@ -682,6 +684,8 @@ async function fetchEndpointPages(slugs: string[]): Promise<OpenRouterEndpointPa
           if (slug === undefined) return;
           const recs = await fetchPageRecords(slug);
           if (recs) out[slug] = recs;
+          done++;
+          onPage?.(done, slugs.length);
         }
       })(),
     );
@@ -697,27 +701,33 @@ async function fetchEndpointPages(slugs: string[]): Promise<OpenRouterEndpointPa
 
 /** Daily cache -> fetch -> stale-cache chain for the model pages, mirroring the find
  * cache; non-fatal throughout (missing slugs fall back to the find route). */
-async function loadEndpointPages(slugs: string[], refresh: boolean): Promise<OpenRouterEndpointPages> {
+async function loadEndpointPages(
+  slugs: string[],
+  refresh: boolean,
+  cacheDir: string,
+  onPage?: (done: number, total: number) => void,
+): Promise<OpenRouterEndpointPages> {
   if (slugs.length === 0) return {};
+  const path = join(cacheDir, "openrouter-endpoints-fetched-data.json");
   if (!refresh) {
-    const cached = readEndpointsCache(OPENROUTER_ENDPOINTS_CACHE_PATH, true);
+    const cached = readEndpointsCache(path, true);
     if (cached) {
-      console.error(`using cache ${OPENROUTER_ENDPOINTS_CACHE_PATH} (fetched ${cached.fetchedAt})`);
+      console.error(`using cache ${path} (fetched ${cached.fetchedAt})`);
       return cached.slugs;
     }
   }
   try {
-    const fetched = await fetchEndpointPages(slugs);
+    const fetched = await fetchEndpointPages(slugs, onPage);
     if (Object.keys(fetched).length > 0) {
-      writeEndpointsCache(OPENROUTER_ENDPOINTS_CACHE_PATH, new Date().toISOString(), fetched);
+      writeEndpointsCache(path, new Date().toISOString(), fetched);
       return fetched;
     }
     console.error("openrouter endpoints: no pages fetched; trying stale cache");
   } catch (e) {
     console.error(`openrouter endpoints: ${e instanceof Error ? e.message : String(e)}; trying stale cache`);
   }
-  const stale = readEndpointsCache(OPENROUTER_ENDPOINTS_CACHE_PATH, false);
-  if (stale) console.error(`using stale cache ${OPENROUTER_ENDPOINTS_CACHE_PATH} (fetched ${stale.fetchedAt})`);
+  const stale = readEndpointsCache(path, false);
+  if (stale) console.error(`using stale cache ${path} (fetched ${stale.fetchedAt})`);
   return stale?.slugs ?? {};
 }
 
@@ -1807,20 +1817,21 @@ function mergeDesignElo(orElo: Record<string, number>, da: Record<string, Design
  * total failure the caller falls back to the OR mirror alone. Only called when a
  * ranked role weights `website` (see `loadRankData`).
  */
-async function loadDesignArenaBoards(refresh: boolean): Promise<{ website: DesignArenaEntry[] | null; agon: DesignArenaEntry[] | null }> {
+async function loadDesignArenaBoards(refresh: boolean, cacheDir: string): Promise<{ website: DesignArenaEntry[] | null; agon: DesignArenaEntry[] | null }> {
   const daBoards = [
     { key: "models/website", arenaType: "models", category: "website" },
     { key: "agents/agon_webapps", arenaType: "agents", category: "agon_webapps" },
   ];
+  const path = join(cacheDir, "designarena-fetched-data.json");
   const boards: Record<string, DesignArenaEntry[]> = {};
-  const cachedDa = refresh ? null : readDesignArenaCache(DESIGN_ARENA_CACHE_PATH, true);
+  const cachedDa = refresh ? null : readDesignArenaCache(path, true);
   if (cachedDa) {
     for (const b of daBoards) {
       const entries = cachedDa.categories[b.key];
       if (entries && entries.length > 0) boards[b.key] = entries;
     }
     if (Object.keys(boards).length === daBoards.length) {
-      console.error(`using cache ${DESIGN_ARENA_CACHE_PATH} (fetched ${cachedDa.fetchedAt})`);
+      console.error(`using cache ${path} (fetched ${cachedDa.fetchedAt})`);
     }
   }
   if (Object.keys(boards).length !== daBoards.length) {
@@ -1830,15 +1841,15 @@ async function loadDesignArenaBoards(refresh: boolean): Promise<{ website: Desig
       if (entries !== null && entries.length > 0) boards[b.key] = entries;
     }
     if (Object.keys(boards).length > 0) {
-      writeDesignArenaCache(DESIGN_ARENA_CACHE_PATH, new Date().toISOString(), boards);
+      writeDesignArenaCache(path, new Date().toISOString(), boards);
     } else {
-      const stale = readDesignArenaCache(DESIGN_ARENA_CACHE_PATH, false);
+      const stale = readDesignArenaCache(path, false);
       for (const b of daBoards) {
         const entries = stale?.categories[b.key];
         if (entries && entries.length > 0) boards[b.key] = entries;
       }
       if (Object.keys(boards).length > 0) {
-        console.error(`using stale cache ${DESIGN_ARENA_CACHE_PATH} (fetched ${stale?.fetchedAt})`);
+        console.error(`using stale cache ${path} (fetched ${stale?.fetchedAt})`);
       }
     }
   }
@@ -1879,10 +1890,23 @@ export async function fetchOpenRouterFind(): Promise<FindFetchResult> {
  * falls back to a stale cache (non-fatal — affected models just go unranked).
  * Throws only when llm-stats has neither fresh cache nor a usable fetch (§9 abort).
  */
-export async function loadRankData(opts?: { refresh?: boolean; url?: string; roles?: Record<string, RoleDef>; extraMetrics?: readonly string[] }): Promise<RankData> {
+export async function loadRankData(opts?: {
+  refresh?: boolean;
+  url?: string;
+  roles?: Record<string, RoleDef>;
+  extraMetrics?: readonly string[];
+  onProgress?: (step: RankProgressStep) => void;
+  cacheDir?: string;
+}): Promise<RankData> {
   const refresh = opts?.refresh ?? false;
   const url = opts?.url ?? DEFAULT_URL;
   const extraMetrics = new Set(opts?.extraMetrics ?? []);
+  const onProgress = opts?.onProgress;
+  // Every daily cache resolves under `cacheDir` (default: the repo cache), so a
+  // caller can run the whole load hermetically against a temp dir.
+  const cacheDir = opts?.cacheDir ?? CACHE_DIR;
+  const cachePath = join(cacheDir, "llm-stats-fetched-rankings.json");
+  const orCachePath = join(cacheDir, "openrouter-fetched-data.json");
   // Design Arena is the only source a role can depend on exclusively (`website`).
   // When the caller names the roles it will rank and none weights `website`, skip
   // the endpoint fetch entirely — the OpenRouter mirror (part of the find payload
@@ -1895,7 +1919,7 @@ export async function loadRankData(opts?: { refresh?: boolean; url?: string; rol
   // (`writing`); skip its fetch when no ranked role weights it.
   const needsWriting = opts?.roles === undefined || extraMetrics.has("writing") || Object.values(opts.roles).some((r) => r.weights.writing !== undefined);
 
-  const cached = refresh ? null : readCache(CACHE_PATH);
+  const cached = refresh ? null : readCache(cachePath);
   let rows: LlmStatsRow[];
   let fetchedAt: string;
   let source: string;
@@ -1903,8 +1927,9 @@ export async function loadRankData(opts?: { refresh?: boolean; url?: string; rol
     rows = cached.rankings;
     fetchedAt = cached.fetchedAt;
     source = cached.source;
-    console.error(`using cache ${CACHE_PATH} (fetched ${fetchedAt})`);
+    console.error(`using cache ${cachePath} (fetched ${fetchedAt})`);
   } else {
+    onProgress?.({ label: "fetching leaderboard" });
     const flight = extractFlight(await fetchLeaderboardPage(url));
     rows = extractJsonArray(flight, `"initialData":`) as LlmStatsRow[];
     if (!Array.isArray(rows) || rows.length === 0 || !rows[0].model_id) {
@@ -1912,15 +1937,15 @@ export async function loadRankData(opts?: { refresh?: boolean; url?: string; rol
     }
     fetchedAt = new Date().toISOString();
     source = url;
-    writeCache(CACHE_PATH, fetchedAt, source, rows);
+    writeCache(cachePath, fetchedAt, source, rows);
   }
 
   const models = buildModels(rows);
 
   // OpenRouter per-provider routes — the sole throughput and price sources. The find
-  // payload (one traffic-getting route per model) is cached daily in
-  // OPENROUTER_CACHE_PATH, the model pages (every provider route) in
-  // OPENROUTER_ENDPOINTS_CACHE_PATH; the enrichment map is re-derived from both.
+  // payload (one traffic-getting route per model) is cached daily in the find cache,
+  // the model pages (every provider route) in the endpoints cache; the enrichment
+  // map is re-derived from both.
   // Non-fatal on failure: affected models simply lack throughput/price and are not
   // ranked; stale caches as last resort.
   let orMatched = 0;
@@ -1928,20 +1953,21 @@ export async function loadRankData(opts?: { refresh?: boolean; url?: string; rol
   let orData: Record<string, OrEnrichment> | null = null;
   let designElo: Record<string, number> = {};
   let findParsed: ParsedFindData = null;
-  const cachedOr = refresh ? null : readOrCache(OPENROUTER_CACHE_PATH, true);
+  const cachedOr = refresh ? null : readOrCache(orCachePath, true);
   if (cachedOr) {
     findParsed = parseFindData(cachedOr);
     if (findParsed) {
       designElo = findParsed.designElo;
-      console.error(`using cache ${OPENROUTER_CACHE_PATH} (fetched ${cachedOr.fetchedAt})`);
+      console.error(`using cache ${orCachePath} (fetched ${cachedOr.fetchedAt})`);
     } else {
-      console.error(`${OPENROUTER_CACHE_PATH}: unexpected payload shape; refetching`);
+      console.error(`${orCachePath}: unexpected payload shape; refetching`);
     }
   }
   if (!findParsed) {
     let cacheData: object | null = null;
     let cacheCount = 0;
     try {
+      onProgress?.({ label: "fetching OpenRouter models" });
       const orRes = await fetchOpenRouterFind();
       if (!orRes.ok) {
         console.error(`openrouter fetch failed: HTTP ${orRes.status}`);
@@ -1965,16 +1991,16 @@ export async function loadRankData(opts?: { refresh?: boolean; url?: string; rol
       console.error("openrouter fetch failed");
     }
     if (findParsed && cacheData) {
-      writeOrCache(OPENROUTER_CACHE_PATH, new Date().toISOString(), cacheData, cacheCount);
+      writeOrCache(orCachePath, new Date().toISOString(), cacheData, cacheCount);
     }
     if (!findParsed) {
       // Fetch failed: a stale cache still beats losing ~100 models of coverage.
-      const stale = readOrCache(OPENROUTER_CACHE_PATH, false);
+      const stale = readOrCache(orCachePath, false);
       const staleParsed = stale ? parseFindData(stale) : null;
       if (staleParsed) {
         findParsed = staleParsed;
         designElo = staleParsed.designElo;
-        console.error(`using stale cache ${OPENROUTER_CACHE_PATH} (fetched ${stale?.fetchedAt})`);
+        console.error(`using stale cache ${orCachePath} (fetched ${stale?.fetchedAt})`);
       }
     }
   }
@@ -1987,7 +2013,9 @@ export async function loadRankData(opts?: { refresh?: boolean; url?: string; rol
       const suffix = row.slug.split("/")[1] ?? row.slug;
       if (ids.has(suffix)) wanted.add(row.slug);
     }
-    const pages = await loadEndpointPages([...wanted], refresh);
+    const pages = await loadEndpointPages([...wanted], refresh, cacheDir, (done, total) =>
+      onProgress?.({ label: "fetching OpenRouter endpoints", done, total }),
+    );
     orData = buildOpenRouterEnrichment(findParsed.find, pages);
   }
   if (orData) {
@@ -2001,8 +2029,9 @@ export async function loadRankData(opts?: { refresh?: boolean; url?: string; rol
   let daWebsite: Record<string, DesignArenaEntry> | null = null;
   let daAgon: Record<string, DesignArenaEntry> | null = null;
   if (needsDesignArena) {
+    onProgress?.({ label: "fetching Design Arena" });
     try {
-      const boards = await loadDesignArenaBoards(refresh);
+      const boards = await loadDesignArenaBoards(refresh, cacheDir);
       if (boards.website) daWebsite = buildDesignArenaIndex(models, boards.website);
       if (boards.agon) daAgon = buildDesignArenaIndex(models, boards.agon);
     } catch (e) {
@@ -2022,7 +2051,8 @@ export async function loadRankData(opts?: { refresh?: boolean; url?: string; rol
   // The registry's writing source owns the URL, cache file, parse and fill.
   if (needsWriting) {
     const source = sourceForMetric("writing");
-    const loaded = source === null ? null : await loadBenchmarkScores(source, refresh);
+    if (source !== null) onProgress?.({ label: "fetching writing leaderboard" });
+    const loaded = source === null ? null : await loadBenchmarkScores(source, refresh, cacheDir);
     if (loaded) {
       const writing = applyWritingScores(models, loaded.scores);
       console.error(`writing leaderboard: ${writing.covered} models with a WritingBench score, ${writing.imputed} imputed`);
@@ -2050,7 +2080,8 @@ export async function loadRankData(opts?: { refresh?: boolean; url?: string; rol
   for (const metric of externalMetrics) {
     const source = sourceForMetric(metric, declared);
     if (source === null || source.external !== true || source.fetch === undefined) continue;
-    const loaded = await loadBenchmarkScores(source, refresh);
+    onProgress?.({ label: `fetching ${source.id}` });
+    const loaded = await loadBenchmarkScores(source, refresh, cacheDir);
     if (loaded === null) {
       console.error(`${source.id}: no data; ${metric} left unfilled`);
       continue;
