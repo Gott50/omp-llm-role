@@ -8,6 +8,8 @@ Entry and version-bump policy: [`docs/dev/releasing.md`](docs/dev/releasing.md).
 
 ## [Unreleased]
 
+## [3.0.4] - 2026-12-02
+
 ### Fixed
 
 - **Kept incumbents' routes are re-verified** — a role whose selector is kept
@@ -1136,7 +1138,8 @@ install routes verified end-to-end).
   showed it disabled again until the server restarted. Every request now
   re-reads the lock file (`getState()`), so a reload reflects the Export.
 
-[Unreleased]: https://github.com/Gott50/omp-llm-role/compare/v3.0.3...HEAD
+[Unreleased]: https://github.com/Gott50/omp-llm-role/compare/v3.0.4...HEAD
+[3.0.4]: https://github.com/Gott50/omp-llm-role/releases/tag/v3.0.4
 [3.0.3]: https://github.com/Gott50/omp-llm-role/releases/tag/v3.0.3
 [3.0.2]: https://github.com/Gott50/omp-llm-role/releases/tag/v3.0.2
 [3.0.1]: https://github.com/Gott50/omp-llm-role/releases/tag/v3.0.1
