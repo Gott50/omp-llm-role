@@ -50,6 +50,12 @@ omp plugin install omp-llm-role@gott50-plugins
   session actually booted on the previous `default` selector (an explicit
   `omp --model X` is never clobbered), and only on a real change. Disable with
   `activateDefaultOnEmptySession=false`.
+- **Live refresh progress.** While a refresh runs — the day-gated session start
+  or a forced `/refresh-roles` — a widget above the editor names the current
+  phase, shows a determinate counter where one exists (ranking sources,
+  provider catalogs, roles) and the role being processed, then clears when the
+  run finishes or aborts. The final notification remains the summary. It is a
+  no-op in print/headless mode and in RPC `--no-ui`.
 - **Provider in the model display.** When the live session model carries a
   provider pin — a hand-set `providerPin`, or the automatic pin the
   `providerPinning` capability writes — the status line's model segment shows

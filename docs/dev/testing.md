@@ -513,7 +513,34 @@ passing.
     kept role's existing chain is not rewritten) is covered in the
     chain-pruning seam (6).
 
+41. **Refresh progress** (`updater-progress.test.ts`, `engine-progress.test.ts`,
+    `progress.test.ts`, spec #160) — the updater's event sequence through a
+    `Deps.progress` collector on the fake-deps harness: a full run emits
+    `rankings` → `key` → `provider-catalog` (one event per provider,
+    `done`/`total` advancing) → `availability` → `whitelist` → `roles` (one
+    event per processed role, `done` advancing, `total` the non-locked role
+    count, `role` naming it) → `chains` → `write` → `done`; a day-gated run
+    emits nothing; an abort path emits one terminal `aborted` and no `done`; a
+    locked role is excluded from the roles total; a throwing `progress`
+    callback does not abort the run and the run still writes. The engine's
+    per-source steps (`loadRankData` with a stubbed `globalThis.fetch` and a
+    temp `cacheDir`): the leaderboard step, the OpenRouter find step, per-page
+    endpoint steps with a rising `done` and a fixed `total`, and the Design
+    Arena/writing/external steps when the roles weight them — never the repo's
+    real cache. The pure formatter (`progressLines`): the phase label, the bar
+    and counter for a determinate event, the role and sub-step, the terminal
+    states, and a counter-less phase omitting the bar line;
+    `createProgressRenderer` clears on `done`/`aborted`, no-ops without a
+    setter, and swallows a host throw.
+
 ## Live checks
+
+- **Refresh progress widget (spec #160)** — a cold session start (empty
+  `cache/`) shows the above-editor widget (phase, counter, current role) and
+  clears it when the run finishes; `/refresh-roles` in a TUI session shows it
+  for the forced run; a same-day session start shows nothing (the day gate
+  emits no event); print mode (`omp -p`) and RPC `--no-ui` show nothing (no
+  `setWidget`).
 
 - **Merge-providers toggle (issues #142/#143/#150)** — boot the explorer
   (`omp --mode rpc`, send `/explore-roles --no-open --port <n>`), then

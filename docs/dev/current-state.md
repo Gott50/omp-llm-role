@@ -1,4 +1,4 @@
-# Current state (2026-12-01)
+# Current state (2026-12-02)
 
 Dated snapshot of the ranking and the landed work as of the date in the heading —
 matched/priced/eligible counts, per-role leaders, the open defects, and the
@@ -22,6 +22,16 @@ range), so the **ranking table** moved for the `medium`-pinned roles and the
 provider-priority numbers are the 2026-11-27 measurement (spec #116) and the
 provider-pin numbers the 2026-10-11 measurement (spec #71; see the top bullet).
 Neither is re-derived on read.
+
+- Refresh progress (2026-12-02, issue #160): a refresh run now paints a live
+  widget above the editor for its whole duration — phase label, a determinate
+  bar/counter where one exists (ranking steps, provider catalogs, roles), and
+  the current role plus sub-step. The updater emits the events through its
+  injected `Deps.progress` seam (guarded, so a broken renderer cannot abort the
+  run); `loadRankData` reports per-source steps and accepts a `cacheDir` for
+  hermetic tests; the extension renders with `setWidget` and clears in a
+  `finally` around every updater call. No-op in print/headless and RPC
+  `--no-ui`; a same-day no-op session start paints nothing.
 
 - Chain-probe regression (2026-12-01, issue #159): 3.0.1's chain verification
   probed every route candidate after the chosen one, so a cold run spent ~120

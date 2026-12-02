@@ -29,6 +29,7 @@ import { startExplorer, type ExplorerHandle } from "./explorer/boot.ts";
 import { resolveScopes, unionRoles } from "./explorer/scopes.ts";
 import { isRecord } from "./guards.ts";
 import { getProviderCatalog, refreshProviderCatalog } from "./provider-catalog.ts";
+import { createProgressRenderer, PROGRESS_WIDGET_KEY } from "./progress.ts";
 import { applyProviderDisplay, providerPinOf, providerPinOfSelector } from "./provider-display.ts";
 import { applyProfileOverrides, formatProjectRolesReport, parseProjectRolesArgs, PROJECT_ROLES_USAGE, setupProject, type ProjectProfile } from "./project-setup.ts";
 import { DEFAULT_ROLES, findProjectAnchor, KNOWN_METRICS, PLUGIN_SETTINGS_PATH, projectLockPath, readPluginSettingsMap, resolveSettings } from "./settings.ts";
@@ -48,6 +49,8 @@ type ExtContext = {
     /** Interactive prompts; absent in print/RPC mode (guard on `hasUI`). */
     input?(title: string, placeholder?: string): Promise<string | undefined>;
     select?(title: string, options: { label: string; description?: string }[]): Promise<string | undefined>;
+    /** Live progress panel above the editor; absent in print/RPC `--no-ui`. */
+    setWidget?(key: string, content: readonly string[] | undefined, options?: { placement?: "aboveEditor" | "belowEditor" }): void;
   };
   modelRegistry: {
     getApiKeyForProvider(provider: string): string | undefined | Promise<string | undefined>;
@@ -260,6 +263,9 @@ function extDeps(pi: ExtensionAPI, ctx: ExtContext): Deps {
       if (!ctx.hasUI) console.error(text);
     },
     nowUtcDay: () => new Date().toISOString().slice(0, 10),
+    // Live progress (spec #160): a no-op without a UI or a host setter. The
+    // renderer is per-run, so a second run replaces the first in place.
+    progress: createProgressRenderer(ctx.hasUI ? ctx.ui.setWidget?.bind(ctx.ui) : undefined),
     applySessionModel: (selector, previous) => {
       const notify = (lines: string[]) => {
         const text = lines.join("\n");
@@ -375,6 +381,16 @@ function notifyLine(ctx: ExtContext, line: string, level: "info" | "warning"): v
 /** The explorer/authoring line sink: the shared sink at `info`. */
 function notifyLines(ctx: ExtContext, line: string): void {
   notifyLine(ctx, line, "info");
+}
+
+/** Clear the progress panel (spec #160). The terminal event already clears it;
+ *  this is the backstop for a throw, and a host throw must not escape it. */
+function clearProgressWidget(ctx: ExtContext): void {
+  try {
+    ctx.ui.setWidget?.(PROGRESS_WIDGET_KEY, undefined);
+  } catch {
+    // best-effort: a rendering failure must never abort the command
+  }
 }
 
 /** The `ask` posture's yes/no prompt, built from `ctx.ui.select?` — present only
@@ -629,6 +645,8 @@ export function registerRefreshRoles(pi: ExtensionAPI, run: typeof runUpdater = 
         reportDefect(ctx, "refresh-roles", runResult.defect);
       } catch (err) {
         reportCommandError(ctx, "refresh-roles", err);
+      } finally {
+        clearProgressWidget(ctx);
       }
     },
   });
@@ -651,6 +669,8 @@ export default function (pi: ExtensionAPI) {
       reportDefect(ctx, "session-start", runResult.defect);
     } catch (err) {
       reportCommandError(ctx, "session-start", err);
+    } finally {
+      clearProgressWidget(ctx);
     }
   });
 
@@ -958,6 +978,8 @@ export default function (pi: ExtensionAPI) {
         reportDefect(ctx, "create-agent", runResult.defect);
       } catch (err) {
         reportCommandError(ctx, "create-agent", err);
+      } finally {
+        clearProgressWidget(ctx);
       }
     },
   });
@@ -1126,6 +1148,8 @@ export default function (pi: ExtensionAPI) {
         reportDefect(ctx, "project-roles", runResult.defect);
       } catch (err) {
         reportCommandError(ctx, "project-roles", err);
+      } finally {
+        clearProgressWidget(ctx);
       }
     },
   });
@@ -1167,6 +1191,8 @@ export default function (pi: ExtensionAPI) {
         reportDefect(ctx, "remove-agent", runResult.defect);
       } catch (err) {
         reportCommandError(ctx, "remove-agent", err);
+      } finally {
+        clearProgressWidget(ctx);
       }
     },
   });

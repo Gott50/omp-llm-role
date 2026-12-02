@@ -8,6 +8,15 @@ Entry and version-bump policy: [`docs/dev/releasing.md`](docs/dev/releasing.md).
 
 ## [Unreleased]
 
+### Added
+
+- **Live refresh progress widget** — a refresh run (the day-gated session start
+  or a forced `/refresh-roles`) now shows a widget above the editor naming the
+  current phase, a determinate counter where one exists (ranking sources,
+  provider catalogs, roles) and the role being processed, and clears it when
+  the run finishes or aborts. The final notification remains the summary. It is
+  a no-op in print/headless mode and in RPC `--no-ui`. (spec #160)
+
 ## [3.0.4] - 2026-12-02
 
 ### Fixed
