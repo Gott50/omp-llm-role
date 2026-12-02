@@ -23,6 +23,16 @@ provider-priority numbers are the 2026-11-27 measurement (spec #116) and the
 provider-pin numbers the 2026-10-11 measurement (spec #71; see the top bullet).
 Neither is re-derived on read.
 
+- Test-suite issue filing (2026-12-02, issues #161, #162): the suite drives
+  real command handlers, so an error-path test (`progress.test.ts`'s throwing
+  runner stub) reached `reportCommandError` → `defaultErrorReportDeps()` with
+  the user's `errorReporting: auto` and the real `gh` token, filing two issues
+  from two runs (different stack paths → different fingerprints).
+  `defaultErrorReportDeps()` now returns the resolved settings with
+  `errorReporting: "off"` when `NODE_TEST_CONTEXT` is set, so the suite can
+  never create or comment on an issue; tests that exercise reporting inject
+  their own deps.
+
 - Refresh progress (2026-12-02, issue #160): a refresh run now paints a live
   widget above the editor for its whole duration — phase label, a determinate
   bar/counter where one exists (ranking steps, provider catalogs, roles), and

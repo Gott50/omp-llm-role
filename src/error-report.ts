@@ -153,8 +153,14 @@ export async function reportUnexpectedError(input: ErrorReportInput, deps: Error
 /** Production deps: resolved plugin settings, the global fetch, the real clock,
  *  the agent dir, the shipped manifest, `gh auth token` and the OS opener. */
 export function defaultErrorReportDeps(): ErrorReportDeps {
+  const settings = resolveSettings(readPluginSettingsMap()).settings;
+  // The suite drives real command handlers, so an error-path test must never
+  // create or comment on a tracker issue (issues #161/#162). Node sets
+  // NODE_TEST_CONTEXT in every `node --test` child; tests that exercise
+  // reporting inject their own deps.
+  const inert = process.env.NODE_TEST_CONTEXT !== undefined;
   return {
-    settings: resolveSettings(readPluginSettingsMap()).settings,
+    settings: inert ? { ...settings, errorReporting: "off" } : settings,
     fetch: globalThis.fetch,
     env: process.env,
     now: () => new Date(),

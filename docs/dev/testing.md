@@ -299,7 +299,9 @@ passing.
     `reportDefect` passes it) is fingerprinted by its message, so two distinct
     aborts under one label differ; the in-process guard; and a ledger that
     tolerates junk and truncates a pathological stack — including a multi-byte
-    one — to the 64 KB **byte** budget.
+    one — to the 64 KB **byte** budget. `defaultErrorReportDeps()` is inert
+    under the test runner (`NODE_TEST_CONTEXT`), so the suite can never file or
+    comment on an issue; tests that exercise reporting inject deps.
 30. **CI/CD** (`ci.test.ts`) — the workflow parses and declares both jobs with
     `release` needing `test`; the `test` job's command is identical to the
     pre-commit hook's; the tag trigger covers every CHANGELOG tag link and the

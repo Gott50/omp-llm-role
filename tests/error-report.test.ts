@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { beforeEach, test } from "node:test";
 import {
   ERROR_REPORT_LEDGER_FILE,
+  defaultErrorReportDeps,
   reportUnexpectedError,
   resetErrorReportGuard,
   type ErrorReportDeps,
@@ -562,4 +563,15 @@ test("a lone surrogate in the message is sanitized, not a failed report", async 
   assert.equal(outcome.action, "offered");
   assert.ok(outcome.url);
   assert.equal(h.opened.length, 1);
+});
+
+test("defaultErrorReportDeps is inert under the test runner", () => {
+  const previous = process.env.NODE_TEST_CONTEXT;
+  process.env.NODE_TEST_CONTEXT = "child-v8";
+  try {
+    assert.equal(defaultErrorReportDeps().settings.errorReporting, "off");
+  } finally {
+    if (previous === undefined) delete process.env.NODE_TEST_CONTEXT;
+    else process.env.NODE_TEST_CONTEXT = previous;
+  }
 });

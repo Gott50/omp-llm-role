@@ -8,6 +8,12 @@ Entry and version-bump policy: [`docs/dev/releasing.md`](docs/dev/releasing.md).
 
 ## [Unreleased]
 
+### Fixed
+
+- The test suite no longer files tracker issues: `defaultErrorReportDeps()` is
+  inert under Node's test runner (`NODE_TEST_CONTEXT`), so an error-path test
+  cannot create or comment on a GitHub issue (#161, #162).
+
 ## [3.1.0] - 2026-12-02
 
 ### Added
