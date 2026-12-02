@@ -590,8 +590,8 @@ settings entry the global behavior is unchanged.
   `; pin-blocked: …`. `routeBlockedSlugs[]` records the provider slugs the auto-pin's
   route probe rejected on the chosen model — a no-allowed-providers, guardrail
   or ZDR/data-policy 404, or a `400` from the tool-bearing probe — in walk order
-  and deduped by slug (two
-  routes of one model can share a slug), rendered `; route-blocked: …`;
+  and deduped by slug (two routes of one model can share a slug), rendered
+  `; route-blocked: …`;
   `pinDropped` is `true` when the auto-pin applies and the model has gate-passing
   routes but no candidate survived the probe (or the `ROUTE_PROBE_BUDGET` ran
   out), rendered `; pin dropped (no routable route)` — the selector is bare in
