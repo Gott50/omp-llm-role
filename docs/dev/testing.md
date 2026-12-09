@@ -541,8 +541,9 @@ passing.
     from `leaderboard/models/full`, the `index_*` scores from
     `leaderboard/indexes/compact` (`mergeIndexScores`), a model absent from a
     board gets null, the dead page is never fetched, and the merged rows are
-    what the daily cache stores. `engine-metrics.test.ts` keeps the non-OK
-    body-cancel contract for both responses.
+    what the daily cache stores; a failed fetch falls back to a stale cache
+    instead of aborting. `engine-metrics.test.ts` keeps the non-OK body-cancel
+    contract for both responses.
 
 ## Live checks
 

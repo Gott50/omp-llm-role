@@ -15,7 +15,9 @@ Entry and version-bump policy: [`docs/dev/releasing.md`](docs/dev/releasing.md).
   `"$undefined"`), so `/refresh-roles` aborted with `No array after
   "\"initialData\":"`. The engine now reads the zeroeval backend directly:
   `leaderboard/models/full` for the rows and `leaderboard/indexes/compact` for
-  the `index_*` scores, merged by `mergeIndexScores`.
+  the `index_*` scores, merged by `mergeIndexScores`. A failed fetch now falls
+  back to a stale daily cache instead of aborting, so an upstream outage no
+  longer blocks the write.
 - The test suite no longer files tracker issues: `defaultErrorReportDeps()` is
   inert under Node's test runner (`NODE_TEST_CONTEXT`), so an error-path test
   cannot create or comment on a GitHub issue (#161, #162).

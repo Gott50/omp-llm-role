@@ -27,7 +27,8 @@ Neither is re-derived on read.
   server-rendering its dataset (`"initialData":"$undefined"`), so every refresh
   aborted with `No array after "\"initialData\":"`. The engine now reads the
   zeroeval backend directly — `leaderboard/models/full` for the rows and
-  `leaderboard/indexes/compact` for the `index_*` scores. The ranking numbers
+  `leaderboard/indexes/compact` for the `index_*` scores. A failed fetch now
+  falls back to a stale daily cache instead of aborting. The ranking numbers
   above are unchanged: this is a fetch-path fix, not a scoring change. The
   zeroeval origin was returning 504 during the fix, so the live re-measurement
   is deferred until it recovers.

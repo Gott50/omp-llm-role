@@ -123,7 +123,8 @@ The omp extension injects the production `Deps`; tests inject fakes.
 3. **Rank.** `deps.getRankData?.() ?? loadRankData({ roles: settings.roles })`.
    `loadRankData` runs the per-source cache → fetch → stale-cache chain and
    returns `RankData` (models + match counts). A throw aborts (llm-stats is
-   fatal; OpenRouter/Design Arena/writing are non-fatal).
+   fatal only when no stale cache exists; OpenRouter/Design Arena/writing are
+   non-fatal).
 4. **Tier gate.** `deps.getToken()` → `deps.getKeyMeta?.(token) ??
    fetchKeyMeta(token)` → `tierGate` → `"billed" | "free" | "none"`; `"none"`
    aborts.

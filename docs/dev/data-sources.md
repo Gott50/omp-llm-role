@@ -51,7 +51,9 @@ the zeroeval backend. The engine reads that backend directly.
 - **Cache**: `cache/llm-stats-fetched-rankings.json` —
   `{ fetchedAt, source, modelCount, rankings[] }` (pretty-printed; each row
   gains a `rank` = array position). Fresh while `fetchedAt` is the current UTC
-  day. **Fatal** on failure: no fresh cache and no usable fetch aborts the run.
+  day. On a failed fetch a **stale** cache is the last resort (the same
+  fallback the OpenRouter enrichment uses); only no fresh cache, no usable
+  fetch, and no stale cache aborts the run.
 
 llm-stats throughput and prices are **not used** — OpenRouter is the sole
 throughput/price source (see below).

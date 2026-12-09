@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -59,6 +59,40 @@ test("loadRankData reads the zeroeval models + indexes endpoints, not the dead p
 
     const cache = JSON.parse(readFileSync(join(cacheDir, "llm-stats-fetched-rankings.json"), "utf8"));
     assert.equal(cache.rankings[0].index_general, 42, "the merged rows are what the daily cache stores");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("loadRankData falls back to a stale leaderboard cache when the API is down", async () => {
+  const cacheDir = mkdtempSync(join(tmpdir(), "leaderboard-stale-"));
+  const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+  writeFileSync(
+    join(cacheDir, "llm-stats-fetched-rankings.json"),
+    JSON.stringify({
+      fetchedAt: yesterday,
+      source: "https://api.zeroeval.com/leaderboard/models/full?justCanonicals=false",
+      modelCount: 1,
+      rankings: [{ rank: 1, ...makeRow({ model_id: "stale", name: "stale", index_general: 12 }) }],
+    }),
+  );
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("api.zeroeval.com/leaderboard/")) return new Response("origin down", { status: 504 });
+    if (url.includes("/api/frontend/v1/models/find")) return new Response(JSON.stringify(emptyFindPayload()));
+    throw new Error(`unexpected fetch ${url}`);
+  }) as typeof fetch;
+
+  const roles: Record<string, RoleDef> = {
+    test: { description: "stale cache fixture", weights: { general: 1 }, required: [] },
+  };
+  try {
+    const data = await loadRankData({ refresh: true, cacheDir, roles });
+    assert.equal(data.models.length, 1);
+    assert.equal(data.models[0].id, "stale");
+    assert.equal(data.models[0].metrics.general, 12);
   } finally {
     globalThis.fetch = originalFetch;
   }

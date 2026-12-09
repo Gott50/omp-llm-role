@@ -42,7 +42,7 @@ import { effectiveThinkingLevel, IO_PRICE_RATIO, SUFFIX_LEVELS, THINKING_LADDER,
 // (benchmark scores, no index_*), the indexes endpoint the per-category index
 // scores, which `mergeIndexScores` folds back in.
 export const DEFAULT_URL = "https://api.zeroeval.com/leaderboard/models/full?justCanonicals=false";
-const INDEXES_PATH = "/leaderboard/indexes/compact";
+const INDEXES_PATH = "/leaderboard/indexes/compact?payloadVersion=2";
 /** The `index_*` fields `LlmStatsRow`/`buildModels` read, in the indexes payload's category names. */
 const INDEX_CATEGORIES = [
   "general",
@@ -1603,8 +1603,8 @@ type CacheFile = {
   rankings: Array<LlmStatsRow & { rank: number }>;
 };
 
-/** Cache is current when its fetchedAt is the current UTC day. */
-export function readCache(path: string): CacheFile | null {
+/** Cache is current when its fetchedAt is the current UTC day; requireFresh=false accepts stale. */
+export function readCache(path: string, requireFresh = true): CacheFile | null {
   let parsed: CacheFile;
   try {
     parsed = JSON.parse(readFileSync(path, "utf8")) as CacheFile;
@@ -1613,7 +1613,7 @@ export function readCache(path: string): CacheFile | null {
   }
   const rows = parsed?.rankings;
   if (!Array.isArray(rows) || rows.length === 0 || !rows[0].model_id) return null;
-  if (parsed.fetchedAt?.slice(0, 10) !== new Date().toISOString().slice(0, 10)) return null;
+  if (requireFresh && parsed.fetchedAt?.slice(0, 10) !== new Date().toISOString().slice(0, 10)) return null;
   return parsed;
 }
 
@@ -1622,7 +1622,8 @@ export function writeCache(path: string, fetchedAt: string, source: string, rows
     fetchedAt,
     source,
     modelCount: rows.length,
-    // Rows arrive in the site's leaderboard order; rank = array position.
+    // Rows arrive in the models endpoint's order; rank = array position (the
+    // ranking itself re-sorts, so this is only a stable cache index).
     rankings: rows.map((r, i) => ({ rank: i + 1, ...r })),
   };
   mkdirSync(dirname(path), { recursive: true });
@@ -2020,10 +2021,21 @@ export async function loadRankData(opts?: {
     console.error(`using cache ${cachePath} (fetched ${fetchedAt})`);
   } else {
     onProgress?.({ label: "fetching leaderboard" });
-    rows = await fetchLeaderboardRows(url);
-    fetchedAt = new Date().toISOString();
-    source = url;
-    writeCache(cachePath, fetchedAt, source, rows);
+    try {
+      rows = await fetchLeaderboardRows(url);
+      fetchedAt = new Date().toISOString();
+      source = url;
+      writeCache(cachePath, fetchedAt, source, rows);
+    } catch (e) {
+      // A stale cache still beats losing the whole run to an upstream outage
+      // (the same last resort the OpenRouter enrichment uses).
+      const stale = readCache(cachePath, false);
+      if (!stale) throw e;
+      rows = stale.rankings;
+      fetchedAt = stale.fetchedAt;
+      source = stale.source;
+      console.error(`using stale cache ${cachePath} (fetched ${fetchedAt})`);
+    }
   }
 
   const models = buildModels(rows);
