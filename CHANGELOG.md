@@ -17,7 +17,9 @@ Entry and version-bump policy: [`docs/dev/releasing.md`](docs/dev/releasing.md).
   `leaderboard/models/full` for the rows and `leaderboard/indexes/compact` for
   the `index_*` scores, merged by `mergeIndexScores`. A failed fetch now falls
   back to a stale daily cache instead of aborting, so an upstream outage no
-  longer blocks the write.
+  longer blocks the write. The leaderboard fetch is bounded at 4s (a dead
+  origin's 504 takes ~10s) and the chain route probes run in batches of 4, so
+  `/refresh-roles` fits omp's 30s handler budget.
 - The test suite no longer files tracker issues: `defaultErrorReportDeps()` is
   inert under Node's test runner (`NODE_TEST_CONTEXT`), so an error-path test
   cannot create or comment on a GitHub issue (#161, #162).

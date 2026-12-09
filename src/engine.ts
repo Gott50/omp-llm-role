@@ -1885,11 +1885,16 @@ export function indexesUrlFor(modelsUrl: string): string {
   return `${new URL(modelsUrl).origin}${INDEXES_PATH}`;
 }
 
+/** A dead origin answers Cloudflare's 504 only after ~10s; the refresh handler
+ * has a 30s budget, so bound the wait and let the stale-cache fallback take
+ * over. A healthy origin answers in well under a second. */
+const LEADERBOARD_FETCH_TIMEOUT_MS = 4000;
+
 /** GET a JSON payload. A non-OK status releases the body before returning: an
  * unread, uncancelled response keeps undici's keep-alive socket busy and the
  * process alive after the report is written (issue #139). */
 async function fetchJson(url: string): Promise<{ ok: true; json: unknown } | { ok: false; status: number }> {
-  const res = await fetch(url, { headers: { "user-agent": UA } });
+  const res = await fetch(url, { headers: { "user-agent": UA }, signal: AbortSignal.timeout(LEADERBOARD_FETCH_TIMEOUT_MS) });
   if (!res.ok) {
     await res.body?.cancel();
     return { ok: false, status: res.status };
@@ -1951,14 +1956,18 @@ function isLlmStatsRow(value: unknown): value is LlmStatsRow {
  */
 export async function fetchLeaderboardRows(url: string): Promise<LlmStatsRow[]> {
   const indexesUrl = indexesUrlFor(url);
-  const [models, indexes] = await Promise.all([fetchJson(url), fetchJson(indexesUrl)]);
-  if (!models.ok) throw new Error(`Fetch failed: HTTP ${models.status} for ${url}`);
-  if (!indexes.ok) throw new Error(`Fetch failed: HTTP ${indexes.status} for ${indexesUrl}`);
-  const rows = models.json;
+  // allSettled, not all: a timeout on one fetch must not leave the other's
+  // rejection unhandled.
+  const [models, indexes] = await Promise.allSettled([fetchJson(url), fetchJson(indexesUrl)]);
+  if (models.status === "rejected") throw models.reason;
+  if (indexes.status === "rejected") throw indexes.reason;
+  if (!models.value.ok) throw new Error(`Fetch failed: HTTP ${models.value.status} for ${url}`);
+  if (!indexes.value.ok) throw new Error(`Fetch failed: HTTP ${indexes.value.status} for ${indexesUrl}`);
+  const rows = models.value.json;
   if (!Array.isArray(rows) || rows.length === 0 || !isLlmStatsRow(rows[0])) {
     throw new Error("Could not extract leaderboard rows from the models payload");
   }
-  return mergeIndexScores(rows, indexes.json);
+  return mergeIndexScores(rows, indexes.value.json);
 }
 
 /** The OpenRouter `find` payload, or the non-OK status. The body is cancelled on

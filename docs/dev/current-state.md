@@ -28,10 +28,12 @@ Neither is re-derived on read.
   aborted with `No array after "\"initialData\":"`. The engine now reads the
   zeroeval backend directly — `leaderboard/models/full` for the rows and
   `leaderboard/indexes/compact` for the `index_*` scores. A failed fetch now
-  falls back to a stale daily cache instead of aborting. The ranking numbers
-  above are unchanged: this is a fetch-path fix, not a scoring change. The
-  zeroeval origin was returning 504 during the fix, so the live re-measurement
-  is deferred until it recovers.
+  falls back to a stale daily cache instead of aborting. The leaderboard fetch
+  is bounded at 4s and the chain route probes run in batches of 4, so the
+  manual refresh fits omp's 30s handler budget (measured: 23s with warm caches,
+  down from a >30s timeout). The ranking numbers above are unchanged: this is a
+  fetch-path fix, not a scoring change. The zeroeval origin was returning 504
+  during the fix, so the live re-measurement is deferred until it recovers.
 
 - Test-suite issue filing (2026-12-02, issues #161, #162): the suite drives
   real command handlers, so an error-path test (`progress.test.ts`'s throwing

@@ -210,7 +210,8 @@ The omp extension injects the production `Deps`; tests inject fakes.
    usable; a model whose every candidate is rejected (or whose probe budget ran
    out) drops the pin — the selector stays bare and `Decision.pinDropped` is set.
    Verdicts are cached per run by `catalogId@slug`; the walk spends at most
-   `ROUTE_PROBE_BUDGET = 12` new probes per role. With the capability off, the
+   `ROUTE_PROBE_BUDGET = 12` new probes per role, and the chain loop issues them
+   in batches of up to 4 in parallel to fit the 30s handler budget. With the capability off, the
    primary selector is bare (`openrouter/<id>[:level]`, no `@<slug>`) and no
    route probe is spent; the ranking is per-path regardless. It never runs for a
    manual pin, a locked or disabled role, a non-OpenRouter selector or a model

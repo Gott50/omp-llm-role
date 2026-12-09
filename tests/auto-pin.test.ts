@@ -113,10 +113,10 @@ test("the capability off writes a bare selector and still verifies the chain", a
   // The soft `preferOwnProvider` policy is off, so the primary is bare: no
   // `@<slug>` and no primary route probe.
   assert.equal(doc.modelRoles.default, "openrouter/org/model-a:off");
-  // The per-path chain is still route-verified (spec #159), but lazily: the
-  // chain only needs `fallbackChainDepth` (2) usable entries, so the loop
-  // probes `mid` and `exp` and stops — 2 probes, not every remaining candidate.
-  assert.equal(counter.n, 2);
+  // The per-path chain is still route-verified (spec #159) in a batch of 4;
+  // the loop stops after `fallbackChainDepth` (2) usable entries, so 2 of the
+  // batch are unused — not every remaining candidate.
+  assert.equal(counter.n, 4);
   // The per-path chain is the next `fallbackChainDepth` paths in rank order;
   // the chain values are the fallback paths' own selectors, not the auto-pin.
   assert.deepEqual(doc.retry.fallbackChains["openrouter/org/model-a"], ["openrouter/org/model-a@mid:off", "openrouter/org/model-a@exp:off"]);
@@ -620,9 +620,9 @@ test("every route clean writes today's config byte for byte", async () => {
   assert.deepEqual(d.routeBlockedSlugs, []);
   assert.equal(d.pinDropped, false);
   // The clean leader ends the auto-pin walk (1 probe); the chain verification
-  // then probes lazily until it has `fallbackChainDepth` (2) usable entries
-  // (`mid`, `exp`), so 3 probes total — not every remaining candidate.
-  assert.equal(counter.n, 3);
+  // then probes a batch of 4 and stops after `fallbackChainDepth` (2) usable
+  // entries, so 5 probes total — not every remaining candidate.
+  assert.equal(counter.n, 5);
   assert.equal(autoPinBlocks(readFileSync(join(dir, "config.yml"), "utf8")), TODAYS_AUTOPIN_BLOCKS);
 });
 
@@ -639,8 +639,9 @@ test("the chain probe stops at fallbackChainDepth usable entries", async () => {
   });
   const result = await runInTempDir(dir, () => runUpdater("manual", deps, { force: true }));
   assert.equal(result.aborted, undefined);
-  // 1 auto-pin probe + 2 lazy chain probes, not 8.
-  assert.equal(counter.n, 3);
+  // 1 auto-pin probe + a batch of 4 chain probes (the loop stops after the
+  // first 2 clean entries, so 2 of the batch are unused), not 8.
+  assert.equal(counter.n, 5);
   assert.ok(counter.n < slugs.length, `expected the lazy stop to probe fewer than ${slugs.length} routes, got ${counter.n}`);
   const doc = readConfig(dir);
   assert.equal(doc.modelRoles.default, "openrouter/org/model-a@a1:off");
@@ -684,8 +685,9 @@ test("the route probe is not spent on the primary with the capability off", asyn
   const result = await runInTempDir(dir, () => runUpdater("manual", deps, { force: true }));
   assert.equal(result.aborted, undefined);
   // The primary is bare, so the auto-pin walk spends no probe. The chain is
-  // still verified (spec #159), lazily: 2 probes for the 2 usable entries.
-  assert.equal(counter.n, 2);
+  // still verified (spec #159) in a batch of 4; the loop stops after the 2
+  // usable entries, so 2 of the batch are unused.
+  assert.equal(counter.n, 4);
   assert.equal(readConfig(dir).modelRoles.default, "openrouter/org/model-a:off");
 });
 
@@ -793,13 +795,13 @@ test("a route already probed for another role is not probed again", async () => 
   const doc = readConfig(dir);
   // Both roles land on model-a and walk the same route order — so the shared
   // verdicts collapse to one probe per distinct route. The first role spends
-  // `cheap` + `mid` (auto-pin walk) + `exp` (lazy chain stop at depth 2); the
-  // second role reuses all three.
+  // `cheap` + `mid` (auto-pin walk) + a batch of 4 chain probes; the second
+  // role reuses every verdict.
   assert.equal(doc.modelRoles.default, "openrouter/org/model-a@mid:off");
   // `slow` pins `:high`, which the fixture's catalog does not advertise, so the
   // clamp runs it at `off` (the empty list is authoritative).
   assert.equal(doc.modelRoles.slow, "openrouter/org/model-a@mid:off");
-  assert.equal(counter.n, 3);
+  assert.equal(counter.n, 6);
   // The bound that proves the cache is shared: 9 routes × 2 roles = 18.
   assert.ok(counter.n < 18, `expected the shared cache to keep the count under 18, got ${counter.n}`);
 });

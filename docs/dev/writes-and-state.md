@@ -282,7 +282,10 @@ cache — so a route shared by the auto-pin and a chain entry is probed once, an
 mirrors the chain builder: it starts where the chain's `after` set starts and
 stops at the first `fallbackChainDepth` candidates that pass both the keep
 predicate and `fallbackQualityFloor`; a below-floor candidate can never be
-chained, so it is neither probed nor counted toward the stop. A blocked entry is
+chained, so it is neither probed nor counted toward the stop. Probes are issued
+in batches of up to 4 in parallel (a sequential walk costs ~0.7s per route and
+the handler has a 30s budget); the loop still stops at the first
+`fallbackChainDepth` kept entries, so a batch can waste at most 3 probes. A blocked entry is
 dropped from the chain; a chain with no usable entries is not written. The chain and the
 auto-pin therefore cannot disagree about a route. When the shared budget is
 exhausted with chain candidates still unprobed, the run keeps those entries

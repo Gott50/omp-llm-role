@@ -91,9 +91,10 @@ passing.
    a chain with no usable entries is not written. Probing is LAZY — the loop
    stops once `fallbackChainDepth` entries that pass both the keep predicate and
    `fallbackQualityFloor` are kept, it does not probe every remaining candidate
-   (3.0.1 regressed this; fixed in 3.0.2). Below-floor candidates are never
-   probed: they can never be chained, and counting them would end the window
-   before the chain's real entries. Budget
+   (3.0.1 regressed this; fixed in 3.0.2). Probes are issued in batches of up
+   to 4 in parallel, so the loop can waste at most 3 probes per role. Below-floor
+   candidates are never probed: they can never be chained, and counting them
+   would end the window before the chain's real entries. Budget
    exhaustion (shared `ROUTE_PROBE_BUDGET` = 12) leaves later candidates
    unverified and the run notes it (`route-verification budget exhausted`). The
    primary is never probed for a manual `providerPin` or a model with no route

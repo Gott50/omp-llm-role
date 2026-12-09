@@ -131,6 +131,22 @@ const CONFLICT_RETRIES = 3;
  * candidate drops the pin, exactly as an all-blocked pool does. */
 export const ROUTE_PROBE_BUDGET = 12;
 
+/** Route probes are ~0.7s each and the handler has a 30s budget; run a batch
+ * with at most this many in flight. */
+const ROUTE_PROBE_CONCURRENCY = 4;
+
+/** Run `fn` over `items` with at most `limit` in flight. */
+async function mapLimit<T>(items: readonly T[], limit: number, fn: (item: T) => Promise<void>): Promise<void> {
+  let next = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) {
+      const item = items[next++];
+      await fn(item);
+    }
+  });
+  await Promise.all(workers);
+}
+
 function mtimeOf(path: string): number {
   try {
     return statSync(path).mtimeMs;
@@ -837,8 +853,10 @@ export async function runUpdater(trigger: Trigger, deps: Deps, opts?: { force?: 
         const floor = chosen.ranked.q * settings.fallbackQualityFloor;
         let chainProbeBudgetExhausted = false;
         let keptCount = 0;
-        for (const c of candidates.slice(afterStart)) {
+        const window = candidates.slice(afterStart);
+        for (let i = 0; i < window.length; i++) {
           if (keptCount >= settings.fallbackChainDepth) break;
+          const c = window[i];
           // A below-floor or non-route-blocked candidate can never be chained:
           // skip it without spending a route probe.
           if (c.ranked.q < floor || keyBlocked(c) || probeVerdicts.get(verdictKey(c)) === "blocked") continue;
@@ -854,8 +872,28 @@ export async function runUpdater(trigger: Trigger, deps: Deps, opts?: { force?: 
                 chainProbeBudgetExhausted = true;
                 break;
               }
-              routeVerdicts.set(key, await routeProbe(token, c.catalogId, c.routeSlug));
-              routeProbesSpent++;
+              // Probe this candidate and the next few probe-needing ones in
+              // parallel: a sequential walk costs ~0.7s per route and the
+              // handler has a 30s budget. The batch is capped by the remaining
+              // need and the shared budget; the loop still stops at
+              // `fallbackChainDepth` kept entries, so a batch can waste at most
+              // `ROUTE_PROBE_CONCURRENCY - 1` probes.
+              const need = settings.fallbackChainDepth - keptCount;
+              const batchSize = Math.min(Math.max(need, ROUTE_PROBE_CONCURRENCY), ROUTE_PROBE_BUDGET - routeProbesSpent);
+              const batch: Candidate[] = [c];
+              for (let j = i + 1; j < window.length && batch.length < batchSize; j++) {
+                const c2 = window[j];
+                if (c2.ranked.q < floor || keyBlocked(c2) || probeVerdicts.get(verdictKey(c2)) === "blocked") continue;
+                if ((c2.ranked.provider ?? "openrouter") !== "openrouter" || c2.routeSlug === null) continue;
+                if (routeVerdicts.has(`${c2.catalogId}@${c2.routeSlug}`)) continue;
+                batch.push(c2);
+              }
+              await mapLimit(batch, ROUTE_PROBE_CONCURRENCY, async (b) => {
+                const slug = b.routeSlug;
+                if (slug === null) return;
+                routeVerdicts.set(`${b.catalogId}@${slug}`, await routeProbe(token, b.catalogId, slug));
+              });
+              routeProbesSpent += batch.length;
             }
           }
           if (keep(c)) keptCount++;

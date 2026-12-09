@@ -22,7 +22,10 @@ the zeroeval backend. The engine reads that backend directly.
   into the row as `index_<category>`. The models payload carries the benchmark
   scores but no `index_*` fields; the indexes payload is
   `{ <category>: { models: [{ model_id, conservative, … }] } }`. Both fetches
-  are required — without the index scores the ranking has no quality axis.
+  are required — without the index scores the ranking has no quality axis. Each
+  fetch is bounded at 4s: a dead origin answers Cloudflare's 504 only after
+  ~10s, and the refresh handler has a 30s budget, so the stale-cache fallback
+  takes over instead.
 - **Rows**: `LlmStatsRow` — `model_id` (bare id), `name`, `organization`,
   `context`, `release_date`, `multimodal`, `license`, `input_price`/`output_price`
   (unused), `throughput`/`latency` (unused), the `index_*` scores (0–100:
