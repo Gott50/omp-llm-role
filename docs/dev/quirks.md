@@ -89,9 +89,9 @@ things that only bite someone changing or debugging the code.
 - **Freshness is the UTC day, not a TTL.** Every cache is fresh while its
   `fetchedAt` is the current UTC day; the chain is fresh cache → live fetch
   (writes cache) → stale cache → no enrichment. An empty/unusable OpenRouter
-  payload is never cached, so the next run retries. llm-stats fetch failure is
-  fatal (no data at all); OpenRouter, Design Arena and writing failures are
-  non-fatal.
+  payload is never cached, so the next run retries. An llm-stats fetch failure
+  is fatal only when no stale cache exists (the stale cache is the last resort);
+  OpenRouter, Design Arena and writing failures are non-fatal.
 - **`loadRankData` refetches on a stale UTC day.** Offline analysis that must
   reuse a captured payload has to bypass `loadRankData` (or pin the cache's
   `fetchedAt` to today) — otherwise a run after midnight silently hits the
