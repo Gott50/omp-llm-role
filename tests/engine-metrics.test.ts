@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildModels, cardinalMetric, fetchDesignArenaBoard, fetchLeaderboardPage, fetchOpenRouterFind, fetchPageRecords, rankPaths, rankRole, roleLambda, type RoleDef } from "../src/engine.ts";
+import { buildModels, cardinalMetric, fetchDesignArenaBoard, fetchLeaderboardRows, fetchOpenRouterFind, fetchPageRecords, rankPaths, rankRole, roleLambda, type RoleDef } from "../src/engine.ts";
 import { METRIC_META } from "../src/explorer/explain.ts";
 import { makeModel, makeRow } from "./helpers.ts";
 
@@ -319,13 +319,13 @@ function nonOkResponse(status: number, onCancel: () => void): Response {
   return new Response(body, { status });
 }
 
-test("fetchLeaderboardPage cancels the body of a non-OK leaderboard page and throws", async () => {
+test("fetchLeaderboardRows cancels the body of a non-OK leaderboard response and throws", async () => {
   const original = globalThis.fetch;
   let cancelCalls = 0;
   globalThis.fetch = (async () => nonOkResponse(500, () => cancelCalls++)) as typeof fetch;
   try {
-    await assert.rejects(fetchLeaderboardPage("https://llm-stats.com/leaderboards/llm-leaderboard"), /HTTP 500/);
-    assert.equal(cancelCalls, 1);
+    await assert.rejects(fetchLeaderboardRows("https://api.zeroeval.com/leaderboard/models/full?justCanonicals=false"), /HTTP 500/);
+    assert.equal(cancelCalls, 2, "both the models and the indexes response bodies are released");
   } finally {
     globalThis.fetch = original;
   }

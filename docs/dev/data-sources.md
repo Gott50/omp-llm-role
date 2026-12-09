@@ -8,15 +8,21 @@ llm-stats id, and where it is cached. All fetching lives in `src/engine.ts`
 
 ## llm-stats.com — quality
 
-The leaderboard page server-renders its dataset into the Next.js RSC flight
-payload; there is no public JSON API.
+The leaderboard page no longer server-renders its dataset: its flight payload
+carries `"initialData":"$undefined"` and the page's client fetches the rows from
+the zeroeval backend. The engine reads that backend directly.
 
-- **URL**: `https://llm-stats.com/leaderboards/llm-leaderboard`
-  (`DEFAULT_URL` in `src/engine.ts`; overridable with `--url`).
-- **Extraction**: `extractFlight(html)` concatenates every
-  `self.__next_f.push([1,"…"])` string chunk; `extractJsonArray(flight,
-  '"initialData":')` returns the balanced array that follows the `initialData`
-  key. Do **not** include `[` in the search key.
+- **URLs**: `https://api.zeroeval.com/leaderboard/models/full?justCanonicals=false`
+  (`DEFAULT_URL` in `src/engine.ts`; overridable with `--url`) for the rows, and
+  `https://api.zeroeval.com/leaderboard/indexes/compact` for the `index_*`
+  scores. The indexes URL is derived from the models URL's origin
+  (`indexesUrlFor`), so a `--url` mirror keeps both on one host.
+- **Extraction**: `fetchLeaderboardRows(url)` fetches both endpoints in
+  parallel and `mergeIndexScores` folds each category's `conservative` score
+  into the row as `index_<category>`. The models payload carries the benchmark
+  scores but no `index_*` fields; the indexes payload is
+  `{ <category>: { models: [{ model_id, conservative, … }] } }`. Both fetches
+  are required — without the index scores the ranking has no quality axis.
 - **Rows**: `LlmStatsRow` — `model_id` (bare id), `name`, `organization`,
   `context`, `release_date`, `multimodal`, `license`, `input_price`/`output_price`
   (unused), `throughput`/`latency` (unused), the `index_*` scores (0–100:

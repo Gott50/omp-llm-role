@@ -1,4 +1,4 @@
-# Current state (2026-12-02)
+# Current state (2026-12-09)
 
 Dated snapshot of the ranking and the landed work as of the date in the heading —
 matched/priced/eligible counts, per-role leaders, the open defects, and the
@@ -22,6 +22,15 @@ range), so the **ranking table** moved for the `medium`-pinned roles and the
 provider-priority numbers are the 2026-11-27 measurement (spec #116) and the
 provider-pin numbers the 2026-10-11 measurement (spec #71; see the top bullet).
 Neither is re-derived on read.
+
+- Leaderboard source (2026-12-09): llm-stats.com's leaderboard page stopped
+  server-rendering its dataset (`"initialData":"$undefined"`), so every refresh
+  aborted with `No array after "\"initialData\":"`. The engine now reads the
+  zeroeval backend directly — `leaderboard/models/full` for the rows and
+  `leaderboard/indexes/compact` for the `index_*` scores. The ranking numbers
+  above are unchanged: this is a fetch-path fix, not a scoring change. The
+  zeroeval origin was returning 504 during the fix, so the live re-measurement
+  is deferred until it recovers.
 
 - Test-suite issue filing (2026-12-02, issues #161, #162): the suite drives
   real command handlers, so an error-path test (`progress.test.ts`'s throwing

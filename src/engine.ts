@@ -36,7 +36,29 @@ import {
 } from "./provider-priority.ts";
 import { effectiveThinkingLevel, IO_PRICE_RATIO, SUFFIX_LEVELS, THINKING_LADDER, THINKING_TOKEN_OVERHEAD, thinkingPriceFactor, type SuffixLevel } from "./thinking.ts";
 
-const DEFAULT_URL = "https://llm-stats.com/leaderboards/llm-leaderboard";
+// llm-stats.com's leaderboard page no longer server-renders its dataset (the
+// flight payload carries `"initialData":"$undefined"`); the page's client fetches
+// the same rows from the zeroeval backend. The models endpoint returns the rows
+// (benchmark scores, no index_*), the indexes endpoint the per-category index
+// scores, which `mergeIndexScores` folds back in.
+export const DEFAULT_URL = "https://api.zeroeval.com/leaderboard/models/full?justCanonicals=false";
+const INDEXES_PATH = "/leaderboard/indexes/compact";
+/** The `index_*` fields `LlmStatsRow`/`buildModels` read, in the indexes payload's category names. */
+const INDEX_CATEGORIES = [
+  "general",
+  "reasoning",
+  "math",
+  "code",
+  "agents",
+  "search",
+  "vision",
+  "tool_calling",
+  "long_context",
+  "communication",
+  "finance",
+  "healthcare",
+  "legal",
+] as const;
 // Caches resolve against the repo root (this module lives in <repo>/src), never
 // against cwd: the plugin runs with arbitrary cwd inside omp, while the CLI
 // keeps using the same root-level cache files as before the extraction.
@@ -1856,18 +1878,86 @@ async function loadDesignArenaBoards(refresh: boolean, cacheDir: string): Promis
   return { website: boards["models/website"] ?? null, agon: boards["agents/agon_webapps"] ?? null };
 }
 
-/**
- * Fetch the llm-stats leaderboard page. A non-OK status releases the body
- * before throwing: an unread, uncancelled response keeps undici's keep-alive
- * socket busy and the process alive after the report is written (issue #139).
- */
-export async function fetchLeaderboardPage(url: string): Promise<string> {
+/** The indexes endpoint that carries the per-category `index_*` scores, derived
+ * from the models URL's origin so a `--url` mirror keeps both on one host. */
+export function indexesUrlFor(modelsUrl: string): string {
+  return `${new URL(modelsUrl).origin}${INDEXES_PATH}`;
+}
+
+/** GET a JSON payload. A non-OK status releases the body before returning: an
+ * unread, uncancelled response keeps undici's keep-alive socket busy and the
+ * process alive after the report is written (issue #139). */
+async function fetchJson(url: string): Promise<{ ok: true; json: unknown } | { ok: false; status: number }> {
   const res = await fetch(url, { headers: { "user-agent": UA } });
   if (!res.ok) {
     await res.body?.cancel();
-    throw new Error(`Fetch failed: HTTP ${res.status} for ${url}`);
+    return { ok: false, status: res.status };
   }
-  return res.text();
+  return { ok: true, json: await res.json() };
+}
+
+/**
+ * Fold the indexes payload's per-category `conservative` scores into the model
+ * rows as `index_<category>`. The models endpoint carries the benchmark scores
+ * but no index scores; the page's old `initialData` carried both. A category
+ * absent from the payload (or a model absent from a board) yields null, the
+ * same shape the page produced.
+ */
+export function mergeIndexScores(rows: LlmStatsRow[], indexes: unknown): LlmStatsRow[] {
+  const boards: Record<string, unknown> = typeof indexes === "object" && indexes !== null ? { ...indexes } : {};
+  const byCategory = new Map<string, Map<string, number>>();
+  for (const category of INDEX_CATEGORIES) {
+    const board = boards[category];
+    if (typeof board !== "object" || board === null || !("models" in board)) continue;
+    const models = board.models;
+    if (!Array.isArray(models)) continue;
+    const scores = new Map<string, number>();
+    for (const entry of models) {
+      if (typeof entry !== "object" || entry === null) continue;
+      if (!("model_id" in entry) || typeof entry.model_id !== "string") continue;
+      if (!("conservative" in entry) || typeof entry.conservative !== "number") continue;
+      scores.set(entry.model_id, entry.conservative);
+    }
+    byCategory.set(category, scores);
+  }
+  const score = (category: string, modelId: string): number | null => byCategory.get(category)?.get(modelId) ?? null;
+  return rows.map((row) => ({
+    ...row,
+    index_general: score("general", row.model_id),
+    index_reasoning: score("reasoning", row.model_id),
+    index_math: score("math", row.model_id),
+    index_code: score("code", row.model_id),
+    index_agents: score("agents", row.model_id),
+    index_search: score("search", row.model_id),
+    index_vision: score("vision", row.model_id),
+    index_tool_calling: score("tool_calling", row.model_id),
+    index_long_context: score("long_context", row.model_id),
+    index_communication: score("communication", row.model_id),
+    index_finance: score("finance", row.model_id),
+    index_healthcare: score("healthcare", row.model_id),
+    index_legal: score("legal", row.model_id),
+  }));
+}
+
+function isLlmStatsRow(value: unknown): value is LlmStatsRow {
+  return typeof value === "object" && value !== null && "model_id" in value && typeof value.model_id === "string";
+}
+
+/**
+ * Fetch the leaderboard rows from the zeroeval backend: the models endpoint for
+ * the rows, the indexes endpoint for the `index_*` scores. Both are required —
+ * without the index scores the ranking has no quality axis.
+ */
+export async function fetchLeaderboardRows(url: string): Promise<LlmStatsRow[]> {
+  const indexesUrl = indexesUrlFor(url);
+  const [models, indexes] = await Promise.all([fetchJson(url), fetchJson(indexesUrl)]);
+  if (!models.ok) throw new Error(`Fetch failed: HTTP ${models.status} for ${url}`);
+  if (!indexes.ok) throw new Error(`Fetch failed: HTTP ${indexes.status} for ${indexesUrl}`);
+  const rows = models.json;
+  if (!Array.isArray(rows) || rows.length === 0 || !isLlmStatsRow(rows[0])) {
+    throw new Error("Could not extract leaderboard rows from the models payload");
+  }
+  return mergeIndexScores(rows, indexes.json);
 }
 
 /** The OpenRouter `find` payload, or the non-OK status. The body is cancelled on
@@ -1930,11 +2020,7 @@ export async function loadRankData(opts?: {
     console.error(`using cache ${cachePath} (fetched ${fetchedAt})`);
   } else {
     onProgress?.({ label: "fetching leaderboard" });
-    const flight = extractFlight(await fetchLeaderboardPage(url));
-    rows = extractJsonArray(flight, `"initialData":`) as LlmStatsRow[];
-    if (!Array.isArray(rows) || rows.length === 0 || !rows[0].model_id) {
-      throw new Error("Could not extract leaderboard rows from page payload");
-    }
+    rows = await fetchLeaderboardRows(url);
     fetchedAt = new Date().toISOString();
     source = url;
     writeCache(cachePath, fetchedAt, source, rows);

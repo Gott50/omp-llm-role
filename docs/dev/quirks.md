@@ -9,11 +9,12 @@ things that only bite someone changing or debugging the code.
 
 ## Data sources and joins
 
-- **llm-stats has no public API.** The leaderboard page server-renders its
-  dataset into the Next.js RSC flight payload (`self.__next_f.push([1,"..."])`
-  chunks ending in an `initialData: [...]` array); the script extracts that
-  array. The extraction depends on the page's `initialData` key — do not include
-  `[` in the search key.
+- **llm-stats' leaderboard page no longer carries its dataset.** The page's
+  flight payload now says `"initialData":"$undefined"`; the rows come from
+  `api.zeroeval.com/leaderboard/models/full` and the `index_*` scores from
+  `api.zeroeval.com/leaderboard/indexes/compact`. The old RSC extraction
+  (`extractFlight` + `extractJsonArray(flight, '"initialData":')`) still exists
+  for the OpenRouter model pages (`"queries":`), not for the leaderboard.
 - **OpenRouter p50 values are rolling routed-traffic windows** (30 minutes for
   the `find` table, longer and per-provider for the model pages): tok/s numbers
   and close score orderings shift between runs. A captured payload is not ground

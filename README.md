@@ -367,7 +367,8 @@ node --test tests/
   `modelRoles`). `--top N` rows per role (default 10); `--json` machine payload;
   `--out FILE` write instead of stdout; `--refresh` bypass both caches; `--all`
   include opt-in roles (`designer`) — the default ranks the nine built-in roles
-  only; `--url` override the llm-stats page URL.
+  only; `--url` override the zeroeval models endpoint (the indexes endpoint is
+  derived from its origin).
 - `src/cli/create-role.ts` — add/update one role in the settings lock file (validated,
   backup + atomic write); `--dry-run` validates without writing, `--json` prints
   the payload.

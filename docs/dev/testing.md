@@ -535,6 +535,15 @@ passing.
     `createProgressRenderer` clears on `done`/`aborted`, no-ops without a
     setter, and swallows a host throw.
 
+42. **Leaderboard source** (`leaderboard-source.test.ts`) — `loadRankData`
+    against a stubbed `globalThis.fetch` serving the current page shape
+    (`"initialData":"$undefined"`) and the zeroeval endpoints: the rows come
+    from `leaderboard/models/full`, the `index_*` scores from
+    `leaderboard/indexes/compact` (`mergeIndexScores`), a model absent from a
+    board gets null, the dead page is never fetched, and the merged rows are
+    what the daily cache stores. `engine-metrics.test.ts` keeps the non-OK
+    body-cancel contract for both responses.
+
 ## Live checks
 
 - **Refresh progress widget (spec #160)** — a cold session start (empty

@@ -32,7 +32,7 @@ import { promisify } from "node:util";
 import { assessFocusMetric, type FocusMetricAssessment } from "../agent-create.ts";
 import { catalogFromOmpModelsJson, enrichCatalogData, resolveProviderVariant, type CatalogEntry } from "../availability.ts";
 import { cachedSourceInfo, loadDeclaredSources } from "../benchmark-sources.ts";
-import { computeRankings, effectiveThinkingLevel, loadRankData, paretoFrontier, roleLambda, type Model, type Ranked, type RoleDef } from "../engine.ts";
+import { computeRankings, DEFAULT_URL, effectiveThinkingLevel, loadRankData, paretoFrontier, roleLambda, type Model, type Ranked, type RoleDef } from "../engine.ts";
 import { focusMetricsOf } from "../explorer/explain.ts";
 import { providerLevelSuffix } from "../provider-priority.ts";
 import { DEFAULT_ROLES as ROLES, readPluginSettingsMap, resolveSettings, type ResolvedSettings } from "../settings.ts";
@@ -310,7 +310,7 @@ export function reportRoles(_settings: ResolvedSettings | undefined, all: boolea
 
 async function main(): Promise<number> {
   const args = process.argv.slice(2);
-  let url = "https://llm-stats.com/leaderboards/llm-leaderboard";
+  let url = DEFAULT_URL;
   let top = 10;
   let asJson = false;
   let outPath: string | null = null;

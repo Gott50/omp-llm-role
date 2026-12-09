@@ -11,11 +11,6 @@ function flightHtml(payload: string): string {
   return `<script>self.__next_f.push([1,${JSON.stringify(payload)}])</script>`;
 }
 
-/** The leaderboard page's flight payload: `"initialData":` followed by the rows. */
-function leaderboardHtml(rows: unknown[]): string {
-  return flightHtml(`"initialData":${JSON.stringify(rows)}`);
-}
-
 /** A model page's flight payload: the React-Query state carrying the endpoint rows. */
 function modelPageHtml(rows: unknown[]): string {
   return flightHtml(`"queries":${JSON.stringify([{ state: { data: rows } }])}`);
@@ -58,8 +53,11 @@ test("loadRankData emits per-source progress and keeps every cache under cacheDi
   const originalFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const url = String(input);
-    if (url.includes("llm-stats.com/leaderboards")) {
-      return new Response(leaderboardHtml(MODELS.map((id) => makeRow({ model_id: id, index_general: 40 }))));
+    if (url.includes("api.zeroeval.com/leaderboard/models/full")) {
+      return new Response(JSON.stringify(MODELS.map((id) => makeRow({ model_id: id }))));
+    }
+    if (url.includes("api.zeroeval.com/leaderboard/indexes/compact")) {
+      return new Response(JSON.stringify({ general: { models: MODELS.map((id) => ({ model_id: id, conservative: 40 })) } }));
     }
     if (url.includes("/api/frontend/v1/models/find")) return new Response(JSON.stringify(findPayload()));
     if (url.startsWith("https://openrouter.ai/")) {
