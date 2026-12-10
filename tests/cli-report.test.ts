@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { test } from "node:test";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { pathToFileURL } from "node:url";
 import { enrichCatalogData, type CatalogEntry } from "../src/availability.ts";
 import { computeRankings, rankPaths, type Model, type RoleDef } from "../src/engine.ts";
 import { formatModelRolesYaml, formatRankings, reportRoles } from "../src/cli/llm-role-rank.ts";
@@ -180,23 +180,6 @@ test("a role with no resolvable model keeps the comment placeholder", () => {
   assert.match(yaml, /^ {2}default: # no catalog match for model-a$/m);
 });
 
-test("invalid plugin settings abort the report with the errors on stderr", () => {
-  // The CLI reads the lock file from $HOME; a throwaway HOME carries an invalid
-  // `switchMargin`, which must abort before any fetch.
-  const home = mkdtempSync(join(tmpdir(), "llm-role-cli-home-"));
-  const plugins = join(home, ".omp", "plugins");
-  mkdirSync(plugins, { recursive: true });
-  writeFileSync(
-    join(plugins, "omp-plugins.lock.json"),
-    JSON.stringify({ settings: { "omp-llm-role": { switchMargin: "x" } } }),
-  );
-  const cli = join(dirname(fileURLToPath(import.meta.url)), "..", "src", "cli", "llm-role-rank.ts");
-  const res = spawnSync(process.execPath, [cli], { env: { ...process.env, HOME: home }, encoding: "utf8" });
-  assert.equal(res.status, 1);
-  assert.match(res.stderr, /^omp-llm-role settings invalid:\n {2}switchMargin: /m);
-  assert.equal(res.stdout, "");
-});
-
 test("importing the CLI module has no side effects: no live fetch, no omp spawn", () => {
   // The report module used to call `main()` at import time, so importing it from
   // this test ran a live ranking fetch and `omp models ls`. The entry guard keeps
@@ -210,16 +193,18 @@ test("importing the CLI module has no side effects: no live fetch, no omp spawn"
   assert.equal(out, "");
 });
 
-test("a tuned lock changes only the provider keys, never the role set or weights", () => {
+test("a tuned lock changes nothing in the public report, including provider discounts", () => {
   const catalog = [...OPENROUTER, entry("flocta", "model-a")];
   const tuned = {
     "roles.default.cacheHitRate": 0.9,
     "roles.default.filters.maxPriceUsdPerM": 1,
     "roles.default.filters.minContextTokens": 1000000,
     "roles.smol.weights.price": 0.9,
+    providerDiscounts: { flocta: 0.75 },
   };
   // The tuned defs would re-rank (a 1 $/M cap drops model-b/model-c, a 1M
-  // context floor drops everything); the report must ignore them.
+  // context floor drops everything) and the discount would re-price flocta; the
+  // report must ignore all of it.
   assert.equal(report(tuned, models(), catalog), defaultReport(models(), catalog));
   // The role set and weights are the shipped defaults, not the lock's.
   const roles = reportRoles(resolveSettings(lockSettings(tuned)).settings, false);

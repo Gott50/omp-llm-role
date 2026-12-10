@@ -35,7 +35,7 @@ import { cachedSourceInfo, loadDeclaredSources } from "../benchmark-sources.ts";
 import { computeRankings, DEFAULT_URL, effectiveThinkingLevel, loadRankData, paretoFrontier, roleLambda, type Model, type Ranked, type RoleDef } from "../engine.ts";
 import { focusMetricsOf } from "../explorer/explain.ts";
 import { providerLevelSuffix } from "../provider-priority.ts";
-import { DEFAULT_ROLES as ROLES, readPluginSettingsMap, resolveSettings, type ResolvedSettings } from "../settings.ts";
+import { DEFAULT_ROLES as ROLES, type ResolvedSettings } from "../settings.ts";
 
 const execFileP = promisify(execFile);
 
@@ -298,7 +298,7 @@ export function formatModelRolesYaml(rankings: Record<string, Ranked[]>, roles: 
  * The roles the report ranks: the shipped defaults (the `--all` filter keeps
  * every role, otherwise the enabled ones). The committed report is a shipped
  * artifact, so a machine's tuned defs (`cacheHitRate`, price caps, endpoint
- * filters) must never leak into it.
+ * filters) and its provider discounts must never leak into it.
  */
 export function reportRoles(_settings: ResolvedSettings | undefined, all: boolean): Record<string, RoleDef> {
   return Object.fromEntries(Object.entries(ROLES).filter(([, d]) => all || d.enabled !== false));
@@ -331,23 +331,11 @@ async function main(): Promise<number> {
 
   // Shipped defaults rank the omp built-in roles only; `--all` adds opt-in roles
   // (designer) — which also pulls in their exclusive sources (Design Arena).
-  // The plugin settings (the lock file's `omp-llm-role` map) supply ONLY the
-  // provider discounts, so the report's suggested selectors match the plugin's
-  // run. The role set and every other knob stay the shipped defaults:
-  // the committed report is a shipped artifact, so a machine's tuned defs
-  // (cacheHitRate, price caps, endpoint filters) must never leak into it. No
-  // lock entry keeps today's behavior exactly: the shipped defaults and an
-  // empty priority list.
-  const raw = readPluginSettingsMap();
-  const resolved = Object.keys(raw).length > 0 ? resolveSettings(raw) : null;
-  // Invalid settings abort the report, as they abort the plugin's run: a report
-  // built on a half-valid lock would suggest selectors the plugin never writes.
-  if (resolved !== null && resolved.errors.length > 0) {
-    console.error("omp-llm-role settings invalid:");
-    for (const e of resolved.errors) console.error(`  ${e}`);
-    return 1;
-  }
-  const roles = reportRoles(resolved?.settings, all);
+  // The committed report is a shipped artifact: it must not read the machine's
+  // plugin lock at all. A user's tuned defs (`cacheHitRate`, price caps,
+  // endpoint filters) and provider discounts are user-specific and must never
+  // influence the public ranking.
+  const roles = reportRoles(undefined, all);
   const { models, fetchedAt, source, orMatched, orPriced } = await loadRankData({ refresh, url, roles });
   // The omp catalog gates the thinking price factor per model (a model whose
   // thinking[] excludes the role's level is priced bare, matching the plugin's
@@ -363,7 +351,7 @@ async function main(): Promise<number> {
   }
   enrichCatalogData(models, catalog);
 
-  const rankings = computeRankings(models, roles, resolved?.settings.providerDiscounts ?? {});
+  const rankings = computeRankings(models, roles);
 
   let report: string;
   if (asJson) {

@@ -119,7 +119,10 @@ own throughput and its own `priceEff` from its own price:
   the global `providerDiscounts` record (default `{}`; each value a finite
   number in `[0, 1]`); `rankPaths`/`rankRole`/`computeRankings` take it as a
   parameter, and every ranking/config-decision caller passes
-  `settings.providerDiscounts`. The legacy `providerPriority`/`providerBonus`
+  `settings.providerDiscounts` — except the public report CLI
+  (`src/cli/llm-role-rank.ts`), which ranks the shipped defaults with no
+  discounts so a user's `providerDiscounts` never influences the committed
+  `docs/llm-role-rankings.md`. The legacy `providerPriority`/`providerBonus`
   keys are deprecated: a lock file carrying them loads with a warning and the
   next settings write strips them (see writes-and-state.md).
 

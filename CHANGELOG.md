@@ -8,6 +8,14 @@ Entry and version-bump policy: [`docs/dev/releasing.md`](docs/dev/releasing.md).
 
 ## [Unreleased]
 
+### Fixed
+
+- **The public ranking report no longer reads the machine's plugin lock.** The
+  committed `docs/llm-role-rankings.md` is a shipped artifact; a user's
+  `providerDiscounts` (and every other tuned setting) must not influence it. The
+  CLI now ranks the shipped defaults with no provider discounts, so the report
+  is reproducible from the shipped code and the live data.
+
 ## [3.1.2] - 2026-12-10
 
 ### Fixed
