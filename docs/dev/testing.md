@@ -480,7 +480,9 @@ passing.
     row's provider selector (`<provider>/<catalog-id>` for a non-OpenRouter
     provider, `openrouter/<catalog-id>@<slug>` for the gateway route) and the
     module's entry guard (`main()` only when run directly); the report row is
-    the model's best path (provider, price, discount, `q`, `value`). The SPA
+    the model's best path (provider, price, discount, `q`, `value`). The
+    report's ranking step (`reportRankings`) ignores the lock's
+    `providerDiscounts`, so a tuned lock leaves the report byte-identical. The SPA
     (`explorer-spa.test.ts`): the provider column with its price-source marker,
     the explain provider lines, and
     the settings/role-editor inputs. The updater's daily refresh (once per day,

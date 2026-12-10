@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { enrichCatalogData, type CatalogEntry } from "../src/availability.ts";
 import { computeRankings, rankPaths, type Model, type RoleDef } from "../src/engine.ts";
-import { formatModelRolesYaml, formatRankings, reportRoles } from "../src/cli/llm-role-rank.ts";
+import { formatModelRolesYaml, formatRankings, reportRankings, reportRoles } from "../src/cli/llm-role-rank.ts";
 import { DEFAULT_ROLES, readPluginSettingsMap, resolveSettings } from "../src/settings.ts";
 import { makeModel } from "./helpers.ts";
 
@@ -45,7 +45,7 @@ function report(settingsMap: Record<string, unknown>, models: Model[], catalog: 
   const { settings } = resolveSettings(lockSettings(settingsMap));
   const roles = reportRoles(settings, all);
   enrichCatalogData(models, catalog);
-  return formatModelRolesYaml(computeRankings(models, roles), roles, catalog);
+  return formatModelRolesYaml(reportRankings(models, roles, settings), roles, catalog);
 }
 
 /** The report with no plugin settings: the shipped defaults, no provider
@@ -53,7 +53,7 @@ function report(settingsMap: Record<string, unknown>, models: Model[], catalog: 
 function defaultReport(models: Model[], catalog: CatalogEntry[], all = false): string {
   const roles = reportRoles(undefined, all);
   enrichCatalogData(models, catalog);
-  return formatModelRolesYaml(computeRankings(models, roles), roles, catalog);
+  return formatModelRolesYaml(reportRankings(models, roles, undefined), roles, catalog);
 }
 
 // Uniform quality metrics -> q = (v+20)/80: A 1.375, B 1.25, C 1.125. A fresh

@@ -18,7 +18,7 @@ the extension's `/refresh-roles`, `/explore-roles` and `/create-agent`.
 
 | File | Role |
 |---|---|
-| `src/cli/llm-role-rank.ts` | Report surface. Thin CLI over `src/engine.ts`: parses `--top/--json/--out/--refresh/--all/--url`, calls `loadRankData` + `computeRankings`, renders the per-role markdown tables and the suggested `modelRoles` YAML (resolved through `resolveVariant`). No exports; `main()` runs at import. |
+| `src/cli/llm-role-rank.ts` | Report surface. Thin CLI over `src/engine.ts`: parses `--top/--json/--out/--refresh/--all/--url`, calls `loadRankData` + `reportRankings` (shipped defaults, no provider discounts), renders the per-role markdown tables and the suggested `modelRoles` YAML (resolved through `resolveVariant`). Exports `formatRankings`, `formatModelRolesYaml`, `reportRoles`, `reportRankings`; `main()` runs only when the module is the entry point. |
 | `src/cli/create-role.ts` | `node src/cli/create-role.ts --name <role> --weights m=w,...` — writes one validated role into the settings lock file through `writeRoleSettings`. |
 
 ### `src/` core

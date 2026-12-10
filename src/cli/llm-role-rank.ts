@@ -304,6 +304,19 @@ export function reportRoles(_settings: ResolvedSettings | undefined, all: boolea
   return Object.fromEntries(Object.entries(ROLES).filter(([, d]) => all || d.enabled !== false));
 }
 
+/**
+ * The report's ranking step. Exported as the seam the regression test drives:
+ * the public report must rank the shipped defaults with no provider discounts,
+ * so a lock's `providerDiscounts` never reaches `computeRankings`.
+ */
+export function reportRankings(
+  models: Model[],
+  roles: Record<string, RoleDef>,
+  _settings: ResolvedSettings | undefined,
+): Record<string, Ranked[]> {
+  return computeRankings(models, roles);
+}
+
 // ---------------------------------------------------------------------------
 // Main
 // ---------------------------------------------------------------------------
@@ -351,7 +364,7 @@ async function main(): Promise<number> {
   }
   enrichCatalogData(models, catalog);
 
-  const rankings = computeRankings(models, roles);
+  const rankings = reportRankings(models, roles, undefined);
 
   let report: string;
   if (asJson) {
