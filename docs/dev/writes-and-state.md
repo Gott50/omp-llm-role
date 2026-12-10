@@ -82,7 +82,12 @@ Rules the algorithm enforces:
   three conflicts abort with `CONFLICT_ABORT`.
 - **Lock.** The whole read-patch-write runs under the advisory refresh lock
   (below); a lock it cannot acquire returns `"locked"` and the caller aborts
-  (or no-ops, for the day-gated sync).
+  (or no-ops, for the day-gated sync). The lock records an owner token (pid +
+  per-run nonce). A stale (> 60 s) lock is moved aside atomically and its token
+  re-read before it is broken, so a newer run's lock is never deleted; a release
+  deletes the lock only when its content is still this run's token. A run that
+  outlives the session-start handler therefore cannot break or delete a newer
+  run's lock.
 
 ## The settings lock file and the feature flags
 
@@ -251,10 +256,14 @@ exactly the failure the endpoint gates cannot see (spec #90: the live config hel
 `deepseek/deepseek-v4.1-flash@relace`, which 404'd on every revert).
 
 **No routable candidate → no pin.** If every candidate is `blocked` (or the
-budget runs out with no clean candidate), no pin is written: the selector stays
-**bare** and OpenRouter routes the request itself, instead of omp failing on an
-unroutable `@<slug>`. `Decision.pinDropped` is true in that case (see *State,
-history, lock*), and the run notes it.
+count budget `ROUTE_PROBE_BUDGET` runs out with no clean candidate), no pin is
+written: the selector stays **bare** and OpenRouter routes the request itself,
+instead of omp failing on an unroutable `@<slug>`. `Decision.pinDropped` is true
+in that case (see *State, history, lock*), and the run notes it. The wall-clock
+run budget (issue #163) is a different cut: when it stops the walk before a
+route is probed, that unprobed route is **usable** (the existing `undefined`
+verdict semantics), so the first unprobed route is pinned as unverified rather
+than dropping the pin; the run notes the exhausted phase.
 
 A manual `roles.<role>.providerPin` **wins** over the automatic choice and stays
 a **hard** gate (a model with no matching route is ineligible). It is **never
@@ -509,7 +518,7 @@ settings entry the global behavior is unchanged.
 | `llm-role-history.jsonl` | one JSON row per completed run: `{ ts, trigger, keyMeta{isFreeTier, limitRemaining, creditsRemaining}, decisions[], switchMargin? }` | append-only decision log |
 | `llm-role-usage.jsonl` | one JSON row per assistant turn: `{ ts, role, model, provider, input, output, cacheRead, cacheWrite, cost }` | the per-role usage ledger (spec #81) the explorer's per-task price resolves its token profile from |
 | `llm-role-projects.json` | `{ projects: [{ root, lastUsed }] }` | the plugin's memory of the projects where `/project-roles` was used (the explorer's scope list) |
-| `.llm-role-refresh.lock` | `O_EXCL` create, holds `"<pid> <iso>"` | serializes concurrent session starts; stale (> 60 s) locks are unlinked and retried once |
+| `.llm-role-refresh.lock` | `O_EXCL` create, holds an owner token (`"<pid> <nonce>"`) | serializes concurrent session starts; a stale (> 60 s) lock is broken only after its token is re-read and confirmed, and a release deletes the lock only when it still holds this run's token |
 | `llm-role-error-reports.json` | `{ reports: [{ fingerprint, label, title, firstSeen, lastSeen, createdDay?, offeredDay?, count, action, issueNumber?, issueUrl? }], dayCount: { day, count } }` | what the opt-in `errorReporting` path filed, offered or suppressed |
 
 - `switchMargin` is present on a history row **only** when a per-run override was

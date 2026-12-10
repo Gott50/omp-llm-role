@@ -183,6 +183,18 @@ things that only bite someone changing or debugging the code.
   (`{mode, efforts[], …}`) which `extDeps` normalizes to the CLI's string array.
   In print/headless mode `ctx.ui.notify` is a no-op, so the extension mirrors
   decisions and aborts to stderr.
+- **omp's `session_start` handler budget is 30s and is not configurable.** A
+  cold refresh can outlast it (the probe/verification phases dominate; the
+  leaderboard fetch is bounded at 4s). The handler now races the run against a
+  25s deadline and the run finishes in the background; its completion work
+  (defect report, progress-widget clear, config write, model switch) is attached
+  to the run promise, not the handler. The run budget (20s) stops *new* probes
+  but cannot cancel an in-flight probe (the probe's own timeout is 20s), so the
+  run can finish a few seconds after the handler returns. A run that finishes
+  after the first prompt skips the model switch (the empty-conversation guard),
+  which is the intended tradeoff. A subagent session skips the refresh entirely
+  (`ctx.agent.kind !== "main"`), so a short-lived child cannot start a run that
+  is cut off mid-flight.
 - **A running omp session keeps the old in-process plugin code.** After a plugin
   update (or a `link` to a changed tree), a session that was already running
   still executes the module it loaded at start; a write from that stale code can

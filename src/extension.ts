@@ -2,11 +2,15 @@
  * omp extension entry (runs in-process under Bun inside omp): a day-gated
  * session_start refresh plus the /refresh-roles command.
  *
- * The session-start run is deferred through ctx.setTimeout so launch latency is
- * unaffected and a throw is contained (a raw setTimeout throw would tear the
- * session down). runUpdater owns all notifications — switches/errors on
- * session-start, every decision line for the manual command — so the handlers
- * here only surface unexpected failures.
+ * The session-start run is started immediately and raced against a deadline
+ * shorter than omp's 30s handler budget: a run that outlives it finishes in the
+ * background, and its completion work (defect report, progress clear, config
+ * write, model switch) is attached to the run promise, not the handler. The run
+ * itself is never deferred through ctx.setTimeout (an unref'd timer is cleared
+ * on session_shutdown, so a short-lived session could exit before the write).
+ * runUpdater owns all notifications — switches/errors on session-start, every
+ * decision line for the manual command — so the handlers here only surface
+ * unexpected failures.
  */
 
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
@@ -44,6 +48,9 @@ const WEB_DIR = fileURLToPath(new URL("../web", import.meta.url));
 type ExtContext = {
   hasUI: boolean;
   cwd: string;
+  /** The session's agent kind: the daily refresh and the model switch run only
+   *  in the main agent, never in a subagent. */
+  agent: { kind: string };
   ui: {
     notify(message: string, level?: "info" | "warning" | "error"): void;
     /** Interactive prompts; absent in print/RPC mode (guard on `hasUI`). */
@@ -652,27 +659,64 @@ export function registerRefreshRoles(pi: ExtensionAPI, run: typeof runUpdater = 
   });
 }
 
+/** omp's `session_start` handler budget is 30s and is not configurable. The run
+ *  gets a wall-clock budget that leaves room for the write; the handler races it
+ *  against a slightly larger deadline so a run that overruns still finishes in
+ *  the background instead of surfacing an extension-timeout error. */
+export const SESSION_START_RUN_BUDGET_MS = 20_000;
+export const SESSION_START_DEADLINE_MS = 25_000;
+
+/** Resolve when `promise` settles or `ms` elapses, whichever comes first. The
+ *  timer is unref'd and cleared, so a settled run leaves no pending handle. */
+async function raceDeadline(promise: Promise<void>, ms: number): Promise<void> {
+  const { promise: deadline, resolve } = Promise.withResolvers<void>();
+  const timer = setTimeout(resolve, ms);
+  timer.unref?.();
+  try {
+    await Promise.race([promise, deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * The day-gated session-start refresh. Extracted from the registration so the
+ * deadline behavior can be driven with a stub runner: the real run reaches the
+ * network, the race must not. The run's completion work (defect report, progress
+ * clear) is attached to the run promise, not the handler, so it still happens
+ * after the handler returns; the promise catches its own throw, so a late
+ * failure cannot become an uncaught exception.
+ */
+export function registerSessionStart(
+  pi: ExtensionAPI,
+  run: typeof runUpdater = runUpdater,
+  opts: { budgetMs?: number; deadlineMs?: number } = {},
+): void {
+  const budgetMs = opts.budgetMs ?? SESSION_START_RUN_BUDGET_MS;
+  const deadlineMs = opts.deadlineMs ?? SESSION_START_DEADLINE_MS;
+  pi.on("session_start", async (_event, ctx: ExtContext) => {
+    // A subagent session must not start a run that is cut off mid-flight and
+    // leaves a stale lock; the model switch has the same guard.
+    if (ctx.agent.kind !== "main") return;
+    const runPromise = (async () => {
+      try {
+        const runResult = await run("session-start", extDeps(pi, ctx), { budgetMs });
+        reportDefect(ctx, "session-start", runResult.defect);
+      } catch (err) {
+        reportCommandError(ctx, "session-start", err);
+      } finally {
+        clearProgressWidget(ctx);
+      }
+    })();
+    await raceDeadline(runPromise, deadlineMs);
+  });
+}
+
 export default function (pi: ExtensionAPI) {
   /** Loopback explorer owned by this session binding (null until launched). */
   let explorer: ExplorerHandle | null = null;
 
-  pi.on("session_start", async (_event, ctx: ExtContext) => {
-    // Awaited, not deferred: the day-gated write must land — and the empty-
-    // conversation session model must switch — before the first prompt is
-    // dispatched. A ctx.setTimeout callback is unref'd and cleared on
-    // session_shutdown, so a short-lived session (omp -p, subagent) can exit
-    // before a deferred run finishes (observed live: probe walk cut off
-    // mid-loop, no write). runUpdater catches its own abort paths; a throw
-    // here is contained by handler dispatch (extension error channel).
-    try {
-      const runResult = await runUpdater("session-start", extDeps(pi, ctx));
-      reportDefect(ctx, "session-start", runResult.defect);
-    } catch (err) {
-      reportCommandError(ctx, "session-start", err);
-    } finally {
-      clearProgressWidget(ctx);
-    }
-  });
+  registerSessionStart(pi);
 
   // Provider display (spec #77): keep the live model's name suffixed with its
   // provider pin. Never pi.setModel — that would wipe omp's in-flight fallback

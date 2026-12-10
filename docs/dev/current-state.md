@@ -1,4 +1,4 @@
-# Current state (2026-12-09)
+# Current state (2026-12-10)
 
 Dated snapshot of the ranking and the landed work as of the date in the heading —
 matched/priced/eligible counts, per-role leaders, the open defects, and the
@@ -22,6 +22,22 @@ range), so the **ranking table** moved for the `medium`-pinned roles and the
 provider-priority numbers are the 2026-11-27 measurement (spec #116) and the
 provider-pin numbers the 2026-10-11 measurement (spec #71; see the top bullet).
 Neither is re-derived on read.
+
+- Session-start budget (2026-12-10, issue #163): a cold refresh could outlast
+  omp's 30s `session_start` handler budget (the probe/verification phases, not
+  the fetch). The run now takes a wall-clock budget (`Deps.now` seam; the
+  session-start trigger passes 20s, the manual trigger none) and stops issuing
+  new probes at the deadline, keeping the unverified entries and noting the
+  exhausted phase. The handler races the run against a 25s deadline and returns
+  while the run finishes in the background; the run's completion work is
+  attached to the run promise. The refresh lock records an owner token, so a run
+  that outlives the handler cannot break or delete a newer run's lock. The
+  refresh runs only in the main agent. Measured phase split (warm rankings, live
+  probes, 20s budget): rankings 4.1s (the zeroeval fetch timed out and fell back
+  to the stale cache), key 0.7s, availability 0.6s, whitelist 0.3s, roles 20.8s
+  (the budget stopped the chain route verification at 20s; the in-flight batch
+  finished at 26.5s and the run wrote). The zeroeval origin was still returning
+  504, so a true cold-cache measurement is deferred. No ranking change.
 
 - Leaderboard source (2026-12-09): llm-stats.com's leaderboard page stopped
   server-rendering its dataset (`"initialData":"$undefined"`), so every refresh

@@ -62,6 +62,12 @@ export type Deps = {
   getCatalog(): Promise<CatalogEntry[]>;
   notify(lines: string[]): void;
   nowUtcDay(): string;
+  /**
+   * Clock (ms) for the run budget. Production defaults to `Date.now`; tests
+   * advance it deterministically so a slow probe can exhaust the budget without
+   * real time passing.
+   */
+  now?(): number;
   /** DI seams for tests; production defaults to the engine and the lock-file settings. */
   getRankData?(): Promise<RankData>;
   getSettings?(): Promise<Record<string, unknown>>;
@@ -192,7 +198,8 @@ const CONFLICT_ABORT = `omp-llm-role: config.yml kept changing underneath (${CON
  * throws ConfigEditError (caller aborts) on a structural surprise.
  */
 export function writePatch(configPath: string, dir: string, patch: ConfigPatch): { status: "written" | "noop" | "conflict" | "locked"; before: string | null } {
-  if (!acquireLock(dir)) return { status: "locked", before: null };
+  const token = acquireLock(dir);
+  if (token === null) return { status: "locked", before: null };
   try {
     for (let attempt = 0; attempt < CONFLICT_RETRIES; attempt++) {
       let text: string;
@@ -208,7 +215,7 @@ export function writePatch(configPath: string, dir: string, patch: ConfigPatch):
     }
     return { status: "conflict", before: null };
   } finally {
-    releaseLock(dir);
+    releaseLock(dir, token);
   }
 }
 
@@ -246,6 +253,7 @@ async function providerMergedCatalog(
   deps: Deps,
   notes: string[],
   onProvider?: (provider: string, done: number, total: number) => void,
+  stop?: () => boolean,
 ): Promise<CatalogEntry[]> {
   const catalog = await deps.getCatalog();
   if (providers.length === 0) return catalog;
@@ -254,6 +262,9 @@ async function providerMergedCatalog(
   let fetched = false;
   for (const [index, provider] of providers.entries()) {
     if (!(provider in cached)) {
+      // The refresh is optional: a slow `omp models refresh` subprocess must not
+      // consume the whole run budget. Cached providers are free and still used.
+      if (stop?.() === true) break;
       const refresh = await (deps.refreshProviderCatalog ?? refreshProviderCatalog)(provider);
       const rows = await (deps.getProviderCatalog ?? getProviderCatalog)(provider);
       if (rows !== null) {
@@ -310,7 +321,11 @@ function chainLevelsCurrent(existing: readonly string[], def: RoleDef, models: r
   return true;
 }
 
-export async function runUpdater(trigger: Trigger, deps: Deps, opts?: { force?: boolean; dryRun?: boolean; switchMargin?: number }): Promise<RunResult> {
+export async function runUpdater(
+  trigger: Trigger,
+  deps: Deps,
+  opts?: { force?: boolean; dryRun?: boolean; switchMargin?: number; budgetMs?: number },
+): Promise<RunResult> {
   const notifyAll = trigger !== "session-start" || opts?.dryRun === true;
   // Best-effort: a throwing renderer must never abort the refresh.
   const emit = (event: RefreshProgress): void => {
@@ -326,6 +341,26 @@ export async function runUpdater(trigger: Trigger, deps: Deps, opts?: { force?: 
     return { decisions: [], wrote: false, aborted: lines[0] };
   };
   try {
+    const notes: string[] = [];
+    // Wall-clock budget (issue #163): omp's session_start handler has a 30s
+    // budget that is not configurable, and the probe/verification phases can
+    // outlast it on a cold run. The run stops issuing new probes at the
+    // deadline, keeps the entries it could not verify (an `undefined` verdict is
+    // usable), notes the exhausted phase, and still writes the decision. Cached
+    // verdicts are free and are never blocked. The deadline starts at the run
+    // start, so the fetch and the write are inside the same budget.
+    const now = deps.now ?? Date.now;
+    const budgetMs = opts?.budgetMs;
+    const deadline = budgetMs !== undefined && Number.isFinite(budgetMs) && budgetMs > 0 ? now() + budgetMs : null;
+    const budgetNotes = new Set<string>();
+    const budgetStop = (phase: string): boolean => {
+      if (deadline === null || now() < deadline) return false;
+      if (!budgetNotes.has(phase)) {
+        budgetNotes.add(phase);
+        notes.push(`omp-llm-role: ${phase} stopped at the ${budgetMs}ms budget — unverified entries kept; run /refresh-roles for full verification`);
+      }
+      return true;
+    };
     // Project-aware resolution (issue #27): when the project has its own role
     // config, the whole run — config, state, history, lock — is scoped to
     // `<cwd>/.omp`; otherwise the global agent dir is used exactly as before.
@@ -406,7 +441,6 @@ export async function runUpdater(trigger: Trigger, deps: Deps, opts?: { force?: 
       ]);
     }
 
-    const notes: string[] = [];
     // Legacy provider-preference keys (spec #116) are replaced by
     // `providerDiscounts`: warn on load; the next settings write strips them.
     const legacy = legacyProviderKeys(raw);
@@ -418,8 +452,13 @@ export async function runUpdater(trigger: Trigger, deps: Deps, opts?: { force?: 
     // replace the session catalog's rows for that provider. Best-effort — a
     // failed refresh or read degrades to the session catalog with a note.
     const refreshProviders = (deps.providerIds?.() ?? providerIds()).filter((p) => p !== "openrouter");
-    const mergedCatalog = await providerMergedCatalog(refreshProviders, today, deps, notes, (provider, done, total) =>
-      emit({ phase: "provider-catalog", detail: provider, done, total }),
+    const mergedCatalog = await providerMergedCatalog(
+      refreshProviders,
+      today,
+      deps,
+      notes,
+      (provider, done, total) => emit({ phase: "provider-catalog", detail: provider, done, total }),
+      () => budgetStop("provider-catalog refresh"),
     );
     const eligible = filterCatalog(mergedCatalog, tier);
     // Keyed-catalog availability: fetched once per run and shared
@@ -596,6 +635,7 @@ export async function runUpdater(trigger: Trigger, deps: Deps, opts?: { force?: 
         const key = verdictKey(candidate);
         let verdict = probeVerdicts.get(key);
         if (verdict === undefined) {
+          if (budgetStop("model probe walk")) break;
           verdict = await probe(token, id);
           probeVerdicts.set(key, verdict);
         }
@@ -651,6 +691,7 @@ export async function runUpdater(trigger: Trigger, deps: Deps, opts?: { force?: 
           let verdict = probeVerdicts.get(key);
           if (verdict === undefined) {
             if (probesSpent >= PROBE_BUDGET) break;
+            if (budgetStop("cheapest-mode probe")) break;
             verdict = await probe(token, c.catalogId);
             probeVerdicts.set(key, verdict);
             probesSpent++;
@@ -729,7 +770,7 @@ export async function runUpdater(trigger: Trigger, deps: Deps, opts?: { force?: 
       if (kept && autoPinApplies(def) && chosenProvider === "openrouter" && chosenRouteSlug !== null) {
         const key = `${chosen.catalogId}@${chosenRouteSlug}`;
         let verdict = routeVerdicts.get(key);
-        if (verdict === undefined && routeProbesSpent < ROUTE_PROBE_BUDGET) {
+        if (verdict === undefined && routeProbesSpent < ROUTE_PROBE_BUDGET && !budgetStop("kept-route re-verify")) {
           verdict = await routeProbe(token, chosen.catalogId, chosenRouteSlug);
           routeVerdicts.set(key, verdict);
           routeProbesSpent++;
@@ -758,6 +799,11 @@ export async function runUpdater(trigger: Trigger, deps: Deps, opts?: { force?: 
         let verdict = routeVerdicts.get(key);
         if (verdict === undefined) {
           if (routeProbesSpent >= ROUTE_PROBE_BUDGET) break;
+          if (budgetStop("auto-pin route walk")) {
+            // Unverified is usable: pin the route rather than dropping the pin.
+            autoSlug = r.providerSlug;
+            break;
+          }
           verdict = await routeProbe(token, chosen.catalogId, r.providerSlug);
           routeVerdicts.set(key, verdict);
           routeProbesSpent++;
@@ -872,6 +918,10 @@ export async function runUpdater(trigger: Trigger, deps: Deps, opts?: { force?: 
                 chainProbeBudgetExhausted = true;
                 break;
               }
+              // The wall-clock budget is an additional bound: stop issuing new
+              // route probes, keep the unverified entries, and let the run
+              // write. `budgetStop` already recorded the exhausted phase.
+              if (budgetStop("fallback-chain route verification")) break;
               // Probe this candidate and the next few probe-needing ones in
               // parallel: a sequential walk costs ~0.7s per route and the
               // handler has a 30s budget. The batch is capped by the remaining
@@ -891,6 +941,10 @@ export async function runUpdater(trigger: Trigger, deps: Deps, opts?: { force?: 
               await mapLimit(batch, ROUTE_PROBE_CONCURRENCY, async (b) => {
                 const slug = b.routeSlug;
                 if (slug === null) return;
+                // The batch is issued in parallel, but each worker still checks
+                // the deadline before its own probe: a batch set up just before
+                // the deadline must not issue every probe.
+                if (budgetStop("fallback-chain route verification")) return;
                 routeVerdicts.set(`${b.catalogId}@${slug}`, await routeProbe(token, b.catalogId, slug));
               });
               routeProbesSpent += batch.length;

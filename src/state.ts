@@ -5,12 +5,14 @@
  * - `llm-role-state.json` — day gate, managed roles, last selectors, chain keys
  *   the plugin owns, and the pre-write `modelRoles` snapshot (manual rollback aid).
  * - `llm-role-history.jsonl` — append-only decision log, one row per completed run.
- * - `.llm-role-refresh.lock` — O_EXCL create; serializes concurrent session starts.
- *   Stale (> 60 s) locks are unlinked and retried once; an uncontended failure
- *   makes the caller no-op.
+ * - `.llm-role-refresh.lock` — O_EXCL create holding an owner token; serializes
+ *   concurrent session starts. A stale (> 60 s) lock is broken only after its
+ *   token is re-read and confirmed, and a release deletes only this run's lock;
+ *   an uncontended failure makes the caller no-op.
  */
 
-import { appendFileSync, closeSync, mkdirSync, openSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { appendFileSync, closeSync, linkSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { isRecord } from "./guards.ts";
@@ -103,14 +105,20 @@ function statSyncSafe(path: string): number | null {
   }
 }
 
-/** O_EXCL lock create; stale (> 60 s) locks are broken and retried once. False = someone else holds it. */
-export function acquireLock(dir: string): boolean {
+/**
+ * O_EXCL lock create; stale (> 60 s) locks are broken and retried once.
+ * Returns the owner token (pid + per-run nonce) on success, `null` when another
+ * run holds the lock. The token is the lock's content: `releaseLock` and the
+ * stale break both verify it, so a run that outlives the handler can neither
+ * delete a newer run's lock nor break a live one.
+ */
+export function acquireLock(dir: string, token: string = `${process.pid} ${randomUUID()}`): string | null {
   const path = join(dir, ".llm-role-refresh.lock");
   const attempt = (): boolean => {
     try {
       const fd = openSync(path, "wx");
       try {
-        writeFileSync(fd, `${process.pid} ${new Date().toISOString()}`);
+        writeFileSync(fd, token);
       } finally {
         closeSync(fd);
       }
@@ -119,22 +127,63 @@ export function acquireLock(dir: string): boolean {
       return false;
     }
   };
-  if (attempt()) return true;
+  if (attempt()) return token;
   const mtime = statSyncSafe(path);
-  if (mtime !== null && Date.now() - mtime > 60_000) {
-    try {
-      unlinkSync(path);
-    } catch {
-      return false; // someone else broke it first
-    }
-    return attempt();
+  if (mtime === null || Date.now() - mtime <= 60_000) return null;
+  // Stale: move the lock aside atomically, then confirm it is still the one we
+  // observed. A newer run that replaced it between the stat and the rename is
+  // put back untouched.
+  let observed: string;
+  try {
+    observed = readFileSync(path, "utf8");
+  } catch {
+    return null;
   }
-  return false;
+  const aside = `${path}.${token.replace(/\s+/g, "-")}.stale`;
+  try {
+    renameSync(path, aside);
+  } catch {
+    return null; // someone else broke it first
+  }
+  let moved: string;
+  try {
+    moved = readFileSync(aside, "utf8");
+  } catch {
+    moved = "";
+  }
+  if (moved !== observed) {
+    // A newer lock was renamed aside: restore it without clobbering a lock that
+    // appeared at the path meanwhile.
+    try {
+      linkSync(aside, path);
+    } catch {
+      // path already re-created — leave the newer lock in place
+    }
+    try {
+      unlinkSync(aside);
+    } catch {
+      // already gone
+    }
+    return null;
+  }
+  try {
+    unlinkSync(aside);
+  } catch {
+    // already gone
+  }
+  return attempt() ? token : null;
 }
 
-export function releaseLock(dir: string): void {
+/** Release the lock only when it is still ours: a newer run's lock is never deleted. */
+export function releaseLock(dir: string, token: string): void {
+  const path = join(dir, ".llm-role-refresh.lock");
   try {
-    unlinkSync(join(dir, ".llm-role-refresh.lock"));
+    if (readFileSync(path, "utf8") !== token) return;
+  } catch {
+    return; // already gone
+  }
+  try {
+    unlinkSync(path);
   } catch {
     // already gone
   }

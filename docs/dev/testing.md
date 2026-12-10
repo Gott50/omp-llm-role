@@ -322,7 +322,10 @@ passing.
     slug (`routeBlockedSlugs`); `unknown` is usable and stays pinned; every route
     blocked writes a bare selector and sets `pinDropped`; the notify lines carry
     `; route-blocked: …` and `; pin dropped (no routable route)`; an all-blocked
-    pool issues at most `ROUTE_PROBE_BUDGET` probes; a verdict cached for one role
+    pool issues at most `ROUTE_PROBE_BUDGET` probes; the wall-clock run budget
+    (issue #163) stops the walk before a route is probed, and that unprobed
+    route is usable, so the first unprobed route is pinned as unverified rather
+    than dropping the pin; a verdict cached for one role
     is reused by another; two blocked routes sharing a provider slug are recorded
     once; and the capability off, a manual pin, a locked role, a disabled role and
     a model with no gate-passing route never consult the probe (a throwing stub
@@ -545,6 +548,22 @@ passing.
     what the daily cache stores; a failed fetch falls back to a stale cache
     instead of aborting. `engine-metrics.test.ts` keeps the non-OK body-cancel
     contract for both responses.
+
+43. **Run budget, lock owner, session-start deadline** (`refresh-budget.test.ts`,
+    `session-start.test.ts`, issue #163) — the updater's injected `Deps.now`
+    clock advances deterministically: a slow probe stub exhausts the budget, the
+    run still writes, the note names the phase and the budget, and the day gate
+    and history row are still stamped; a second role reuses the first role's
+    cached verdicts after the budget is spent and still decides; the
+    provider-catalog refresh is skipped under the budget and the session catalog
+    is used. The lock: a stale (> 60 s) lock is broken only after its token is
+    re-read, a live lock is not broken, a release never deletes a newer run's
+    lock, and a run that cannot acquire the lock does not write. The extracted
+    `registerSessionStart` with a stub runner: a run that outlives the deadline
+    lets the handler resolve and the run's completion (the widget clear) still
+    runs; a run that settles is awaited and its defect reported; a throwing run
+    is contained as a warning; a subagent session skips the refresh; the run
+    receives the session-start budget.
 
 ## Live checks
 

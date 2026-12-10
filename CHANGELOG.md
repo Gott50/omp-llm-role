@@ -8,6 +8,18 @@ Entry and version-bump policy: [`docs/dev/releasing.md`](docs/dev/releasing.md).
 
 ## [Unreleased]
 
+### Fixed
+
+- **A cold session start no longer surfaces an extension-timeout error.** The
+  refresh now takes a wall-clock budget: at the deadline it stops issuing new
+  probes, keeps the entries it could not verify, notes the exhausted phase, and
+  still writes the decision. The `session_start` handler races the run against a
+  deadline shorter than omp's 30s handler budget and returns while the run
+  finishes in the background; the run's notifications, defect report, progress
+  widget and config write still happen. The refresh runs only in the main agent,
+  and the refresh lock records an owner token so a run that outlives the handler
+  cannot break or delete a newer run's lock. (issue #163)
+
 ## [3.1.1] - 2026-12-09
 
 ### Fixed
