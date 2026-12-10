@@ -6,15 +6,14 @@ per-issue work log below. It is refreshed by
 regenerating the report (`node src/cli/llm-role-rank.ts --all --out docs/llm-role-rankings.md`) and
 copying the new numbers here; release prose belongs in
 [`../../CHANGELOG.md`](../../CHANGELOG.md), not in this file. The model-level
-ranking numbers below are the 2026-11-29 measurement (regenerated for the
+ranking numbers below are the 2026-12-10 measurement (regenerated for the
 per-path ranking, #150; the per-path scoring changed values and prices and
-moved some leaders). The pool held at 456 models; the daily caches moved the
-OpenRouter join —
-throughput 152 → 151 and priced 151 → 150 — and the eligible count 144 → 143 for
-the eight non-vision roles (cache drift, not the code). The image roles shrank
-further because of the capability gate (vision 83 → 81, designer 100 → 98): two
-models whose OpenRouter catalog row is text-only no longer count as
-image-capable, whatever the llm-stats `multimodal` flag says.
+moved some leaders). The pool is 462 models; the OpenRouter join is 149
+matched/priced, and the eligible count is 142 for the eight non-vision roles.
+The image roles are vision 80 and designer 98: the capability gate drops models
+whose OpenRouter catalog row is text-only, whatever the llm-stats `multimodal`
+flag says. The public report ranks the shipped defaults with no provider
+discounts, so a user's `providerDiscounts` cannot move these numbers.
 Spec #128 pins every role to a concrete thinking level and prices each model at
 the level it will actually run (the pin clamped to the model's advertised
 range), so the **ranking table** moved for the `medium`-pinned roles and the
@@ -22,6 +21,14 @@ range), so the **ranking table** moved for the `medium`-pinned roles and the
 provider-priority numbers are the 2026-11-27 measurement (spec #116) and the
 provider-pin numbers the 2026-10-11 measurement (spec #71; see the top bullet).
 Neither is re-derived on read.
+
+- Public report discount isolation (2026-12-10): the report CLI no longer reads
+  the plugin lock. It ranks the shipped defaults with no provider discounts, so
+  a user's `providerDiscounts` (e.g. `{ flocta: 0.75 }`) cannot move the
+  committed `docs/llm-role-rankings.md`. The regenerated report drops the
+  `−75%` flocta rows and the `disc`/`base` columns are `—`; the `default` leader
+  moves from the discounted flocta Gemini 4 Neon to the undiscounted OpenRouter
+  Gemini 4 Neon. Released as 3.1.3.
 
 - Session-start budget (2026-12-10, issue #163): a cold refresh could outlast
   omp's 30s `session_start` handler budget (the probe/verification phases, not
