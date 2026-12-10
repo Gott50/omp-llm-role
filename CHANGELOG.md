@@ -8,6 +8,8 @@ Entry and version-bump policy: [`docs/dev/releasing.md`](docs/dev/releasing.md).
 
 ## [Unreleased]
 
+## [3.1.3] - 2026-12-10
+
 ### Fixed
 
 - **The public ranking report no longer reads the machine's plugin lock.** The
@@ -1189,7 +1191,8 @@ install routes verified end-to-end).
   showed it disabled again until the server restarted. Every request now
   re-reads the lock file (`getState()`), so a reload reflects the Export.
 
-[Unreleased]: https://github.com/Gott50/omp-llm-role/compare/v3.1.2...HEAD
+[Unreleased]: https://github.com/Gott50/omp-llm-role/compare/v3.1.3...HEAD
+[3.1.3]: https://github.com/Gott50/omp-llm-role/releases/tag/v3.1.3
 [3.1.2]: https://github.com/Gott50/omp-llm-role/releases/tag/v3.1.2
 [3.1.1]: https://github.com/Gott50/omp-llm-role/releases/tag/v3.1.1
 [3.1.0]: https://github.com/Gott50/omp-llm-role/releases/tag/v3.1.0
