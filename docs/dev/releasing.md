@@ -116,6 +116,21 @@ path, plus `marketplace update` + `upgrade` to a bumped catalog version), and
 
 ## Status
 
+- **3.1.3 published by CD 2026-12-10** (run 48509262800, tag push): the guard
+  and the npm floor passed, `npm publish` completed over OIDC trusted publishing,
+  and the GitHub Release was created. Verified: `dist-tags.latest` = `3.1.3`,
+  npm's `gitHead` = `b8fb2b2` (the tag's commit), the GitHub Release is present,
+  and the published tarball's `docs/llm-role-rankings.md` has **0** `−75%` rows.
+  The release carries the public-report discount isolation: the report CLI no
+  longer reads the plugin lock and ranks the shipped defaults with no provider
+  discounts, so a user's `providerDiscounts` cannot move the committed report.
+- **3.1.2 published by CD 2026-12-10** (run 48505556483, tag push): the guard
+  and the npm floor passed, `npm publish` completed over OIDC trusted publishing,
+  and the GitHub Release was created. Verified: npm's `gitHead` = `4612742` (the
+  tag's commit) and the GitHub Release is present. The release carries the
+  session-start wall-clock budget, the handler deadline race, the main-agent
+  gate, and the owner-token refresh lock (issue #163). Its committed report was
+  generated with the machine's `providerDiscounts`; 3.1.3 corrects that.
 - **1.9.1 published by CD 2026-11-29** (run 46246438894, tag push): the guard
   and the npm floor passed, `npm publish` completed over OIDC trusted publishing
   with a provenance attestation, and the GitHub Release was created. Verified:
