@@ -27,9 +27,9 @@ Neither is re-derived on read.
   persistence (#165), the static-provider catalog skip (#166) and the readable
   counts (#167). The report was regenerated at the cut and moved with the daily
   caches — 462 → 474 models, matched 149/462 → 153/474, priced 149 → 153,
-  eligible 142 → 146 (vision 80 → 83, designer 98 → 103) — and the leaders moved
-  (`default`/`slow` Gemini 4 Neon, `vision` Kimi K3.1 Pro, `plan` Muse Spark 1.3,
-  `designer` Inkling 2 Small; `smol`/`commit`/`tiny`/`task`/`advisor`
+  eligible 142 → 146 (vision 80 → 83, designer 98 → 103) — and the ranking-table
+  #1s moved (`default`/`slow` Gemini 4 Neon, `vision` Kimi K3.1 Pro, `plan` Muse
+  Spark 1.3, `designer` Inkling 2 Small; `smol`/`commit`/`tiny`/`task`/`advisor`
   DeepSeek-V4.1-Flash-1017), so the numbers below are the 2026-12-19 measurement.
   Published by CD (run 50493540172, tag push): the guard and the npm floor
   passed, `npm publish` completed over OIDC trusted publishing, and the GitHub
