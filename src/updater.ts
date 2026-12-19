@@ -435,7 +435,8 @@ export async function runUpdater(
     // silently truncate a deep chain. The ceiling protects the session-start
     // wall-clock budget only; a manual run (no deadline) is uncapped, so
     // `/refresh-roles` can verify the full chain. The same budget bounds the
-    // model walk and both route walks, so one phase cannot starve the other.
+    // model walk and both route walks, so one phase cannot starve the other
+    // silently: a starved phase is reported by the budget-exhausted note.
     const roleProbeBudget = probeBudget(settings.fallbackChainDepth, deadline !== null ? PROBE_BUDGET_CEILING : null);
     manualBudgetLarger = probeBudget(settings.fallbackChainDepth, null) > roleProbeBudget;
 
