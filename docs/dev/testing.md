@@ -506,9 +506,7 @@ passing.
     the settings/role-editor inputs. The updater's daily refresh (once per day,
     best-effort, the fresh-catalog use, the session-catalog fallback, the
     static-provider and no-rows notes) is covered by the updater seam (item 31's
-    fake-deps harness). The static note is emitted once with the model count,
-    reappears after the `discovery` block is removed, and the set is pruned when
-    the provider is removed. **The provider-priority agreement fixture** in
+    fake-deps harness). **The provider-priority agreement fixture** in
     `selection-preview.test.ts` extends the preview-vs-run agreement (item 38) to
     a provider-priority case, so the preview and the run cannot drift on the
     provider, the selector or the chain. **The provider-discounts seam**
