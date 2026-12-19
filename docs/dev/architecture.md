@@ -141,7 +141,10 @@ The omp extension injects the production `Deps`; tests inject fakes.
    `omp models refresh <provider>` then `omp models ls --json` filtered to the
    provider (`providerMergedCatalog` in `src/updater.ts`, seams in
    `src/provider-catalog.ts`) — and replaces the session catalog's rows for that
-   provider with the fresh ones. A failed refresh or read degrades to the session
+   provider with the fresh ones. A provider whose `models.yml` entry has no
+   `discovery` block is **static**: both subprocesses are skipped, the session
+   rows are used, and the discovery snippet is noted once (issue #166). A failed
+   refresh or read degrades to the session
    catalog with a note; the fresh rows are cached in
    `cache/provider-catalog-fetched-data.json` (data-sources.md, *omp catalog —
    provider availability*). The merged catalog is what

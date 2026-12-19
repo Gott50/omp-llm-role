@@ -22,6 +22,13 @@ provider-priority numbers are the 2026-11-27 measurement (spec #116) and the
 provider-pin numbers the 2026-10-11 measurement (spec #71; see the top bullet).
 Neither is re-derived on read.
 
+- Static-provider catalog skip (2026-12-19, issue #166): a provider whose
+  `models.yml` entry has no `discovery` block no longer runs
+  `omp models refresh`/`omp models ls` every day. The run uses the session
+  catalog rows and notes the discovery snippet once (with the model count),
+  recorded in `notedStaticProviders` and pruned to the current providers. A
+  provider with `discovery` keeps the live refresh. No ranking change.
+
 - Route-verdict persistence (2026-12-19, issue #165): route-probe verdicts
   (`catalogId@slug` → `ok`/`blocked`) now persist in `llm-role-state.json` for
   24h, so a deep fallback chain makes progress across runs instead of

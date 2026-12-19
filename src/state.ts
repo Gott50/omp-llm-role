@@ -33,6 +33,10 @@ export type PluginState = {
   /** Route-probe verdicts persisted across runs (issue #165), so a deep
    *  fallback chain makes progress instead of re-probing the same prefix. */
   routeVerdicts: RouteVerdictRow[];
+  /** Providers whose static-catalog note has already been emitted (issue #166),
+   *  so the discovery snippet is not repeated every day. Pruned to the current
+   *  `providerIds()` on load. */
+  notedStaticProviders: string[];
 };
 
 export function freshState(): PluginState {
@@ -44,6 +48,7 @@ export function freshState(): PluginState {
     managedDisabledAgents: [],
     previousModelRoles: null,
     routeVerdicts: [],
+    notedStaticProviders: [],
   };
 }
 
@@ -105,6 +110,7 @@ export function loadState(dir = agentDir()): PluginState {
     managedDisabledAgents: stringArray(parsed.managedDisabledAgents),
     previousModelRoles: isRecord(parsed.previousModelRoles) ? stringRecord(parsed.previousModelRoles) : null,
     routeVerdicts: routeVerdictRows(parsed.routeVerdicts),
+    notedStaticProviders: stringArray(parsed.notedStaticProviders),
   };
 }
 

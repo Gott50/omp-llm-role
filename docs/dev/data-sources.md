@@ -512,11 +512,15 @@ fakes.
 
 **The static-provider note.** The plugin never writes `models.yml`. When a
 set-up provider's entry carries no `discovery` block (`providerDiscovery`,
-a line-oriented `models.yml` scan — no runtime YAML dependency), the run notes
-the exact snippet to add once:
-`@<provider>: catalog is static — add discovery: { type: openai-models-list } to
-its models.yml entry`. After the user adds it, the daily refresh keeps the list
-current.
+a line-oriented `models.yml` scan — no runtime YAML dependency), the provider is
+**static**: the run skips both subprocesses, uses the session catalog's rows
+(the same `models.yml` source), and notes the exact snippet once (issue #166):
+`@<provider>: catalog is static (<N> models from models.yml) — add discovery:
+{ type: openai-models-list } to its models.yml entry`. The provider is recorded
+in `notedStaticProviders` so the note is not repeated; the set is pruned to the
+current `providerIds()` on load. A static provider with no rows gets only the
+`no catalog rows — the provider is not used` note. After the user adds the
+`discovery` block, the daily refresh keeps the list current.
 
 **The price caveat.** The catalog cost is omp's **reference hydration** of the
 model's list price, not the provider's own rate. With

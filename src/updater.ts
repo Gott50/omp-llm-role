@@ -254,14 +254,16 @@ export function resolveProjectDir(): string | null {
  * Best-effort: a failed refresh or read keeps the session rows and notes why;
  * nothing here aborts the run. The fresh rows are cached per UTC day, so a
  * later `/refresh-roles` the same day skips the subprocess. A provider whose
- * `models.yml` entry has no `discovery` block is noted with the exact snippet
- * to add (the plugin never writes `models.yml`).
+ * `models.yml` entry has no `discovery` block is static: both subprocesses are
+ * skipped, the session rows are used, and the exact snippet to add is noted
+ * once (issue #166; the plugin never writes `models.yml`).
  */
 async function providerMergedCatalog(
   providers: readonly string[],
   today: string,
   deps: Deps,
   notes: string[],
+  notedStatic: Set<string>,
   onProvider?: (provider: string, done: number, total: number) => void,
   stop?: () => boolean,
 ): Promise<CatalogEntry[]> {
@@ -271,6 +273,26 @@ async function providerMergedCatalog(
   const cached = readProviderCatalogCache(today, cachePath) ?? {};
   let fetched = false;
   for (const [index, provider] of providers.entries()) {
+    if (providerDiscovery(provider) === "static") {
+      // A static provider's `models.yml` list is the only source: the refresh
+      // can only re-read it, so skip both subprocesses and use the session
+      // rows. A stale cached entry is dropped so the session rows win.
+      if (provider in cached) {
+        delete cached[provider];
+        fetched = true;
+      }
+      const rows = catalog.filter((c) => c.provider === provider);
+      if (rows.length === 0) {
+        notes.push(`@${provider}: no catalog rows — the provider is not used`);
+      } else if (!notedStatic.has(provider)) {
+        notes.push(
+          `@${provider}: catalog is static (${rows.length} models from models.yml) — add discovery: { type: openai-models-list } to its models.yml entry`,
+        );
+        notedStatic.add(provider);
+      }
+      onProvider?.(provider, index + 1, providers.length);
+      continue;
+    }
     if (!(provider in cached)) {
       // The refresh is optional: a slow `omp models refresh` subprocess must not
       // consume the whole run budget. Cached providers are free and still used.
@@ -286,9 +308,6 @@ async function providerMergedCatalog(
         const reason = refresh.ok ? "catalog read failed" : (refresh.reason ?? "unknown");
         notes.push(`@${provider}: catalog refresh failed (${reason}) — using the session catalog`);
       }
-    }
-    if (providerDiscovery(provider) === "static") {
-      notes.push(`@${provider}: catalog is static — add discovery: { type: openai-models-list } to its models.yml entry`);
     }
     onProvider?.(provider, index + 1, providers.length);
   }
@@ -388,6 +407,10 @@ export async function runUpdater(
     const dir = projectDir ?? agentDir();
     const state = loadState(dir);
     const today = deps.nowUtcDay();
+    // The static-catalog note is emitted once per provider; prune the set to
+    // the providers still set up in `models.yml` (issue #166).
+    const allProviderIds = deps.providerIds?.() ?? providerIds();
+    state.notedStaticProviders = state.notedStaticProviders.filter((p) => allProviderIds.includes(p));
     const raw = (await deps.getSettings?.()) ?? readPluginSettingsMap(projectDir !== null ? { global: PLUGIN_SETTINGS_PATH, project: projectLockPath() } : undefined);
     const { settings, errors } = resolveSettings(raw);
     if (errors.length > 0) return abort([`omp-llm-role settings invalid, no write:`, ...errors.map((e) => `  ${e}`)]);
@@ -473,15 +496,18 @@ export async function runUpdater(
     // provider's catalog is refreshed once per UTC day and its fresh rows
     // replace the session catalog's rows for that provider. Best-effort — a
     // failed refresh or read degrades to the session catalog with a note.
-    const refreshProviders = (deps.providerIds?.() ?? providerIds()).filter((p) => p !== "openrouter");
+    const refreshProviders = allProviderIds.filter((p) => p !== "openrouter");
+    const notedStatic = new Set(state.notedStaticProviders);
     const mergedCatalog = await providerMergedCatalog(
       refreshProviders,
       today,
       deps,
       notes,
+      notedStatic,
       (provider, done, total) => emit({ phase: "provider-catalog", detail: provider, done, total }),
       () => budgetStop("provider-catalog refresh"),
     );
+    state.notedStaticProviders = [...notedStatic];
     const eligible = filterCatalog(mergedCatalog, tier);
     // Keyed-catalog availability: fetched once per run and shared
     // across roles. Never throws — an unavailable allowlist degrades to the

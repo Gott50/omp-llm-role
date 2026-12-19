@@ -993,13 +993,78 @@ test("a failed provider catalog read degrades to the session catalog with a note
   assert.ok(notified.some((l) => l.includes("@flocta: catalog refresh failed (provider flocta not found) — using the session catalog")));
 });
 
-test("a static provider is noted with the discovery snippet", async () => {
+test("a static provider skips the refresh and is noted once with the model count", async () => {
   const dir = setupAgentDir("other: 1\n");
   writeFileSync(join(dir, "models.yml"), ["providers:", "  flocta:", "    baseUrl: https://example.test/v1", ""].join("\n"));
   const notified: string[] = [];
-  const deps = providerDeps(providerModels(), dir, { notify: (lines) => notified.push(...lines) });
+  let refreshes = 0;
+  let reads = 0;
+  const deps = providerDeps(providerModels(), dir, {
+    notify: (lines) => notified.push(...lines),
+    refreshProviderCatalog: async (provider) => {
+      refreshes++;
+      return { provider, ok: true };
+    },
+    getProviderCatalog: async () => {
+      reads++;
+      return null;
+    },
+  });
   await runInTempDir(dir, () => runUpdater("manual", deps, { force: true }));
-  assert.ok(notified.some((l) => l.includes("@flocta: catalog is static — add discovery: { type: openai-models-list } to its models.yml entry")));
+  // A static provider's models.yml list is the only source: neither subprocess
+  // runs, and the note names the model count.
+  assert.equal(refreshes, 0);
+  assert.equal(reads, 0);
+  assert.ok(
+    notified.some((l) => l.includes("@flocta: catalog is static (1 models from models.yml) — add discovery: { type: openai-models-list } to its models.yml entry")),
+    notified.join("\n"),
+  );
+});
+
+test("the static-catalog note is emitted once across runs", async () => {
+  const dir = setupAgentDir("other: 1\n");
+  writeFileSync(join(dir, "models.yml"), ["providers:", "  flocta:", "    baseUrl: https://example.test/v1", ""].join("\n"));
+  const first: string[] = [];
+  const deps1 = providerDeps(providerModels(), dir, { notify: (lines) => first.push(...lines) });
+  await runInTempDir(dir, () => runUpdater("manual", deps1, { force: true }));
+  assert.ok(first.some((l) => l.includes("@flocta: catalog is static")));
+
+  const second: string[] = [];
+  const deps2 = providerDeps(providerModels(), dir, { notify: (lines) => second.push(...lines) });
+  await runInTempDir(dir, () => runUpdater("manual", deps2, { force: true }));
+  assert.ok(!second.some((l) => l.includes("@flocta: catalog is static")), second.join("\n"));
+});
+
+test("the static-catalog set is pruned when the provider is removed", async () => {
+  const dir = setupAgentDir("other: 1\n");
+  writeFileSync(join(dir, "models.yml"), ["providers:", "  flocta:", "    baseUrl: https://example.test/v1", ""].join("\n"));
+  const deps1 = providerDeps(providerModels(), dir);
+  await runInTempDir(dir, () => runUpdater("manual", deps1, { force: true }));
+  const state1 = JSON.parse(readFileSync(join(dir, "llm-role-state.json"), "utf8")) as { notedStaticProviders: string[] };
+  assert.deepEqual(state1.notedStaticProviders, ["flocta"]);
+
+  // The provider is no longer set up: the next run prunes the set.
+  const deps2 = providerDeps(providerModels(), dir, { providerIds: () => [] });
+  await runInTempDir(dir, () => runUpdater("manual", deps2, { force: true }));
+  const state2 = JSON.parse(readFileSync(join(dir, "llm-role-state.json"), "utf8")) as { notedStaticProviders: string[] };
+  assert.deepEqual(state2.notedStaticProviders, []);
+});
+
+test("a provider with discovery keeps the live refresh", async () => {
+  const dir = setupAgentDir("other: 1\n");
+  writeFileSync(
+    join(dir, "models.yml"),
+    ["providers:", "  flocta:", "    baseUrl: https://example.test/v1", "    discovery:", "      type: openai-models-list", ""].join("\n"),
+  );
+  let refreshes = 0;
+  const deps = providerDeps(providerModels(), dir, {
+    refreshProviderCatalog: async (provider) => {
+      refreshes++;
+      return { provider, ok: true };
+    },
+  });
+  await runInTempDir(dir, () => runUpdater("manual", deps, { force: true }));
+  assert.equal(refreshes, 1);
 });
 
 test("a provider with no catalog rows is noted and not used", async () => {

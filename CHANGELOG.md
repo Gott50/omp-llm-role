@@ -10,6 +10,14 @@ Entry and version-bump policy: [`docs/dev/releasing.md`](docs/dev/releasing.md).
 
 ### Changed
 
+- **Static providers skip the daily catalog refresh.** A provider whose
+  `models.yml` entry has no `discovery` block can only re-read the same list, so
+  the run no longer spawns `omp models refresh`/`omp models ls` for it. It uses
+  the session catalog rows and notes the discovery snippet once, with the model
+  count; the provider is recorded in `notedStaticProviders` and pruned to the
+  current providers. A provider with `discovery` keeps the live refresh. (issue
+  #166)
+
 - **Route verdicts persist across runs.** A deep fallback chain re-probed the
   same prefix every day and never reached the rest. `ok`/`blocked` verdicts now
   live in `llm-role-state.json` for 24h (pruned to the current catalog's
