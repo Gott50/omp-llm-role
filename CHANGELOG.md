@@ -8,6 +8,19 @@ Entry and version-bump policy: [`docs/dev/releasing.md`](docs/dev/releasing.md).
 
 ## [Unreleased]
 
+### Changed
+
+- **The per-role probe budget scales with the fallback chain depth.** A fixed
+  12-probe cap silently truncated a deep chain: the probe window is
+  `1 + fallbackChainDepth`, so a depth-50 chain could never be verified. The
+  budget is now `max(12, depth + 1)` capped at 24 and bounds both the model
+  probe walk and the route walks (auto-pin, kept-route re-verify, chain
+  verification), so one phase cannot starve the other. The wall-clock budget
+  remains the only session-start bound. The budget-exhausted note names the
+  binding cap and the number of unverified chain entries; the wall-clock note's
+  `/refresh-roles` advice appears only for a run that had a deadline. (issue
+  #164)
+
 ## [3.1.3] - 2026-12-10
 
 ### Fixed

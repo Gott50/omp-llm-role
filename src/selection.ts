@@ -61,6 +61,18 @@ export type Decision = {
  * cannot drift from the run's. */
 export const PROBE_BUDGET = 12;
 
+/** Hard ceiling on the derived per-role probe budget. A pathological
+ * `fallbackChainDepth` must not turn the session-start run into a long walk;
+ * the wall-clock budget remains the only session-start bound. */
+export const PROBE_BUDGET_CEILING = 24;
+
+/** The per-role probe budget: the probe window is `1 + fallbackChainDepth`, so
+ * the walk must be able to reach the chain the user configured. Never below the
+ * base cap, never above the ceiling. */
+export function probeBudget(fallbackChainDepth: number): number {
+  return Math.min(PROBE_BUDGET_CEILING, Math.max(PROBE_BUDGET, fallbackChainDepth + 1));
+}
+
 /** A ranked model resolved to a concrete catalog id. The unmerged view (issue
  * #137) adds the serving path: `path` (`openrouter@<slug>` or a provider id),
  * `routeSlug` (the OpenRouter route slug, else null) and `selector` (the full
@@ -544,7 +556,8 @@ export function agentDisablePatch(
  * first, then rank order, and stops when `1 + fallbackChainDepth` clean
  * candidates exist AND — when the incumbent is clean — `fallbackChainDepth`
  * clean candidates lie beyond it. Every candidate is clean here, so the window
- * is a prefix of the walk order, capped at `PROBE_BUDGET`, returned in rank
+ * is a prefix of the walk order, capped at `probeBudget(fallbackChainDepth)`,
+ * returned in rank
  * order (the walk sorts its pool by index). `currentIdx` is the incumbent's
  * index in `candidates`, or -1 when there is none (or it is key-blocked, so it
  * is not in `candidates` at all).
@@ -557,12 +570,13 @@ export function probeWindow<C extends { ranked: Ranked }>(candidates: readonly C
   if (currentIdx >= 0) order.push(currentIdx);
   for (let i = 0; i < candidates.length; i++) if (i !== currentIdx) order.push(i);
   const target = 1 + fallbackChainDepth;
+  const budget = probeBudget(fallbackChainDepth);
   const currentClean = currentIdx >= 0;
   const window: number[] = [];
   let cleanCount = 0;
   let cleanAfterCurrent = 0;
   for (const idx of order) {
-    if (window.length >= PROBE_BUDGET) break;
+    if (window.length >= budget) break;
     window.push(idx);
     cleanCount++;
     if (currentClean && idx > currentIdx) cleanAfterCurrent++;

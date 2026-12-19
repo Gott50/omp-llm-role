@@ -24,7 +24,7 @@ import { PLUGIN_SETTINGS_PATH, legacyProviderKeys, projectLockPath, readPluginSe
 import { discoverAgentPins } from "./agent-pins.ts";
 import { registerProject } from "./project-registry.ts";
 import { agentDir, acquireLock, appendHistory, loadState, releaseLock, saveState } from "./state.ts";
-import { agentDisablePatch, buildChains, chainPlanFor, cheapestOrder, decide, incumbentCandidate, keptParts, ladderInputs, matchesCurrentPath, pathSelector, PROBE_BUDGET, selectorFor, type Candidate, type ChainPlan, type Decision, type DecisionReason } from "./selection.ts";
+import { agentDisablePatch, buildChains, chainPlanFor, cheapestOrder, decide, incumbentCandidate, keptParts, ladderInputs, matchesCurrentPath, pathSelector, probeBudget, selectorFor, type Candidate, type ChainPlan, type Decision, type DecisionReason } from "./selection.ts";
 import type { RefreshProgress } from "./progress.ts";
 
 // The decision core lives in `src/selection.ts` (spec #109) so the explorer's
@@ -131,10 +131,12 @@ export type Deps = {
 
 const CONFLICT_RETRIES = 3;
 
-/** Per-role cap on route-probe requests for the auto-pin walk (budget against a
- * pathological route pool: a fully blocked model with dozens of routes must not
- * turn the daily update into a long probe walk). Hitting the cap with no clean
- * candidate drops the pin, exactly as an all-blocked pool does. */
+/** Base per-role cap on route-probe requests for the auto-pin walk (budget
+ * against a pathological route pool: a fully blocked model with dozens of
+ * routes must not turn the daily update into a long probe walk). The effective
+ * cap is `probeBudget(fallbackChainDepth)` (issue #164), which is never below
+ * this base and never above `PROBE_BUDGET_CEILING`. Hitting the cap with no
+ * clean candidate drops the pin, exactly as an all-blocked pool does. */
 export const ROUTE_PROBE_BUDGET = 12;
 
 /** Route probes are ~0.7s each and the handler has a 30s budget; run a batch
@@ -353,11 +355,16 @@ export async function runUpdater(
     const budgetMs = opts?.budgetMs;
     const deadline = budgetMs !== undefined && Number.isFinite(budgetMs) && budgetMs > 0 ? now() + budgetMs : null;
     const budgetNotes = new Set<string>();
+    // The manual trigger passes no `budgetMs`, so its wall-clock budget is
+    // unbounded: the advice is truthful only for a run that had a deadline.
+    const manualBudgetLarger = budgetMs !== undefined;
     const budgetStop = (phase: string): boolean => {
       if (deadline === null || now() < deadline) return false;
       if (!budgetNotes.has(phase)) {
         budgetNotes.add(phase);
-        notes.push(`omp-llm-role: ${phase} stopped at the ${budgetMs}ms budget — unverified entries kept; run /refresh-roles for full verification`);
+        notes.push(
+          `omp-llm-role: ${phase} stopped at the ${budgetMs}ms budget — unverified entries kept${manualBudgetLarger ? "; run /refresh-roles for full verification" : ""}`,
+        );
       }
       return true;
     };
@@ -376,6 +383,13 @@ export async function runUpdater(
     const raw = (await deps.getSettings?.()) ?? readPluginSettingsMap(projectDir !== null ? { global: PLUGIN_SETTINGS_PATH, project: projectLockPath() } : undefined);
     const { settings, errors } = resolveSettings(raw);
     if (errors.length > 0) return abort([`omp-llm-role settings invalid, no write:`, ...errors.map((e) => `  ${e}`)]);
+    // The per-role probe budget derives from the configured chain depth (issue
+    // #164): the probe window is `1 + fallbackChainDepth`, so a fixed cap would
+    // silently truncate a deep chain. The ceiling protects the session-start
+    // wall-clock budget; the wall-clock budget remains the only session-start
+    // bound. The same budget bounds the model walk and both route walks, so one
+    // phase cannot starve the other.
+    const roleProbeBudget = probeBudget(settings.fallbackChainDepth);
 
     // Locked roles are ranked (they stay in the universe and their sources are
     // fetched) but excluded from every mutation: no selector write, no chain
@@ -498,7 +512,7 @@ export async function runUpdater(
     if (marginOverride !== undefined) notes.push("switchMargin ignored for this run (--no-margin)");
     if (availability.active) {
       notes.push(
-        `omp-llm-role: OpenRouter keyed catalog active — ${availability.keyedCount}/${availability.publicCount} models allowed; key-blocked candidates are pruned from the probe walk (up to ${PROBE_BUDGET} probes/role saved)`,
+        `omp-llm-role: OpenRouter keyed catalog active — ${availability.keyedCount}/${availability.publicCount} models allowed; key-blocked candidates are pruned from the probe walk (probe walk capped at ${roleProbeBudget}/role)`,
       );
     } else {
       notes.push(
@@ -629,7 +643,7 @@ export async function runUpdater(
       let cleanCount = 0;
       let cleanAfterCurrent = 0;
       for (const idx of order) {
-        if (probed.length >= PROBE_BUDGET) break;
+        if (probed.length >= roleProbeBudget) break;
         const candidate = candidates[idx];
         const id = candidate.catalogId;
         const key = verdictKey(candidate);
@@ -690,7 +704,7 @@ export async function runUpdater(
           const key = verdictKey(c);
           let verdict = probeVerdicts.get(key);
           if (verdict === undefined) {
-            if (probesSpent >= PROBE_BUDGET) break;
+            if (probesSpent >= roleProbeBudget) break;
             if (budgetStop("cheapest-mode probe")) break;
             verdict = await probe(token, c.catalogId);
             probeVerdicts.set(key, verdict);
@@ -770,7 +784,7 @@ export async function runUpdater(
       if (kept && autoPinApplies(def) && chosenProvider === "openrouter" && chosenRouteSlug !== null) {
         const key = `${chosen.catalogId}@${chosenRouteSlug}`;
         let verdict = routeVerdicts.get(key);
-        if (verdict === undefined && routeProbesSpent < ROUTE_PROBE_BUDGET && !budgetStop("kept-route re-verify")) {
+        if (verdict === undefined && routeProbesSpent < roleProbeBudget && !budgetStop("kept-route re-verify")) {
           verdict = await routeProbe(token, chosen.catalogId, chosenRouteSlug);
           routeVerdicts.set(key, verdict);
           routeProbesSpent++;
@@ -798,7 +812,7 @@ export async function runUpdater(
         const key = `${chosen.catalogId}@${r.providerSlug}`;
         let verdict = routeVerdicts.get(key);
         if (verdict === undefined) {
-          if (routeProbesSpent >= ROUTE_PROBE_BUDGET) break;
+          if (routeProbesSpent >= roleProbeBudget) break;
           if (budgetStop("auto-pin route walk")) {
             // Unverified is usable: pin the route rather than dropping the pin.
             autoSlug = r.providerSlug;
@@ -899,7 +913,10 @@ export async function runUpdater(
         const floor = chosen.ranked.q * settings.fallbackQualityFloor;
         let chainProbeBudgetExhausted = false;
         let keptCount = 0;
+        let unverifiedKept = 0;
         const window = candidates.slice(afterStart);
+        const routeUnverified = (c: Candidate): boolean =>
+          (c.ranked.provider ?? "openrouter") === "openrouter" && c.routeSlug !== null && !routeVerdicts.has(`${c.catalogId}@${c.routeSlug}`);
         for (let i = 0; i < window.length; i++) {
           if (keptCount >= settings.fallbackChainDepth) break;
           const c = window[i];
@@ -909,51 +926,55 @@ export async function runUpdater(
           if ((c.ranked.provider ?? "openrouter") === "openrouter" && c.routeSlug !== null) {
             const key = `${c.catalogId}@${c.routeSlug}`;
             if (!routeVerdicts.has(key)) {
-              if (routeProbesSpent >= ROUTE_PROBE_BUDGET) {
+              if (routeProbesSpent >= roleProbeBudget) {
                 // The budget is shared with the auto-pin walk. A candidate left
                 // unprobed keeps its `undefined` verdict, which the keep
                 // predicate treats as usable — so the chain is written with an
-                // unverified entry. Say so rather than silently claiming
-                // verification.
+                // unverified entry. Keep walking (without probing) so the note
+                // can name how many entries stayed unverified.
                 chainProbeBudgetExhausted = true;
+              } else if (budgetStop("fallback-chain route verification")) {
+                // The wall-clock budget is an additional bound: stop issuing
+                // new route probes, keep the unverified entries, and let the
+                // run write. `budgetStop` already recorded the exhausted phase.
                 break;
+              } else {
+                // Probe this candidate and the next few probe-needing ones in
+                // parallel: a sequential walk costs ~0.7s per route and the
+                // handler has a 30s budget. The batch is capped by the remaining
+                // need and the shared budget; the loop still stops at
+                // `fallbackChainDepth` kept entries, so a batch can waste at most
+                // `ROUTE_PROBE_CONCURRENCY - 1` probes.
+                const need = settings.fallbackChainDepth - keptCount;
+                const batchSize = Math.min(Math.max(need, ROUTE_PROBE_CONCURRENCY), roleProbeBudget - routeProbesSpent);
+                const batch: Candidate[] = [c];
+                for (let j = i + 1; j < window.length && batch.length < batchSize; j++) {
+                  const c2 = window[j];
+                  if (c2.ranked.q < floor || keyBlocked(c2) || probeVerdicts.get(verdictKey(c2)) === "blocked") continue;
+                  if ((c2.ranked.provider ?? "openrouter") !== "openrouter" || c2.routeSlug === null) continue;
+                  if (routeVerdicts.has(`${c2.catalogId}@${c2.routeSlug}`)) continue;
+                  batch.push(c2);
+                }
+                await mapLimit(batch, ROUTE_PROBE_CONCURRENCY, async (b) => {
+                  const slug = b.routeSlug;
+                  if (slug === null) return;
+                  // The batch is issued in parallel, but each worker still checks
+                  // the deadline before its own probe: a batch set up just before
+                  // the deadline must not issue every probe.
+                  if (budgetStop("fallback-chain route verification")) return;
+                  routeVerdicts.set(`${b.catalogId}@${slug}`, await routeProbe(token, b.catalogId, slug));
+                });
+                routeProbesSpent += batch.length;
               }
-              // The wall-clock budget is an additional bound: stop issuing new
-              // route probes, keep the unverified entries, and let the run
-              // write. `budgetStop` already recorded the exhausted phase.
-              if (budgetStop("fallback-chain route verification")) break;
-              // Probe this candidate and the next few probe-needing ones in
-              // parallel: a sequential walk costs ~0.7s per route and the
-              // handler has a 30s budget. The batch is capped by the remaining
-              // need and the shared budget; the loop still stops at
-              // `fallbackChainDepth` kept entries, so a batch can waste at most
-              // `ROUTE_PROBE_CONCURRENCY - 1` probes.
-              const need = settings.fallbackChainDepth - keptCount;
-              const batchSize = Math.min(Math.max(need, ROUTE_PROBE_CONCURRENCY), ROUTE_PROBE_BUDGET - routeProbesSpent);
-              const batch: Candidate[] = [c];
-              for (let j = i + 1; j < window.length && batch.length < batchSize; j++) {
-                const c2 = window[j];
-                if (c2.ranked.q < floor || keyBlocked(c2) || probeVerdicts.get(verdictKey(c2)) === "blocked") continue;
-                if ((c2.ranked.provider ?? "openrouter") !== "openrouter" || c2.routeSlug === null) continue;
-                if (routeVerdicts.has(`${c2.catalogId}@${c2.routeSlug}`)) continue;
-                batch.push(c2);
-              }
-              await mapLimit(batch, ROUTE_PROBE_CONCURRENCY, async (b) => {
-                const slug = b.routeSlug;
-                if (slug === null) return;
-                // The batch is issued in parallel, but each worker still checks
-                // the deadline before its own probe: a batch set up just before
-                // the deadline must not issue every probe.
-                if (budgetStop("fallback-chain route verification")) return;
-                routeVerdicts.set(`${b.catalogId}@${slug}`, await routeProbe(token, b.catalogId, slug));
-              });
-              routeProbesSpent += batch.length;
             }
           }
-          if (keep(c)) keptCount++;
+          if (keep(c)) {
+            keptCount++;
+            if (routeUnverified(c)) unverifiedKept++;
+          }
         }
         if (chainProbeBudgetExhausted) {
-          notes.push(`@${role}: route-verification budget exhausted (${ROUTE_PROBE_BUDGET}); unverified chain entries kept`);
+          notes.push(`@${role}: route-verification budget exhausted (${roleProbeBudget}); ${unverifiedKept} unverified chain entries kept`);
         }
         chainPlanByRole[role] = chainPlanFor({
           role,

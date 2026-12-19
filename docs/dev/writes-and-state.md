@@ -242,9 +242,11 @@ kept-incumbent boundary spec #159 originally left open: a provider regression
 after the pin was written no longer leaves a 400-ing route pinned forever.
 
 Verdicts are cached per run by `catalogId@slug`, so a route shared by several
-roles is probed once, and the walk is capped per role at **`ROUTE_PROBE_BUDGET =
-12`** *new* probes (cached verdicts are free) — a pathological pool must not turn
-the daily update into a long probe walk.
+roles is probed once, and the walk is capped per role at
+**`probeBudget(fallbackChainDepth)`** *new* probes (base `ROUTE_PROBE_BUDGET =
+12`, ceiling 24; issue #164; cached verdicts are free) — a pathological pool
+must not turn the daily update into a long probe walk, and a deep chain must
+still be reachable.
 
 **Why a real request.** OpenRouter's endpoints API and its routing table
 disagree: an endpoint can list `status: 0` with a full `supported_parameters`
@@ -287,14 +289,16 @@ and models whose route verdict is `blocked`. The chain's route entries are
 route-verified too (spec #159): each OpenRouter entry's route is the
 `catalogId@slug` the walk probes, and the chain builder reuses the same verdict
 cache — so a route shared by the auto-pin and a chain entry is probed once, and
-`ROUTE_PROBE_BUDGET` caps the run's new probes. The probe window is lazy and
+`probeBudget(fallbackChainDepth)` caps the run's new probes. The probe window is lazy and
 mirrors the chain builder: it starts where the chain's `after` set starts and
 stops at the first `fallbackChainDepth` candidates that pass both the keep
 predicate and `fallbackQualityFloor`; a below-floor candidate can never be
 chained, so it is neither probed nor counted toward the stop. Probes are issued
 in batches of up to 4 in parallel (a sequential walk costs ~0.7s per route and
 the handler has a 30s budget); the loop still stops at the first
-`fallbackChainDepth` kept entries, so a batch can waste at most 3 probes. A blocked entry is
+`fallbackChainDepth` kept entries, so a batch can waste at most 3 probes. When
+the count budget is exhausted the run keeps walking without probing, so the
+note can name the cap and the number of unverified entries. A blocked entry is
 dropped from the chain; a chain with no usable entries is not written. The chain and the
 auto-pin therefore cannot disagree about a route. When the shared budget is
 exhausted with chain candidates still unprobed, the run keeps those entries

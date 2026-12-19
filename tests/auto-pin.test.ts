@@ -6,6 +6,7 @@ import { parse as parseYaml } from "yaml";
 import type { CatalogEntry, ProbeVerdict } from "../src/availability.ts";
 import type { Model, OpenRouterEndpointRecord } from "../src/engine.ts";
 import { rankedRoutes } from "../src/engine.ts";
+import { PROBE_BUDGET_CEILING } from "../src/selection.ts";
 import { resolveSettings } from "../src/settings.ts";
 import { ROUTE_PROBE_BUDGET, runUpdater } from "../src/updater.ts";
 import { fakeDeps, makeCatalog, makeModel, runInTempDir, setupAgentDir } from "./helpers.ts";
@@ -777,11 +778,70 @@ test("a budget-exhausted chain run notes the unverified chain entries", async ()
   // unprobed candidate keeps its `undefined` verdict (usable) and the run
   // notes the degradation instead of silently claiming verification.
   assert.ok(
-    notified.some((l) => l.includes(`@default: route-verification budget exhausted (${ROUTE_PROBE_BUDGET}); unverified chain entries kept`)),
+    notified.some((l) => l.includes(`@default: route-verification budget exhausted (${ROUTE_PROBE_BUDGET}); 2 unverified chain entries kept`)),
     notified.join("\n"),
   );
   // The chain is still written with the unverified entries.
   assert.ok(readConfig(dir).retry.fallbackChains["openrouter/org/model-a"]);
+});
+
+test("a deep fallback chain scales the per-role probe budget up to the ceiling", async () => {
+  // Issue #164: the probe window is `1 + fallbackChainDepth`, so a fixed cap
+  // would silently truncate a depth-50 chain. The derived budget is
+  // `max(12, depth + 1)` capped at the ceiling; the wall-clock budget remains
+  // the only session-start bound.
+  const slugs = Array.from({ length: 40 }, (_, i) => `p${i}`);
+  const models = [routed("model-a", 90, 1, 100, slugs), routed("model-b", 80, 5, 60, ["b1"]), routed("model-c", 70, 10, 30, ["c1"])];
+  const dir = setupAgentDir("other: 1\n");
+  const counter = { n: 0 };
+  const deps = fakeDeps(models, onlyDefault({ fallbackChainDepth: 50, roles: { default: { preferOwnProvider: true } } }), {
+    probeRoute: async () => {
+      counter.n++;
+      return "blocked";
+    },
+  });
+  const result = await runInTempDir(dir, () => runUpdater("manual", deps, { force: true }));
+  assert.equal(result.aborted, undefined);
+  // The auto-pin walk spends the whole derived budget; the chain loop then
+  // keeps the unverified entries without probing.
+  assert.equal(counter.n, PROBE_BUDGET_CEILING);
+  assert.ok(counter.n > ROUTE_PROBE_BUDGET);
+});
+
+test("the default chain depth keeps the base probe budget", async () => {
+  const slugs = Array.from({ length: 40 }, (_, i) => `p${i}`);
+  const models = [routed("model-a", 90, 1, 100, slugs), routed("model-b", 80, 5, 60, ["b1"]), routed("model-c", 70, 10, 30, ["c1"])];
+  const dir = setupAgentDir("other: 1\n");
+  const counter = { n: 0 };
+  const deps = fakeDeps(models, onlyDefault({ fallbackChainDepth: 2, roles: { default: { preferOwnProvider: true } } }), {
+    probeRoute: async () => {
+      counter.n++;
+      return "blocked";
+    },
+  });
+  const result = await runInTempDir(dir, () => runUpdater("manual", deps, { force: true }));
+  assert.equal(result.aborted, undefined);
+  assert.equal(counter.n, ROUTE_PROBE_BUDGET);
+});
+
+test("the budget-exhausted note names the derived cap and the unverified count", async () => {
+  const slugs = Array.from({ length: 40 }, (_, i) => `p${i}`);
+  const models = [routed("model-a", 90, 1, 100, slugs), routed("model-b", 80, 5, 60, ["b1"]), routed("model-c", 70, 10, 30, ["c1"])];
+  const dir = setupAgentDir("other: 1\n");
+  const notified: string[] = [];
+  const deps = fakeDeps(models, onlyDefault({ fallbackChainDepth: 50, roles: { default: { preferOwnProvider: true } } }), {
+    probeRoute: async () => "blocked",
+    notify: (lines) => notified.push(...lines),
+  });
+  const result = await runInTempDir(dir, () => runUpdater("manual", deps, { force: true }));
+  assert.equal(result.aborted, undefined);
+  // 24 routes are probed (all blocked); the remaining 16 model-a routes and
+  // model-b's route clear the quality floor and are kept unverified. model-c is
+  // below the floor, so it is never chained.
+  assert.ok(
+    notified.some((l) => l.includes(`@default: route-verification budget exhausted (${PROBE_BUDGET_CEILING}); 17 unverified chain entries kept`)),
+    notified.join("\n"),
+  );
 });
 
 test("a route already probed for another role is not probed again", async () => {

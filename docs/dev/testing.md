@@ -95,8 +95,10 @@ passing.
    to 4 in parallel, so the loop can waste at most 3 probes per role. Below-floor
    candidates are never probed: they can never be chained, and counting them
    would end the window before the chain's real entries. Budget
-   exhaustion (shared `ROUTE_PROBE_BUDGET` = 12) leaves later candidates
-   unverified and the run notes it (`route-verification budget exhausted`). The
+   exhaustion (shared `probeBudget(fallbackChainDepth)`; base
+   `ROUTE_PROBE_BUDGET` = 12, ceiling 24) leaves later candidates unverified and
+   the run notes the cap and the unverified count
+   (`route-verification budget exhausted`). The
    primary is never probed for a manual `providerPin` or a model with no route
    data, but the chain entries still are (`mutedPrimaryRun` helper).
 9. **Keyed catalog** (`keyed-catalog.test.ts`) — key-blocked candidates pruned
@@ -322,7 +324,9 @@ passing.
     slug (`routeBlockedSlugs`); `unknown` is usable and stays pinned; every route
     blocked writes a bare selector and sets `pinDropped`; the notify lines carry
     `; route-blocked: …` and `; pin dropped (no routable route)`; an all-blocked
-    pool issues at most `ROUTE_PROBE_BUDGET` probes; the wall-clock run budget
+    pool issues at most `probeBudget(fallbackChainDepth)` probes (base
+    `ROUTE_PROBE_BUDGET`); a depth-50 chain scales the budget to the ceiling and
+    a depth-2 chain keeps the base; the wall-clock run budget
     (issue #163) stops the walk before a route is probed, and that unprobed
     route is usable, so the first unprobed route is pinned as unverified rather
     than dropping the pin; a verdict cached for one role
@@ -338,7 +342,7 @@ passing.
     next usable route; a chain with no usable entries is not written; the chain
     reuses the auto-pin's `catalogId@slug` verdict cache, so a route shared by
     the pin and a chain entry is probed once and the run stays within
-    `ROUTE_PROBE_BUDGET`. The chain carries every
+    `probeBudget(fallbackChainDepth)`. The chain carries every
     gate-passing route of the primary except the pinned **slug** (not the pinned
     position) then of each fallback model, in score order (the `vfm` route
     score desc, spec #71), deduped by

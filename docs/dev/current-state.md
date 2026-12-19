@@ -22,6 +22,16 @@ provider-priority numbers are the 2026-11-27 measurement (spec #116) and the
 provider-pin numbers the 2026-10-11 measurement (spec #71; see the top bullet).
 Neither is re-derived on read.
 
+- Probe-budget scaling (2026-12-19, issue #164): the per-role probe budget now
+  derives from `fallbackChainDepth` — `max(12, depth + 1)` capped at 24 — and
+  bounds both the model probe walk and the route walks (auto-pin, kept-route
+  re-verify, chain verification), so one phase cannot starve the other. A
+  depth-50 chain now issues up to 24 probes instead of 12; the wall-clock budget
+  remains the only session-start bound. The budget-exhausted note names the
+  binding cap and the number of unverified chain entries; the wall-clock note's
+  `/refresh-roles` advice appears only for a run that had a deadline (the manual
+  trigger has none). No ranking change.
+
 - Public report discount isolation (2026-12-10): the report CLI no longer reads
   the plugin lock. It ranks the shipped defaults with no provider discounts, so
   a user's `providerDiscounts` (e.g. `{ flocta: 0.75 }`) cannot move the
@@ -376,7 +386,8 @@ Neither is re-derived on read.
   no-allowed-providers 404 skips a route; a timeout, a 5xx, a 429 and a 404 with
   any other body are `unknown` and count as usable, so a transient blip never
   unpins a role. Verdicts are cached per run by `catalogId@slug`, and the walk is
-  capped at `ROUTE_PROBE_BUDGET = 12` probes per role. When no candidate is
+  capped at `probeBudget(fallbackChainDepth)` probes per role (base
+  `ROUTE_PROBE_BUDGET = 12`, ceiling 24; issue #164). When no candidate is
   routable the pin is **dropped** — the selector stays bare and OpenRouter routes
   the request itself — and the run notes name the rejected slugs
   (`; route-blocked: …`), plus the dropped pin (`; pin dropped (no routable
