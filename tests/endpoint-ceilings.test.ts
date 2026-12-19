@@ -337,6 +337,31 @@ test("identical endpoint-blocked lists are deduped into one run-level note", asy
   assert.ok(!defaultLine.includes("endpoint-blocked"), defaultLine);
 });
 
+test("the session-start branch emits the dedupe note for a changed role", async () => {
+  const capable = makeModel("model-a", 90, 1, 100);
+  capable.routes = [route({ supportsTools: true })];
+  const incapable = makeModel("model-b", 80, 1, 100);
+  incapable.routes = [route({ supportsTools: false })];
+  const dir = setupAgentDir("other: 1\n");
+  const notified: string[] = [];
+  const deps = fakeDeps(
+    [capable, incapable],
+    { "roles.default.filters.tools": true, "roles.smol.filters.tools": true },
+    { notify: (lines) => notified.push(...lines) },
+  );
+  // A fresh config means both roles change (`no-current`), so the non-notifyAll
+  // branch emits their lines and the dedupe note.
+  const result = await runInTempDir(dir, () => runUpdater("session-start", deps, { force: true }));
+  assert.equal(result.aborted, undefined);
+  assert.ok(
+    notified.some((l) => l.includes("endpoint-blocked (same for @default, @smol): model-b")),
+    notified.join("\n"),
+  );
+  const defaultLine = notified.find((l) => l.startsWith("@default:"));
+  assert.ok(defaultLine);
+  assert.ok(!defaultLine.includes("endpoint-blocked"), defaultLine);
+});
+
 test("a unique endpoint-blocked list keeps its own decision line", async () => {
   const capable = makeModel("model-a", 90, 1, 100);
   capable.routes = [route({ supportsTools: true })];
