@@ -123,7 +123,10 @@ passing.
     context/output/tools, a missing field is null; a failing route drops, a null
     field is kept; a model with no capable route is ineligible; a filtered role
     is priced on the surviving pool; `maxPriceUsdPerM` caps the thinking-adjusted
-    price.
+    price. The decision line caps a long `endpoint-blocked` list at 5 ids with
+    `… +M more`; identical lists across roles are deduped into one run-level
+    note (the per-role lines omit the part), including the non-`notifyAll`
+    session-start branch; a unique list keeps its own line.
 13. **Route pricing (provider pin)** (`route-pricing.test.ts`) — a pinned role
     prices the matching route, not the blend; a tiered pin matches verbatim;
     `maxPriceUsdPerM` caps the route price; throughput is the route p50 with a
@@ -328,7 +331,16 @@ passing.
     pool issues at most `probeBudget(fallbackChainDepth)` probes (base
     `ROUTE_PROBE_BUDGET`); a session-start depth-50 chain caps at the ceiling, a
     manual depth-50 chain is uncapped and verifies the full chain, and a depth-2
-    chain keeps the base; the wall-clock run budget
+    chain keeps the base; the model probe walk issues >12 probes at depth 50;
+    the wall-clock note's `/refresh-roles` advice is present only when the
+    manual budget is larger; the persisted route-verdict cache
+    (`route-verdict-cache.test.ts`, issue #165) makes a second run probe entries
+    the first left unverified, re-probes a 24h-stale verdict, never persists
+    `unknown` (a stale verdict re-probed as `unknown` drops the old row), caps
+    at 500 rows, loads an old state file without the new fields, and prunes a
+    verdict for a model no longer in the catalog; the static-catalog note is
+    emitted once, reappears after the `discovery` block is removed, and the set
+    is pruned when the provider is removed; the wall-clock run budget
     (issue #163) stops the walk before a route is probed, and that unprobed
     route is usable, so the first unprobed route is pinned as unverified rather
     than dropping the pin; a verdict cached for one role
@@ -494,7 +506,9 @@ passing.
     the settings/role-editor inputs. The updater's daily refresh (once per day,
     best-effort, the fresh-catalog use, the session-catalog fallback, the
     static-provider and no-rows notes) is covered by the updater seam (item 31's
-    fake-deps harness). **The provider-priority agreement fixture** in
+    fake-deps harness). The static note is emitted once with the model count,
+    reappears after the `discovery` block is removed, and the set is pruned when
+    the provider is removed. **The provider-priority agreement fixture** in
     `selection-preview.test.ts` extends the preview-vs-run agreement (item 38) to
     a provider-priority case, so the preview and the run cannot drift on the
     provider, the selector or the chain. **The provider-discounts seam**

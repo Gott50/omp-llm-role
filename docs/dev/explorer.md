@@ -532,11 +532,14 @@ The explorer is a settings editor, not only a role editor, and it previews the
   every candidate in the pre-walk set is treated as clean, so the walk's window
   is the prefix of the walk order its stop condition admits (`probeWindow` — the
   incumbent first, then rank order, stopping at `1 + fallbackChainDepth` clean
-  candidates and capped at `PROBE_BUDGET`), no candidate is ever probe-blocked,
-  and the auto-pin takes the route leader. The written pin can therefore differ
-  (a later route, or none) and a probe-blocked candidate can leave the pool —
-  both are labelled, not simulated. The agreement test
-  (`tests/selection-preview.test.ts`) pins the probe-clean case against a real
+  candidates and capped at `probeBudget(fallbackChainDepth)`, base
+  `PROBE_BUDGET`), no candidate is ever probe-blocked, and the auto-pin takes the
+  route leader. `previewSelection` uses the session-start-like bounded window
+  (`probeWindow` default), so a manual depth->23 run can verify more than the
+  preview shows; the preview's decision is unchanged in the tested cases. The
+  written pin can therefore differ (a later route, or none) and a probe-blocked
+  candidate can leave the pool — both are labelled, not simulated. The agreement
+  test (`tests/selection-preview.test.ts`) pins the probe-clean case against a real
   dry run.
 - **`skipped` reasons** (one entry per role the preview could not decide): a
   locked role; a role whose `providerPin` matches no route; a role with no

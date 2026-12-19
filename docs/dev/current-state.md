@@ -407,11 +407,11 @@ Neither is re-derived on read.
   any other body are `unknown` and count as usable, so a transient blip never
   unpins a role. Verdicts are cached per run by `catalogId@slug`, and the walk is
   capped at `probeBudget(fallbackChainDepth)` probes per role (base
-  `ROUTE_PROBE_BUDGET = 12`, ceiling 24; issue #164). When no candidate is
-  routable the pin is **dropped** — the selector stays bare and OpenRouter routes
-  the request itself — and the run notes name the rejected slugs
-  (`; route-blocked: …`), plus the dropped pin (`; pin dropped (no routable
-  route)`) when none survived. The fallback chain keeps its shape
+  `ROUTE_PROBE_BUDGET = 12`, session-start ceiling 24, manual uncapped; issue
+  #164). When no candidate is routable the pin is **dropped** — the selector
+  stays bare and OpenRouter routes the request itself — and the run notes name
+  the rejected slugs (`; route-blocked: …`), plus the dropped pin (`; pin dropped
+  (no routable route)`) when none survived. The fallback chain keeps its shape
   (the primary contributes every gate-passing route except the pinned **slug** —
   see the chain bullet below), and **chain entries are not probed**: one
   unroutable entry is survivable, omp fails over. A manual

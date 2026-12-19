@@ -258,12 +258,13 @@ exactly the failure the endpoint gates cannot see (spec #90: the live config hel
 `deepseek/deepseek-v4.1-flash@relace`, which 404'd on every revert).
 
 **No routable candidate → no pin.** If every candidate is `blocked` (or the
-count budget `ROUTE_PROBE_BUDGET` runs out with no clean candidate), no pin is
-written: the selector stays **bare** and OpenRouter routes the request itself,
-instead of omp failing on an unroutable `@<slug>`. `Decision.pinDropped` is true
-in that case (see *State, history, lock*), and the run notes it. The wall-clock
-run budget (issue #163) is a different cut: when it stops the walk before a
-route is probed, that unprobed route is **usable** (the existing `undefined`
+count budget `probeBudget(fallbackChainDepth)` runs out with no clean candidate;
+base `ROUTE_PROBE_BUDGET`), no pin is written: the selector stays **bare** and
+OpenRouter routes the request itself, instead of omp failing on an unroutable
+`@<slug>`. `Decision.pinDropped` is true in that case (see *State, history,
+lock*), and the run notes it. The wall-clock run budget (issue #163) is a
+different cut: when it stops the walk before a route is probed, that unprobed
+route is **usable** (the existing `undefined`
 verdict semantics), so the first unprobed route is pinned as unverified rather
 than dropping the pin; the run notes the exhausted phase.
 
@@ -624,8 +625,9 @@ settings entry the global behavior is unchanged.
   and deduped by slug (two routes of one model can share a slug), rendered
   `; route-blocked: …`;
   `pinDropped` is `true` when the auto-pin applies and the model has gate-passing
-  routes but no candidate survived the probe (or the `ROUTE_PROBE_BUDGET` ran
-  out), rendered `; pin dropped (no routable route)` — the selector is bare in
+  routes but no candidate survived the probe (or the
+  `probeBudget(fallbackChainDepth)` ran out; base `ROUTE_PROBE_BUDGET`),
+  rendered `; pin dropped (no routable route)` — the selector is bare in
   that case. Both are empty/false when no probe ran.
 - Role removal (`/remove-agent`) goes through `removeRoleSettings` in
   `src/role-settings.ts` — the same validate/backup/atomic-write path as
