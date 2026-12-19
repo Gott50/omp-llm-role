@@ -420,9 +420,13 @@ export async function runUpdater(
     const state = loadState(dir);
     const today = deps.nowUtcDay();
     // The static-catalog note is emitted once per provider; prune the set to
-    // the providers still set up in `models.yml` (issue #166).
+    // the providers that are currently static (issue #166). A provider whose
+    // `discovery` block was added then removed drops out of the set, so the
+    // note reappears (user story 4).
     const allProviderIds = deps.providerIds?.() ?? providerIds();
-    state.notedStaticProviders = state.notedStaticProviders.filter((p) => allProviderIds.includes(p));
+    state.notedStaticProviders = state.notedStaticProviders.filter(
+      (p) => allProviderIds.includes(p) && providerDiscovery(p) === "static",
+    );
     const raw = (await deps.getSettings?.()) ?? readPluginSettingsMap(projectDir !== null ? { global: PLUGIN_SETTINGS_PATH, project: projectLockPath() } : undefined);
     const { settings, errors } = resolveSettings(raw);
     if (errors.length > 0) return abort([`omp-llm-role settings invalid, no write:`, ...errors.map((e) => `  ${e}`)]);

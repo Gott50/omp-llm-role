@@ -1140,6 +1140,37 @@ test("the static-catalog set is pruned when the provider is removed", async () =
   assert.deepEqual(state2.notedStaticProviders, []);
 });
 
+test("the static-catalog note reappears after the discovery block is removed", async () => {
+  const dir = setupAgentDir("other: 1\n");
+  const staticYml = ["providers:", "  flocta:", "    baseUrl: https://example.test/v1", ""].join("\n");
+  const discoveryYml = [
+    "providers:",
+    "  flocta:",
+    "    baseUrl: https://example.test/v1",
+    "    discovery:",
+    "      type: openai-models-list",
+    "",
+  ].join("\n");
+  writeFileSync(join(dir, "models.yml"), staticYml);
+  const first: string[] = [];
+  await runInTempDir(dir, () => runUpdater("manual", providerDeps(providerModels(), dir, { notify: (l) => first.push(...l) }), { force: true }));
+  assert.ok(first.some((l) => l.includes("@flocta: catalog is static")));
+
+  const second: string[] = [];
+  await runInTempDir(dir, () => runUpdater("manual", providerDeps(providerModels(), dir, { notify: (l) => second.push(...l) }), { force: true }));
+  assert.ok(!second.some((l) => l.includes("@flocta: catalog is static")));
+
+  // Add discovery: the provider is no longer static, so the set drops it.
+  writeFileSync(join(dir, "models.yml"), discoveryYml);
+  await runInTempDir(dir, () => runUpdater("manual", providerDeps(providerModels(), dir), { force: true }));
+
+  // Remove discovery: the note reappears.
+  writeFileSync(join(dir, "models.yml"), staticYml);
+  const fourth: string[] = [];
+  await runInTempDir(dir, () => runUpdater("manual", providerDeps(providerModels(), dir, { notify: (l) => fourth.push(...l) }), { force: true }));
+  assert.ok(fourth.some((l) => l.includes("@flocta: catalog is static")), fourth.join("\n"));
+});
+
 test("a provider with discovery keeps the live refresh", async () => {
   const dir = setupAgentDir("other: 1\n");
   writeFileSync(

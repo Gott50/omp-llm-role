@@ -21,7 +21,8 @@ Entry and version-bump policy: [`docs/dev/releasing.md`](docs/dev/releasing.md).
   the run no longer spawns `omp models refresh`/`omp models ls` for it. It uses
   the session catalog rows and notes the discovery snippet once, with the model
   count; the provider is recorded in `notedStaticProviders` and pruned to the
-  current providers. A provider with `discovery` keeps the live refresh. (issue
+  providers that are currently static, so removing a `discovery` block makes the
+  note reappear. A provider with `discovery` keeps the live refresh. (issue
   #166)
 
 - **Route verdicts persist across runs.** A deep fallback chain re-probed the

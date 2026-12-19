@@ -597,7 +597,9 @@ settings entry the global behavior is unchanged.
   (e.g. `/remove-agent`) or whose role is no longer disabled.
 - `notedStaticProviders` is the set of providers whose static-catalog note has
   already been emitted (issue #166), so the discovery snippet is not repeated
-  every day. It is pruned to the current `providerIds()` on load.
+  every day. It is pruned on load to the providers that are currently static, so
+  removing a `discovery` block drops the provider from the set and the note
+  reappears.
 - `routeVerdicts` persists the route-probe verdicts (`catalogId@slug` →
   `ok`/`blocked`, with the probe time) across runs (issue #165), so a deep
   fallback chain makes progress instead of re-probing the same prefix every day.

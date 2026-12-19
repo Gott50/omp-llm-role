@@ -517,8 +517,9 @@ a line-oriented `models.yml` scan — no runtime YAML dependency), the provider 
 (the same `models.yml` source), and notes the exact snippet once (issue #166):
 `@<provider>: catalog is static (<N> models from models.yml) — add discovery:
 { type: openai-models-list } to its models.yml entry`. The provider is recorded
-in `notedStaticProviders` so the note is not repeated; the set is pruned to the
-current `providerIds()` on load. A static provider with no rows gets only the
+in `notedStaticProviders` so the note is not repeated; the set is pruned on load
+to the providers that are currently static, so removing a `discovery` block
+makes the note reappear. A static provider with no rows gets only the
 `no catalog rows — the provider is not used` note. After the user adds the
 `discovery` block, the daily refresh keeps the list current.
 

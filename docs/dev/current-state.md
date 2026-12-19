@@ -32,7 +32,8 @@ Neither is re-derived on read.
   `models.yml` entry has no `discovery` block no longer runs
   `omp models refresh`/`omp models ls` every day. The run uses the session
   catalog rows and notes the discovery snippet once (with the model count),
-  recorded in `notedStaticProviders` and pruned to the current providers. A
+  recorded in `notedStaticProviders` and pruned to the providers that are
+  currently static, so removing a `discovery` block makes the note reappear. A
   provider with `discovery` keeps the live refresh. No ranking change.
 
 - Route-verdict persistence (2026-12-19, issue #165): route-probe verdicts
