@@ -22,6 +22,12 @@ provider-priority numbers are the 2026-11-27 measurement (spec #116) and the
 provider-pin numbers the 2026-10-11 measurement (spec #71; see the top bullet).
 Neither is re-derived on read.
 
+- Readable refresh counts (2026-12-19, issue #167): the decision line caps
+  `endpoint-blocked` at 5 ids with `… +M more` (the full list stays in the
+  decision object), identical lists across roles are deduped into one run-level
+  note, the keyed-catalog note names the actual per-role probe cap, and the
+  whitelist note shows the denominator (`M/T routes pruned`). No ranking change.
+
 - Static-provider catalog skip (2026-12-19, issue #166): a provider whose
   `models.yml` entry has no `discovery` block no longer runs
   `omp models refresh`/`omp models ls` every day. The run uses the session

@@ -288,3 +288,67 @@ test("the updater records endpoint-filter drops on the decision", async () => {
   assert.equal(d.to, "openrouter/org/model-a:off");
   assert.deepEqual(d.endpointBlocked, ["model-b"]);
 });
+
+test("a long endpoint-blocked list is capped with a +M more suffix", async () => {
+  const capable = makeModel("model-a", 90, 1, 100);
+  capable.routes = [route({ supportsTools: true })];
+  const incapable = Array.from({ length: 40 }, (_, i) => {
+    const m = makeModel(`model-${String(i).padStart(2, "0")}`, 80, 1, 100);
+    m.routes = [route({ supportsTools: false })];
+    return m;
+  });
+  const dir = setupAgentDir("other: 1\n");
+  const notified: string[] = [];
+  const deps = fakeDeps([capable, ...incapable], { "roles.default.filters.tools": true }, { notify: (lines) => notified.push(...lines) });
+  const result = await runInTempDir(dir, () => runUpdater("manual", deps, { force: true }));
+  const d = result.decisions.find((x) => x.role === "default");
+  assert.ok(d);
+  // The full list stays in the decision object; the line is lossy.
+  assert.equal(d.endpointBlocked.length, 40);
+  const line = notified.find((l) => l.startsWith("@default:"));
+  assert.ok(line);
+  const rendered = line.match(/endpoint-blocked: ([^;)]*)/)?.[1];
+  assert.ok(rendered, line);
+  assert.ok(rendered.endsWith("… +35 more"), rendered);
+  assert.equal(rendered.split(", ").length, 5);
+});
+
+test("identical endpoint-blocked lists are deduped into one run-level note", async () => {
+  const capable = makeModel("model-a", 90, 1, 100);
+  capable.routes = [route({ supportsTools: true })];
+  const incapable = makeModel("model-b", 80, 1, 100);
+  incapable.routes = [route({ supportsTools: false })];
+  const dir = setupAgentDir("other: 1\n");
+  const notified: string[] = [];
+  const deps = fakeDeps(
+    [capable, incapable],
+    { "roles.default.filters.tools": true, "roles.smol.filters.tools": true },
+    { notify: (lines) => notified.push(...lines) },
+  );
+  const result = await runInTempDir(dir, () => runUpdater("manual", deps, { force: true }));
+  assert.equal(result.aborted, undefined);
+  assert.ok(
+    notified.some((l) => l.includes("endpoint-blocked (same for @default, @smol): model-b")),
+    notified.join("\n"),
+  );
+  // The per-role lines omit the redundant endpoint list.
+  const defaultLine = notified.find((l) => l.startsWith("@default:"));
+  assert.ok(defaultLine);
+  assert.ok(!defaultLine.includes("endpoint-blocked"), defaultLine);
+});
+
+test("a unique endpoint-blocked list keeps its own decision line", async () => {
+  const capable = makeModel("model-a", 90, 1, 100);
+  capable.routes = [route({ supportsTools: true })];
+  const incapable = makeModel("model-b", 80, 1, 100);
+  incapable.routes = [route({ supportsTools: false })];
+  const dir = setupAgentDir("other: 1\n");
+  const notified: string[] = [];
+  const deps = fakeDeps([capable, incapable], { "roles.default.filters.tools": true }, { notify: (lines) => notified.push(...lines) });
+  const result = await runInTempDir(dir, () => runUpdater("manual", deps, { force: true }));
+  assert.equal(result.aborted, undefined);
+  assert.ok(!notified.some((l) => l.includes("endpoint-blocked (same for")), notified.join("\n"));
+  const defaultLine = notified.find((l) => l.startsWith("@default:"));
+  assert.ok(defaultLine);
+  assert.ok(defaultLine.includes("endpoint-blocked: model-b"), defaultLine);
+});

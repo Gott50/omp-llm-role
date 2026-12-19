@@ -171,8 +171,8 @@ The omp extension injects the production `Deps`; tests inject fakes.
    `endpointFilteredModel` all read `m.routes` — so the soft basis, the auto-pin
    and the fallback chains all become whitelist-aware. A `null` whitelist (no
    whitelist set, harvest failed) leaves every pool untouched. The run notes
-   `OpenRouter allowed-providers whitelist active — N providers; M routes pruned`
-   (or `… whitelist: no whitelist`).
+   `OpenRouter allowed-providers whitelist active — N providers; M/T routes pruned`
+   (M pruned of T total; or `… whitelist: no whitelist`).
    Per role, candidates are
    `resolveVariant`-resolved and then verified by a bounded `probeModel` walk
    (current selector first, then rank order; budget

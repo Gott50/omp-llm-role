@@ -184,11 +184,22 @@ function verdictKey(c: Candidate): string {
   return provider === "openrouter" ? c.catalogId : `${provider}/${c.catalogId}`;
 }
 
-function decisionLine(d: Decision): string {
+/** Cap on the endpoint-blocked ids rendered on a decision line (issue #167):
+ * with `features.endpointCeilings` every role gets the same ~40-model list. The
+ * full list stays in the decision object (history/state). */
+const ENDPOINT_BLOCKED_CAP = 5;
+
+function cappedIds(ids: readonly string[]): string {
+  return ids.length <= ENDPOINT_BLOCKED_CAP
+    ? ids.join(", ")
+    : `${ids.slice(0, ENDPOINT_BLOCKED_CAP).join(", ")} … +${ids.length - ENDPOINT_BLOCKED_CAP} more`;
+}
+
+function decisionLine(d: Decision, omitEndpoint = false): string {
   const from = d.from ?? "(unset)";
   const scores = `value ${d.value.toFixed(3)}, best ${d.bestValue.toFixed(3)}${d.currentValue == null ? "" : `, was ${d.currentValue.toFixed(3)}`}`;
   const blocked = d.blocked.length > 0 ? `; blocked: ${d.blocked.join(", ")}` : "";
-  const endpoint = d.endpointBlocked.length > 0 ? `; endpoint-blocked: ${d.endpointBlocked.join(", ")}` : "";
+  const endpoint = !omitEndpoint && d.endpointBlocked.length > 0 ? `; endpoint-blocked: ${cappedIds(d.endpointBlocked)}` : "";
   const pin = d.pinBlocked.length > 0 ? `; pin-blocked: ${d.pinBlocked.join(", ")}` : "";
   const routes = d.routeBlockedSlugs.length > 0 ? `; route-blocked: ${d.routeBlockedSlugs.join(", ")}` : "";
   const dropped = d.pinDropped ? "; pin dropped (no routable route)" : "";
@@ -569,10 +580,11 @@ export async function runUpdater(
         ? null
         : await (deps.getAllowedProviders ? deps.getAllowedProviders(token, canaryModelId) : fetchAllowedProviders(token, canaryModelId));
     if (allowed !== null) {
+      const totalRoutes = rank.models.reduce((n, m) => n + (m.routes?.length ?? 0), 0);
       const { models, pruned: prunedCount } = pruneRoutesToAllowed(rank.models, allowed);
       rank = { ...rank, models };
       notes.push(
-        `omp-llm-role: OpenRouter allowed-providers whitelist active — ${allowed.size} providers; ${prunedCount} routes pruned`,
+        `omp-llm-role: OpenRouter allowed-providers whitelist active — ${allowed.size} providers; ${prunedCount}/${totalRoutes} routes pruned`,
       );
     } else {
       notes.push(`omp-llm-role: OpenRouter allowed-providers whitelist: no whitelist`);
@@ -1161,17 +1173,37 @@ export async function runUpdater(
       }
     }
 
+    // Dedupe identical endpoint-blocked lists at the run level (issue #167):
+    // with `features.endpointCeilings` every role gets the same ~40-model list.
+    // The full list stays in each decision; the notification shows it once and
+    // the per-role lines omit the redundant part.
+    const endpointGroups = new Map<string, string[]>();
+    for (const d of decisions) {
+      if (d.endpointBlocked.length === 0) continue;
+      const key = JSON.stringify(d.endpointBlocked);
+      const roles = endpointGroups.get(key) ?? [];
+      roles.push(d.role);
+      endpointGroups.set(key, roles);
+    }
+    const sharedEndpointRoles = new Set<string>();
+    const dedupeNotes: string[] = [];
+    for (const [key, roles] of endpointGroups) {
+      if (roles.length < 2) continue;
+      dedupeNotes.push(`endpoint-blocked (same for ${roles.map((r) => `@${r}`).join(", ")}): ${cappedIds(JSON.parse(key) as string[])}`);
+      for (const r of roles) sharedEndpointRoles.add(r);
+    }
+
     const lines: string[] = [];
     if (notifyAll) {
-      lines.push(...notes);
-      for (const d of decisions) lines.push(decisionLine(d));
+      lines.push(...notes, ...dedupeNotes);
+      for (const d of decisions) lines.push(decisionLine(d, sharedEndpointRoles.has(d.role)));
       lines.push(wrote ? `wrote ${configPath}` : `no changes to ${configPath}${opts?.dryRun ? " (dry run)" : ""}`);
       deps.notify(lines);
     } else {
       for (const d of decisions) {
-        if (d.from !== d.to) lines.push(decisionLine(d));
+        if (d.from !== d.to) lines.push(decisionLine(d, sharedEndpointRoles.has(d.role)));
       }
-      if (lines.length > 0 || notes.length > 0) deps.notify([...notes, ...lines]);
+      if (lines.length > 0 || notes.length > 0) deps.notify([...notes, ...(lines.length > 0 ? dedupeNotes : []), ...lines]);
     }
     emit({ phase: "done", detail: wrote ? `wrote ${configPath}` : "no changes" });
     return { decisions, wrote, defaultSelector, patch };

@@ -611,7 +611,10 @@ settings entry the global behavior is unchanged.
   **not** enumerated — it can be hundreds of ids; `blocked[]` keeps its old meaning,
   the probe-blocked ids examined in the walk. `endpointBlocked[]` records the ranking
   ids the role's endpoint filters dropped (no capable standard-tier route), rendered
-  `; endpoint-blocked: …` on the decision line; `pinBlocked[]` records the ranking ids
+  `; endpoint-blocked: …` on the decision line, capped at 5 ids with `… +M more`
+  (the full list stays in the decision object). Identical lists across roles are
+  deduped into one run-level note (`endpoint-blocked (same for @a, @b): …`) and
+  the per-role lines omit the redundant part (issue #167); `pinBlocked[]` records the ranking ids
   the role's provider pin dropped (no route matching the pin), rendered
   `; pin-blocked: …`. `routeBlockedSlugs[]` records the provider slugs the auto-pin's
   route probe rejected on the chosen model — a no-allowed-providers, guardrail

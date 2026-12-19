@@ -154,7 +154,7 @@ test("the notify line reports the active whitelist and the pruned route count", 
   assert.equal(result.aborted, undefined);
   // 9 routes before, 4 after (a: mid+exp, b: mid, c: mid) -> 5 pruned.
   assert.ok(
-    notified.some((l) => l.includes("allowed-providers whitelist active — 2 providers; 5 routes pruned")),
+    notified.some((l) => l.includes("allowed-providers whitelist active — 2 providers; 5/9 routes pruned")),
     `notify lines: ${notified.join(" | ")}`,
   );
 });

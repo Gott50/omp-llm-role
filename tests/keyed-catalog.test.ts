@@ -61,6 +61,8 @@ test("keyed catalog: key-blocked candidates are pruned from the walk, best allow
   assert.equal(d.keyBlockedCount, 12);
   assert.deepEqual(probed, []);
   assert.ok(notified.some((l) => l.includes("keyed catalog active")));
+  // The parenthetical names the actual per-role cap, not a theoretical saving.
+  assert.ok(notified.some((l) => l.includes("probe walk capped at 12/role")));
 });
 
 test("keyed catalog: only candidates in neither catalog are probed", async () => {

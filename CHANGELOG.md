@@ -10,6 +10,12 @@ Entry and version-bump policy: [`docs/dev/releasing.md`](docs/dev/releasing.md).
 
 ### Changed
 
+- **The refresh notification is readable again.** `endpoint-blocked` is capped
+  at 5 ids with `… +M more` (the full list stays in the decision object), and
+  identical lists across roles are deduped into one run-level note. The
+  keyed-catalog note names the actual per-role probe cap, and the whitelist note
+  shows the denominator (`M/T routes pruned`). (issue #167)
+
 - **Static providers skip the daily catalog refresh.** A provider whose
   `models.yml` entry has no `discovery` block can only re-read the same list, so
   the run no longer spawns `omp models refresh`/`omp models ls` for it. It uses
