@@ -261,7 +261,10 @@ The omp extension injects the production `Deps`; tests inject fakes.
     lock.
 12. **State + history.** `saveState` (day gate, managed roles, last selectors,
     plugin-written chain keys, managed `task.disabledAgents` names, previous
-    `modelRoles` snapshot) and `appendHistory` (one row per completed run).
+    `modelRoles` snapshot, persisted route verdicts) and `appendHistory` (one
+    row per completed run). The route-verdict cache is loaded before the role
+    loop, pruned to the current catalog's keys and the 24h TTL, and saved after
+    the run (issue #165).
 13. **Live-session coupling.** When `default` actually changed and
     `activateDefaultOnEmptySession` is set, `deps.applySessionModel?.(selector,
     previous)` hands the new selector to the host (extension only).

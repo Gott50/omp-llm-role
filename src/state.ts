@@ -17,6 +17,10 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { isRecord } from "./guards.ts";
 
+/** A persisted route-probe verdict (`catalogId@slug`). `unknown` is never
+ *  persisted: a transient 500/429 must be retried, not cached. */
+export type RouteVerdictRow = { key: string; verdict: "ok" | "blocked"; at: number };
+
 export type PluginState = {
   lastRunDay: string | null;
   managedRoles: string[];
@@ -26,6 +30,9 @@ export type PluginState = {
    *  remove an entry whose agent file is gone (e.g. `/remove-agent`). */
   managedDisabledAgents: string[];
   previousModelRoles: Record<string, string> | null;
+  /** Route-probe verdicts persisted across runs (issue #165), so a deep
+   *  fallback chain makes progress instead of re-probing the same prefix. */
+  routeVerdicts: RouteVerdictRow[];
 };
 
 export function freshState(): PluginState {
@@ -36,6 +43,7 @@ export function freshState(): PluginState {
     pluginWrittenChainKeys: [],
     managedDisabledAgents: [],
     previousModelRoles: null,
+    routeVerdicts: [],
   };
 }
 
@@ -64,6 +72,18 @@ function stringArray(v: unknown): string[] {
   return Array.isArray(v) ? v.filter((s): s is string => typeof s === "string") : [];
 }
 
+function routeVerdictRows(v: unknown): RouteVerdictRow[] {
+  if (!Array.isArray(v)) return [];
+  const out: RouteVerdictRow[] = [];
+  for (const row of v) {
+    if (!isRecord(row)) continue;
+    if (typeof row.key !== "string" || typeof row.at !== "number") continue;
+    if (row.verdict !== "ok" && row.verdict !== "blocked") continue;
+    out.push({ key: row.key, verdict: row.verdict, at: row.at });
+  }
+  return out;
+}
+
 export function loadState(dir = agentDir()): PluginState {
   const path = join(dir, "llm-role-state.json");
   let parsed: unknown;
@@ -84,6 +104,7 @@ export function loadState(dir = agentDir()): PluginState {
     pluginWrittenChainKeys: stringArray(parsed.pluginWrittenChainKeys),
     managedDisabledAgents: stringArray(parsed.managedDisabledAgents),
     previousModelRoles: isRecord(parsed.previousModelRoles) ? stringRecord(parsed.previousModelRoles) : null,
+    routeVerdicts: routeVerdictRows(parsed.routeVerdicts),
   };
 }
 

@@ -23,7 +23,7 @@ import { ConfigEditError, parseConfig, patchConfig, writeConfigAtomic, type Conf
 import { PLUGIN_SETTINGS_PATH, legacyProviderKeys, projectLockPath, readPluginSettingsMap, resolveSettings, type ResolvedSettings } from "./settings.ts";
 import { discoverAgentPins } from "./agent-pins.ts";
 import { registerProject } from "./project-registry.ts";
-import { agentDir, acquireLock, appendHistory, loadState, releaseLock, saveState } from "./state.ts";
+import { agentDir, acquireLock, appendHistory, loadState, releaseLock, saveState, type RouteVerdictRow } from "./state.ts";
 import { agentDisablePatch, buildChains, chainPlanFor, cheapestOrder, decide, incumbentCandidate, keptParts, ladderInputs, matchesCurrentPath, pathSelector, probeBudget, selectorFor, type Candidate, type ChainPlan, type Decision, type DecisionReason } from "./selection.ts";
 import type { RefreshProgress } from "./progress.ts";
 
@@ -142,6 +142,14 @@ export const ROUTE_PROBE_BUDGET = 12;
 /** Route probes are ~0.7s each and the handler has a 30s budget; run a batch
  * with at most this many in flight. */
 const ROUTE_PROBE_CONCURRENCY = 4;
+
+/** Persisted route verdicts live for 24h; a stale verdict is re-probed. */
+const ROUTE_VERDICT_TTL_MS = 24 * 60 * 60 * 1000;
+
+/** Hard cap on the persisted route-verdict cache. The current catalog's keys
+ * are the real bound; this keeps a pathological catalog from growing the state
+ * file without limit. */
+const ROUTE_VERDICT_CAP = 500;
 
 /** Run `fn` over `items` with at most `limit` in flight. */
 async function mapLimit<T>(items: readonly T[], limit: number, fn: (item: T) => Promise<void>): Promise<void> {
@@ -549,9 +557,37 @@ export async function runUpdater(
     const probe = deps.probeModel ?? probeModel;
     const probeVerdicts = new Map<string, ProbeVerdict>();
     const routeProbe = deps.probeRoute ?? probeRoute;
+    // Persisted route verdicts (issue #165): a deep chain re-probed the same
+    // prefix every run. Load the cache, prune it to the current catalog's
+    // `catalogId@slug` keys and the 24h TTL, and seed the per-run map. Cached
+    // verdicts are free, so the walk reaches new entries each run.
+    const validRouteKeys = new Set<string>();
+    for (const m of rank.models) {
+      const catalogId = resolveProviderVariant(m.id, "openrouter", mergedCatalog, tier);
+      if (catalogId === null) continue;
+      for (const r of m.routes ?? []) validRouteKeys.add(`${catalogId}@${r.providerSlug}`);
+    }
+    const nowMs = now();
+    const persistedRouteVerdicts = state.routeVerdicts
+      .filter((r) => validRouteKeys.has(r.key) && nowMs - r.at <= ROUTE_VERDICT_TTL_MS)
+      .sort((a, b) => b.at - a.at)
+      .slice(0, ROUTE_VERDICT_CAP);
     /** Route verdicts, cached by `catalogId@slug` across roles: a route shared by
-     * several roles is probed once per run. */
-    const routeVerdicts = new Map<string, ProbeVerdict>();
+     * several roles is probed once per run. Seeded from the persisted cache. */
+    const routeVerdicts = new Map<string, ProbeVerdict>(persistedRouteVerdicts.map((r) => [r.key, r.verdict]));
+    /** Verdicts newly probed this run, persisted after the run (never `unknown`). */
+    const newRouteVerdicts = new Map<string, RouteVerdictRow>();
+    /** Keys re-probed this run: a re-probe that returns `unknown` drops the old
+     * persisted row instead of keeping a stale verdict. */
+    const touchedRouteKeys = new Set<string>();
+    const probeRouteCached = async (catalogId: string, slug: string): Promise<ProbeVerdict> => {
+      const key = `${catalogId}@${slug}`;
+      const verdict = await routeProbe(token, catalogId, slug);
+      routeVerdicts.set(key, verdict);
+      touchedRouteKeys.add(key);
+      if (verdict !== "unknown") newRouteVerdicts.set(key, { key, verdict, at: now() });
+      return verdict;
+    };
     const roleTotal = Object.keys(settings.roles).filter((r) => !lockedRoles.has(r)).length;
     emit({ phase: "roles", done: 0, total: roleTotal });
     let rolesDone = 0;
@@ -785,8 +821,7 @@ export async function runUpdater(
         const key = `${chosen.catalogId}@${chosenRouteSlug}`;
         let verdict = routeVerdicts.get(key);
         if (verdict === undefined && routeProbesSpent < roleProbeBudget && !budgetStop("kept-route re-verify")) {
-          verdict = await routeProbe(token, chosen.catalogId, chosenRouteSlug);
-          routeVerdicts.set(key, verdict);
+          verdict = await probeRouteCached(chosen.catalogId, chosenRouteSlug);
           routeProbesSpent++;
         }
         if (verdict === "blocked") {
@@ -818,8 +853,7 @@ export async function runUpdater(
             autoSlug = r.providerSlug;
             break;
           }
-          verdict = await routeProbe(token, chosen.catalogId, r.providerSlug);
-          routeVerdicts.set(key, verdict);
+          verdict = await probeRouteCached(chosen.catalogId, r.providerSlug);
           routeProbesSpent++;
         }
         if (verdict === "blocked") {
@@ -962,7 +996,7 @@ export async function runUpdater(
                   // the deadline before its own probe: a batch set up just before
                   // the deadline must not issue every probe.
                   if (budgetStop("fallback-chain route verification")) return;
-                  routeVerdicts.set(`${b.catalogId}@${slug}`, await routeProbe(token, b.catalogId, slug));
+                  await probeRouteCached(b.catalogId, slug);
                 });
                 routeProbesSpent += batch.length;
               }
@@ -1058,6 +1092,12 @@ export async function runUpdater(
       state.lastRunDay = today;
       state.managedRoles = [...decisions.map((d) => d.role), ...lockedRoles, ...pinUnmatched];
       state.managedDisabledAgents = nextManagedDisabled;
+      // Persist the route verdicts: the still-valid cached rows plus the ones
+      // probed this run (a re-probed key takes the new `at`; a re-probe that
+      // returned `unknown` drops the old row). `unknown` is never persisted.
+      const mergedVerdicts = new Map(persistedRouteVerdicts.filter((r) => !touchedRouteKeys.has(r.key)).map((r) => [r.key, r]));
+      for (const [key, row] of newRouteVerdicts) mergedVerdicts.set(key, row);
+      state.routeVerdicts = [...mergedVerdicts.values()].sort((a, b) => b.at - a.at).slice(0, ROUTE_VERDICT_CAP);
       for (const d of decisions) state.roleLastSelector[d.role] = d.to;
       if (settings.writeFallbackChains) state.pluginWrittenChainKeys = [...referenced];
       if (wrote) state.previousModelRoles = previousRoles;

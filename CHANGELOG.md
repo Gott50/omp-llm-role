@@ -10,6 +10,13 @@ Entry and version-bump policy: [`docs/dev/releasing.md`](docs/dev/releasing.md).
 
 ### Changed
 
+- **Route verdicts persist across runs.** A deep fallback chain re-probed the
+  same prefix every day and never reached the rest. `ok`/`blocked` verdicts now
+  live in `llm-role-state.json` for 24h (pruned to the current catalog's
+  `catalogId@slug` keys and capped at 500 rows); `unknown` is never persisted,
+  so a transient 500/429 is retried. Cached verdicts are free, so each run
+  reaches new entries. (issue #165)
+
 - **The per-role probe budget scales with the fallback chain depth.** A fixed
   12-probe cap silently truncated a deep chain: the probe window is
   `1 + fallbackChainDepth`, so a depth-50 chain could never be verified. The

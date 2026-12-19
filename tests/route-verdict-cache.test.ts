@@ -1,0 +1,150 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+import type { Model, OpenRouterEndpointRecord } from "../src/engine.ts";
+import { runUpdater } from "../src/updater.ts";
+import { fakeDeps, makeModel, runInTempDir, setupAgentDir } from "./helpers.ts";
+
+// Issue #165: route verdicts persist across runs in `llm-role-state.json`, so a
+// deep fallback chain makes progress instead of re-probing the same prefix every
+// day. `ok`/`blocked` live for 24h; `unknown` is never persisted. The cache is
+// pruned to the current catalog's `catalogId@slug` keys and capped.
+
+function route(over: Partial<OpenRouterEndpointRecord> = {}): OpenRouterEndpointRecord {
+  return {
+    id: "r",
+    providerSlug: "prov",
+    serviceTier: null,
+    status: 0,
+    free: false,
+    variant: "org/m-1",
+    price: 1,
+    weightPrice: 1,
+    cacheReadPrice: null,
+    tput: 10,
+    latency: null,
+    contextLength: null,
+    maxCompletionTokens: null,
+    supportsTools: null,
+    ...over,
+  };
+}
+
+function routed(id: string, general: number, price: number, tput: number, slugs: string[]): Model {
+  const m = makeModel(id, general, price, tput);
+  m.routes = slugs.map((slug, i) => route({ id: `${id}-${slug}`, providerSlug: slug, price: price + i, tput }));
+  return m;
+}
+
+const ONLY_DEFAULT = Object.fromEntries(
+  ["smol", "slow", "vision", "plan", "commit", "tiny", "task", "advisor", "designer"].map((r) => [r, { enabled: false }]),
+);
+
+function onlyDefault(extra: Record<string, unknown> = {}): Record<string, unknown> {
+  const { roles, ...rest } = extra;
+  return { ...rest, roles: { ...ONLY_DEFAULT, ...(roles as Record<string, unknown> | undefined) } };
+}
+
+function deepModels(): Model[] {
+  const slugs = Array.from({ length: 40 }, (_, i) => `p${i}`);
+  return [routed("model-a", 90, 1, 100, slugs), routed("model-b", 80, 5, 60, ["b1"]), routed("model-c", 70, 10, 30, ["c1"])];
+}
+
+function readState(dir: string): { routeVerdicts: { key: string; verdict: string; at: number }[] } {
+  return JSON.parse(readFileSync(join(dir, "llm-role-state.json"), "utf8")) as {
+    routeVerdicts: { key: string; verdict: string; at: number }[];
+  };
+}
+
+test("a second run probes entries the first run left unverified", async () => {
+  const dir = setupAgentDir("other: 1\n");
+  const first: string[] = [];
+  const second: string[] = [];
+  const settings = onlyDefault({ fallbackChainDepth: 50, roles: { default: { preferOwnProvider: true } } });
+  const deps1 = fakeDeps(deepModels(), settings, {
+    probeRoute: async (_token, id, slug) => {
+      first.push(`${id}@${slug}`);
+      return "ok";
+    },
+  });
+  await runInTempDir(dir, () => runUpdater("manual", deps1, { force: true }));
+  const deps2 = fakeDeps(deepModels(), settings, {
+    probeRoute: async (_token, id, slug) => {
+      second.push(`${id}@${slug}`);
+      return "ok";
+    },
+  });
+  await runInTempDir(dir, () => runUpdater("manual", deps2, { force: true }));
+
+  assert.ok(first.length > 0);
+  assert.ok(second.length > 0);
+  // The second run reuses the first run's verdicts and probes new entries.
+  assert.deepEqual(
+    second.filter((k) => first.includes(k)),
+    [],
+    `second run re-probed ${second.filter((k) => first.includes(k)).join(", ")}`,
+  );
+});
+
+test("a verdict older than 24h is re-probed", async () => {
+  const dir = setupAgentDir("other: 1\n");
+  const settings = onlyDefault({ fallbackChainDepth: 50, roles: { default: { preferOwnProvider: true } } });
+  const first: string[] = [];
+  const deps1 = fakeDeps(deepModels(), settings, {
+    now: () => 0,
+    probeRoute: async (_token, id, slug) => {
+      first.push(`${id}@${slug}`);
+      return "ok";
+    },
+  });
+  await runInTempDir(dir, () => runUpdater("manual", deps1, { force: true }));
+  assert.ok(first.includes("org/model-a@p0"));
+
+  const second: string[] = [];
+  const deps2 = fakeDeps(deepModels(), settings, {
+    now: () => 25 * 60 * 60 * 1000,
+    probeRoute: async (_token, id, slug) => {
+      second.push(`${id}@${slug}`);
+      return "ok";
+    },
+  });
+  await runInTempDir(dir, () => runUpdater("manual", deps2, { force: true }));
+  // The stale rows were pruned, so the first route is probed again.
+  assert.ok(second.includes("org/model-a@p0"), second.join(", "));
+});
+
+test("an unknown verdict is not persisted and is retried", async () => {
+  const dir = setupAgentDir("other: 1\n");
+  const settings = onlyDefault({ fallbackChainDepth: 50, roles: { default: { preferOwnProvider: true } } });
+  const deps1 = fakeDeps(deepModels(), settings, { probeRoute: async () => "unknown" });
+  await runInTempDir(dir, () => runUpdater("manual", deps1, { force: true }));
+  assert.deepEqual(readState(dir).routeVerdicts, []);
+
+  const second: string[] = [];
+  const deps2 = fakeDeps(deepModels(), settings, {
+    probeRoute: async (_token, id, slug) => {
+      second.push(`${id}@${slug}`);
+      return "ok";
+    },
+  });
+  await runInTempDir(dir, () => runUpdater("manual", deps2, { force: true }));
+  assert.ok(second.includes("org/model-a@p0"), second.join(", "));
+});
+
+test("a verdict for a model no longer in the catalog is pruned", async () => {
+  const dir = setupAgentDir("other: 1\n");
+  const settings = onlyDefault({ fallbackChainDepth: 50, roles: { default: { preferOwnProvider: true } } });
+  const deps1 = fakeDeps(deepModels(), settings, { probeRoute: async () => "ok" });
+  await runInTempDir(dir, () => runUpdater("manual", deps1, { force: true }));
+  assert.ok(readState(dir).routeVerdicts.some((r) => r.key.startsWith("org/model-a@")));
+
+  // The second run's catalog no longer contains model-a.
+  const models = [routed("model-b", 80, 5, 60, ["b1"]), routed("model-c", 70, 10, 30, ["c1"])];
+  const deps2 = fakeDeps(models, settings, { probeRoute: async () => "ok" });
+  await runInTempDir(dir, () => runUpdater("manual", deps2, { force: true }));
+  assert.deepEqual(
+    readState(dir).routeVerdicts.filter((r) => r.key.startsWith("org/model-a@")),
+    [],
+  );
+});

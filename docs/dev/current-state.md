@@ -22,6 +22,12 @@ provider-priority numbers are the 2026-11-27 measurement (spec #116) and the
 provider-pin numbers the 2026-10-11 measurement (spec #71; see the top bullet).
 Neither is re-derived on read.
 
+- Route-verdict persistence (2026-12-19, issue #165): route-probe verdicts
+  (`catalogId@slug` → `ok`/`blocked`) now persist in `llm-role-state.json` for
+  24h, so a deep fallback chain makes progress across runs instead of
+  re-probing the same prefix. `unknown` is never persisted; the cache is pruned
+  to the current catalog's keys and capped at 500 rows. No ranking change.
+
 - Probe-budget scaling (2026-12-19, issue #164): the per-role probe budget now
   derives from `fallbackChainDepth` — `max(12, depth + 1)` capped at 24 — and
   bounds both the model probe walk and the route walks (auto-pin, kept-route

@@ -595,6 +595,13 @@ settings entry the global behavior is unchanged.
 - `managedDisabledAgents` is the set of agent names the plugin added to
   `task.disabledAgents`; a later run removes a name whose agent file is gone
   (e.g. `/remove-agent`) or whose role is no longer disabled.
+- `routeVerdicts` persists the route-probe verdicts (`catalogId@slug` →
+  `ok`/`blocked`, with the probe time) across runs (issue #165), so a deep
+  fallback chain makes progress instead of re-probing the same prefix every day.
+  `ok`/`blocked` live for 24h; `unknown` is never persisted (a transient
+  500/429 is retried). The cache is pruned on load to the current catalog's
+  `catalogId@slug` keys and capped at 500 rows. A re-probe that returns
+  `unknown` drops the old row rather than keeping a stale verdict.
 - Each `decisions[]` entry carries `availabilitySource` (`"keyed-catalog"` when the
   keyed catalog was active for that role, else `"probe"`) and `keyBlockedCount` (the
   candidates pruned as key-blocked). The keyed-blocked set itself is deliberately
