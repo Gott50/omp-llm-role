@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { Model, OpenRouterEndpointRecord } from "../src/engine.ts";
+import { loadState } from "../src/state.ts";
 import { runUpdater } from "../src/updater.ts";
 import { fakeDeps, makeModel, runInTempDir, setupAgentDir } from "./helpers.ts";
 
@@ -132,6 +133,45 @@ test("an unknown verdict is not persisted and is retried", async () => {
   });
   await runInTempDir(dir, () => runUpdater("manual", deps2, { force: true }));
   assert.ok(second.includes("org/model-a@p0"), second.join(", "));
+});
+
+test("a stale verdict re-probed as unknown is not persisted", async () => {
+  const dir = setupAgentDir("other: 1\n");
+  const settings = onlyDefault({ fallbackChainDepth: 50, roles: { default: { preferOwnProvider: true } } });
+  const deps1 = fakeDeps(deepModels(), settings, { now: () => 0, probeRoute: async () => "ok" });
+  await runInTempDir(dir, () => runUpdater("manual", deps1, { force: true }));
+  assert.ok(readState(dir).routeVerdicts.some((r) => r.key === "org/model-a@p0"));
+
+  // The row is stale, so it is re-probed; the re-probe is `unknown`, which is
+  // never persisted, so the old row is gone.
+  const deps2 = fakeDeps(deepModels(), settings, { now: () => 25 * 60 * 60 * 1000, probeRoute: async () => "unknown" });
+  await runInTempDir(dir, () => runUpdater("manual", deps2, { force: true }));
+  assert.deepEqual(readState(dir).routeVerdicts, []);
+});
+
+test("the persisted route-verdict cache is capped at 500 rows", async () => {
+  const slugs = Array.from({ length: 600 }, (_, i) => `p${i}`);
+  const models = [routed("model-a", 90, 1, 100, slugs), routed("model-b", 80, 5, 60, ["b1"]), routed("model-c", 70, 10, 30, ["c1"])];
+  const dir = setupAgentDir("other: 1\n");
+  const deps = fakeDeps(models, onlyDefault({ fallbackChainDepth: 600, roles: { default: { preferOwnProvider: true } } }), {
+    probeRoute: async () => "ok",
+  });
+  await runInTempDir(dir, () => runUpdater("manual", deps, { force: true }));
+  assert.equal(readState(dir).routeVerdicts.length, 500);
+});
+
+test("an old state file without the new fields loads with empty defaults", () => {
+  const dir = setupAgentDir(null, {
+    lastRunDay: "2026-09-22",
+    managedRoles: [],
+    roleLastSelector: {},
+    pluginWrittenChainKeys: [],
+    managedDisabledAgents: [],
+    previousModelRoles: null,
+  });
+  const state = loadState(dir);
+  assert.deepEqual(state.routeVerdicts, []);
+  assert.deepEqual(state.notedStaticProviders, []);
 });
 
 test("a verdict for a model no longer in the catalog is pruned", async () => {
