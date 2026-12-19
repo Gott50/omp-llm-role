@@ -1,4 +1,4 @@
-# Current state (2026-12-10)
+# Current state (2026-12-19)
 
 Dated snapshot of the ranking and the landed work as of the date in the heading —
 matched/priced/eligible counts, per-role leaders, the open defects, and the
@@ -6,11 +6,11 @@ per-issue work log below. It is refreshed by
 regenerating the report (`node src/cli/llm-role-rank.ts --all --out docs/llm-role-rankings.md`) and
 copying the new numbers here; release prose belongs in
 [`../../CHANGELOG.md`](../../CHANGELOG.md), not in this file. The model-level
-ranking numbers below are the 2026-12-10 measurement (regenerated for the
-per-path ranking, #150; the per-path scoring changed values and prices and
-moved some leaders). The pool is 462 models; the OpenRouter join is 149
-matched/priced, and the eligible count is 142 for the eight non-vision roles.
-The image roles are vision 80 and designer 98: the capability gate drops models
+ranking numbers below are the 2026-12-19 measurement (regenerated at the 3.2.0
+cut; the counts moved with the daily caches, not the code). The pool is 474
+models; the OpenRouter join is 153 matched/priced, and the eligible count is 146
+for the eight non-vision roles. The image roles are vision 83 and designer 103:
+the capability gate drops models
 whose OpenRouter catalog row is text-only, whatever the llm-stats `multimodal`
 flag says. The public report ranks the shipped defaults with no provider
 discounts, so a user's `providerDiscounts` cannot move these numbers.
@@ -21,6 +21,20 @@ range), so the **ranking table** moved for the `medium`-pinned roles and the
 provider-priority numbers are the 2026-11-27 measurement (spec #116) and the
 provider-pin numbers the 2026-10-11 measurement (spec #71; see the top bullet).
 Neither is re-derived on read.
+
+- Release 3.2.0 (2026-12-19, cut `5ec18ff`, tag `v3.2.0`): the refresh
+  notification and probe work ships — probe-budget scaling (#164), route-verdict
+  persistence (#165), the static-provider catalog skip (#166) and the readable
+  counts (#167). The report was regenerated at the cut and moved with the daily
+  caches — 462 → 474 models, matched 149/462 → 153/474, priced 149 → 153,
+  eligible 142 → 146 (vision 80 → 83, designer 98 → 103) — and the leaders moved
+  (`default`/`slow` Gemini 4 Neon, `vision` Kimi K3.1 Pro, `plan` Muse Spark 1.3,
+  `designer` Inkling 2 Small; `smol`/`commit`/`tiny`/`task`/`advisor`
+  DeepSeek-V4.1-Flash-1017), so the numbers below are the 2026-12-19 measurement.
+  Published by CD (run 50493540172, tag push): the guard and the npm floor
+  passed, `npm publish` completed over OIDC trusted publishing, and the GitHub
+  Release was created. Verified: `dist-tags.latest` = `3.2.0`, npm's `gitHead` =
+  `5ec18ff` (the tag's commit), and the GitHub Release is present.
 
 - Readable refresh counts (2026-12-19, issue #167): the decision line caps
   `endpoint-blocked` at 5 ids with `… +M more` (the full list stays in the
@@ -1118,26 +1132,26 @@ Neither is re-derived on read.
   0.663, margin 0.039 > `switchMargin`), because the incumbent has no Design
   Arena data and takes the neutral fill while MiMo carries a measured 0.97.
   The other nine roles are untouched (only `designer` weights `website`).
-- 456 llm-stats models; OpenRouter matched 151/456 (throughput), 150 priced (the
-  2026-11-28 snapshot; the daily cache moved, not the code — the #34–#40 axes
+- 474 llm-stats models; OpenRouter matched 153/474 (throughput), 153 priced (the
+  2026-12-19 snapshot; the daily cache moved, not the code — the #34–#40 axes
   and flags, and the #135 provider gate with no provider priority set, leave
   every ranking byte-identical until a flag is turned on).
-- Eligible per role: 143 (vision 81, designer 98, image-input filter — the
+- Eligible per role: 146 (vision 83, designer 103, image-input filter — the
   OpenRouter row's own `input` gates the image roles as well as each
   provider offer).
-- Value-ranking leaders (2026-11-29, the regenerated report's suggested
+- Value-ranking leaders (2026-12-19, the regenerated report's suggested
   `modelRoles`: the first catalog-resolvable model per role at
   thinking-adjusted prices, carrying the best path's `@<slug>`): `default`
   `openrouter/moonshotai/kimi-k3.1-pro@wafer/us:low`, `smol`
   `openrouter/deepseek/deepseek-v4.1-flash-1017@nebius/fp4:off`, `slow`
   `openrouter/moonshotai/kimi-k3.1-pro@wafer/us:high`, `vision`
-  `openrouter/moonshotai/kimi-k3.1-pro@relace/fp4:low`, `plan`
-  `openrouter/deepseek/deepseek-v4.1-flash-1017@nebius/fp4:low`, `commit`
+  `openrouter/moonshotai/kimi-k3.1-pro@wafer/us:low`, `plan`
+  `openrouter/deepseek/deepseek-v4.1-flash-1017@primeintellect:low`, `commit`
   `openrouter/deepseek/deepseek-v4.1-flash-1017@nebius/fp4:off`, `tiny`
   `openrouter/deepseek/deepseek-v4.1-flash-1017@nebius/fp4:off`, `task`
-  `openrouter/deepseek/deepseek-v4.1-flash-1017@nebius/fp4:low`, `advisor`
-  `openrouter/deepseek/deepseek-v4.1-flash-1017@nebius/fp4:low`, `designer`
-  `openrouter/deepseek/deepseek-v4.1-flash-1017@nebius/fp4:low`.
+  `openrouter/deepseek/deepseek-v4.1-flash-1017@primeintellect:low`, `advisor`
+  `openrouter/deepseek/deepseek-v4.1-flash-1017@primeintellect:low`, `designer`
+  `openrouter/thinkingmachines/inkling-2-small@cerebras/fp16:medium`.
 - Thinking-adjusted pricing landed (2026-09-27): the suffix table moved into
   `DEFAULT_ROLES` as a per-role `thinking` field, and the price axis scales by
   the level's factor for thinking-capable models — `slow` (`:max`, ×7.86)
