@@ -176,8 +176,9 @@ The omp extension injects the production `Deps`; tests inject fakes.
    Per role, candidates are
    `resolveVariant`-resolved and then verified by a bounded `probeModel` walk
    (current selector first, then rank order; budget
-   `probeBudget(fallbackChainDepth)` — base `PROBE_BUDGET = 12`, ceiling 24;
-   verdicts cached per run). Only the narrow no-allowed-providers 404
+   `probeBudget(fallbackChainDepth)` — base `PROBE_BUDGET = 12`, session-start
+   ceiling 24, manual uncapped; verdicts cached per run). Only the narrow
+   no-allowed-providers 404
    disqualifies; every
    other failure (5xx, timeout, unknown model) counts as usable and stays in
    omp's runtime-fallback domain. Blocked candidates are excluded and recorded on
@@ -223,7 +224,8 @@ The omp extension injects the production `Deps`; tests inject fakes.
    out) drops the pin — the selector stays bare and `Decision.pinDropped` is set.
    Verdicts are cached per run by `catalogId@slug`; the walk spends at most
    `probeBudget(fallbackChainDepth)` new probes per role (base
-   `ROUTE_PROBE_BUDGET = 12`, ceiling 24; issue #164), and the chain loop issues
+   `ROUTE_PROBE_BUDGET = 12`, session-start ceiling 24, manual uncapped; issue
+   #164), and the chain loop issues
    them in batches of up to 4 in parallel to fit the 30s handler budget. The
    wall-clock run budget (issue #163) is an additional bound: before each newly
    issued probe in the model walk, the cheapest-mode loop, the auto-pin walk and

@@ -42,14 +42,14 @@ Neither is re-derived on read.
   to the current catalog's keys and capped at 500 rows. No ranking change.
 
 - Probe-budget scaling (2026-12-19, issue #164): the per-role probe budget now
-  derives from `fallbackChainDepth` — `max(12, depth + 1)` capped at 24 — and
-  bounds both the model probe walk and the route walks (auto-pin, kept-route
-  re-verify, chain verification), so one phase cannot starve the other. A
-  depth-50 chain now issues up to 24 probes instead of 12; the wall-clock budget
-  remains the only session-start bound. The budget-exhausted note names the
-  binding cap and the number of unverified chain entries; the wall-clock note's
-  `/refresh-roles` advice appears only for a run that had a deadline (the manual
-  trigger has none). No ranking change.
+  derives from `fallbackChainDepth` — `max(12, depth + 1)` — and bounds both the
+  model probe walk and the route walks (auto-pin, kept-route re-verify, chain
+  verification), so one phase cannot starve the other. A session-start run (a
+  wall-clock deadline) is capped at 24; a manual `/refresh-roles` run has no
+  deadline and is uncapped, so it verifies the full chain. The budget-exhausted
+  note names the binding cap and the number of unverified chain entries; the
+  wall-clock note's `/refresh-roles` advice appears only when the manual budget
+  is actually larger (depth > 23). No ranking change.
 
 - Public report discount isolation (2026-12-10): the report CLI no longer reads
   the plugin lock. It ranks the shipped defaults with no provider discounts, so

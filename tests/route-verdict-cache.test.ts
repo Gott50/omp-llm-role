@@ -68,14 +68,16 @@ test("a second run probes entries the first run left unverified", async () => {
       return "ok";
     },
   });
-  await runInTempDir(dir, () => runUpdater("manual", deps1, { force: true }));
+  // A session-start run is capped at the ceiling, so the first run leaves the
+  // deeper entries unverified; the second run reaches them.
+  await runInTempDir(dir, () => runUpdater("session-start", deps1, { budgetMs: 20_000, force: true }));
   const deps2 = fakeDeps(deepModels(), settings, {
     probeRoute: async (_token, id, slug) => {
       second.push(`${id}@${slug}`);
       return "ok";
     },
   });
-  await runInTempDir(dir, () => runUpdater("manual", deps2, { force: true }));
+  await runInTempDir(dir, () => runUpdater("session-start", deps2, { budgetMs: 20_000, force: true }));
 
   assert.ok(first.length > 0);
   assert.ok(second.length > 0);

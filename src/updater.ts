@@ -24,7 +24,7 @@ import { PLUGIN_SETTINGS_PATH, legacyProviderKeys, projectLockPath, readPluginSe
 import { discoverAgentPins } from "./agent-pins.ts";
 import { registerProject } from "./project-registry.ts";
 import { agentDir, acquireLock, appendHistory, loadState, releaseLock, saveState, type RouteVerdictRow } from "./state.ts";
-import { agentDisablePatch, buildChains, chainPlanFor, cheapestOrder, decide, incumbentCandidate, keptParts, ladderInputs, matchesCurrentPath, pathSelector, probeBudget, selectorFor, type Candidate, type ChainPlan, type Decision, type DecisionReason } from "./selection.ts";
+import { agentDisablePatch, buildChains, chainPlanFor, cheapestOrder, decide, incumbentCandidate, keptParts, ladderInputs, matchesCurrentPath, pathSelector, PROBE_BUDGET_CEILING, probeBudget, selectorFor, type Candidate, type ChainPlan, type Decision, type DecisionReason } from "./selection.ts";
 import type { RefreshProgress } from "./progress.ts";
 
 // The decision core lives in `src/selection.ts` (spec #109) so the explorer's
@@ -393,9 +393,10 @@ export async function runUpdater(
     const budgetMs = opts?.budgetMs;
     const deadline = budgetMs !== undefined && Number.isFinite(budgetMs) && budgetMs > 0 ? now() + budgetMs : null;
     const budgetNotes = new Set<string>();
-    // The manual trigger passes no `budgetMs`, so its wall-clock budget is
-    // unbounded: the advice is truthful only for a run that had a deadline.
-    const manualBudgetLarger = budgetMs !== undefined;
+    // Set after the settings resolve: the manual trigger has no wall-clock
+    // deadline and no ceiling, so its budget is larger only when the chain
+    // depth exceeds the session-start ceiling. The advice is truthful only then.
+    let manualBudgetLarger = false;
     const budgetStop = (phase: string): boolean => {
       if (deadline === null || now() < deadline) return false;
       if (!budgetNotes.has(phase)) {
@@ -428,10 +429,11 @@ export async function runUpdater(
     // The per-role probe budget derives from the configured chain depth (issue
     // #164): the probe window is `1 + fallbackChainDepth`, so a fixed cap would
     // silently truncate a deep chain. The ceiling protects the session-start
-    // wall-clock budget; the wall-clock budget remains the only session-start
-    // bound. The same budget bounds the model walk and both route walks, so one
-    // phase cannot starve the other.
-    const roleProbeBudget = probeBudget(settings.fallbackChainDepth);
+    // wall-clock budget only; a manual run (no deadline) is uncapped, so
+    // `/refresh-roles` can verify the full chain. The same budget bounds the
+    // model walk and both route walks, so one phase cannot starve the other.
+    const roleProbeBudget = probeBudget(settings.fallbackChainDepth, deadline !== null ? PROBE_BUDGET_CEILING : null);
+    manualBudgetLarger = probeBudget(settings.fallbackChainDepth, null) > roleProbeBudget;
 
     // Locked roles are ranked (they stay in the universe and their sources are
     // fetched) but excluded from every mutation: no selector write, no chain

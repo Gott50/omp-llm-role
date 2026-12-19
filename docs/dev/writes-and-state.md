@@ -244,9 +244,9 @@ after the pin was written no longer leaves a 400-ing route pinned forever.
 Verdicts are cached per run by `catalogId@slug`, so a route shared by several
 roles is probed once, and the walk is capped per role at
 **`probeBudget(fallbackChainDepth)`** *new* probes (base `ROUTE_PROBE_BUDGET =
-12`, ceiling 24; issue #164; cached verdicts are free) — a pathological pool
-must not turn the daily update into a long probe walk, and a deep chain must
-still be reachable.
+12`, session-start ceiling 24, manual uncapped; issue #164; cached verdicts are
+free) — a pathological pool must not turn the daily update into a long probe
+walk, and a deep chain must still be reachable.
 
 **Why a real request.** OpenRouter's endpoints API and its routing table
 disagree: an endpoint can list `status: 0` with a full `supported_parameters`

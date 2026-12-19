@@ -96,7 +96,8 @@ passing.
    candidates are never probed: they can never be chained, and counting them
    would end the window before the chain's real entries. Budget
    exhaustion (shared `probeBudget(fallbackChainDepth)`; base
-   `ROUTE_PROBE_BUDGET` = 12, ceiling 24) leaves later candidates unverified and
+   `ROUTE_PROBE_BUDGET` = 12, session-start ceiling 24, manual uncapped) leaves
+   later candidates unverified and
    the run notes the cap and the unverified count
    (`route-verification budget exhausted`). The
    primary is never probed for a manual `providerPin` or a model with no route
@@ -325,8 +326,9 @@ passing.
     blocked writes a bare selector and sets `pinDropped`; the notify lines carry
     `; route-blocked: …` and `; pin dropped (no routable route)`; an all-blocked
     pool issues at most `probeBudget(fallbackChainDepth)` probes (base
-    `ROUTE_PROBE_BUDGET`); a depth-50 chain scales the budget to the ceiling and
-    a depth-2 chain keeps the base; the wall-clock run budget
+    `ROUTE_PROBE_BUDGET`); a session-start depth-50 chain caps at the ceiling, a
+    manual depth-50 chain is uncapped and verifies the full chain, and a depth-2
+    chain keeps the base; the wall-clock run budget
     (issue #163) stops the walk before a route is probed, and that unprobed
     route is usable, so the first unprobed route is pinned as unverified rather
     than dropping the pin; a verdict cached for one role

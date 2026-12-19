@@ -6,7 +6,7 @@ import { parse as parseYaml } from "yaml";
 import type { CatalogEntry, ProbeVerdict } from "../src/availability.ts";
 import type { Model, OpenRouterEndpointRecord } from "../src/engine.ts";
 import { rankedRoutes } from "../src/engine.ts";
-import { PROBE_BUDGET_CEILING } from "../src/selection.ts";
+import { PROBE_BUDGET, PROBE_BUDGET_CEILING } from "../src/selection.ts";
 import { resolveSettings } from "../src/settings.ts";
 import { ROUTE_PROBE_BUDGET, runUpdater } from "../src/updater.ts";
 import { fakeDeps, makeCatalog, makeModel, runInTempDir, setupAgentDir } from "./helpers.ts";
@@ -787,9 +787,8 @@ test("a budget-exhausted chain run notes the unverified chain entries", async ()
 
 test("a deep fallback chain scales the per-role probe budget up to the ceiling", async () => {
   // Issue #164: the probe window is `1 + fallbackChainDepth`, so a fixed cap
-  // would silently truncate a depth-50 chain. The derived budget is
-  // `max(12, depth + 1)` capped at the ceiling; the wall-clock budget remains
-  // the only session-start bound.
+  // would silently truncate a depth-50 chain. A session-start run (a wall-clock
+  // deadline) is capped at the ceiling; a manual run is uncapped.
   const slugs = Array.from({ length: 40 }, (_, i) => `p${i}`);
   const models = [routed("model-a", 90, 1, 100, slugs), routed("model-b", 80, 5, 60, ["b1"]), routed("model-c", 70, 10, 30, ["c1"])];
   const dir = setupAgentDir("other: 1\n");
@@ -800,7 +799,7 @@ test("a deep fallback chain scales the per-role probe budget up to the ceiling",
       return "blocked";
     },
   });
-  const result = await runInTempDir(dir, () => runUpdater("manual", deps, { force: true }));
+  const result = await runInTempDir(dir, () => runUpdater("session-start", deps, { budgetMs: 20_000 }));
   assert.equal(result.aborted, undefined);
   // The auto-pin walk spends the whole derived budget; the chain loop then
   // keeps the unverified entries without probing.
@@ -833,7 +832,8 @@ test("the budget-exhausted note names the derived cap and the unverified count",
     probeRoute: async () => "blocked",
     notify: (lines) => notified.push(...lines),
   });
-  const result = await runInTempDir(dir, () => runUpdater("manual", deps, { force: true }));
+  // A session-start run is capped at the ceiling, so the budget is exhausted.
+  const result = await runInTempDir(dir, () => runUpdater("session-start", deps, { budgetMs: 20_000 }));
   assert.equal(result.aborted, undefined);
   // 24 routes are probed (all blocked); the remaining 16 model-a routes and
   // model-b's route clear the quality floor and are kept unverified. model-c is
@@ -841,6 +841,96 @@ test("the budget-exhausted note names the derived cap and the unverified count",
   assert.ok(
     notified.some((l) => l.includes(`@default: route-verification budget exhausted (${PROBE_BUDGET_CEILING}); 17 unverified chain entries kept`)),
     notified.join("\n"),
+  );
+});
+
+test("a manual run with a deep chain is not ceiling-capped and verifies the full chain", async () => {
+  // Issue #164: the 24 ceiling protects the session-start wall-clock budget
+  // only. A manual run has no deadline, so it verifies the whole chain.
+  const slugs = Array.from({ length: 50 }, (_, i) => `p${i}`);
+  const models = [routed("model-a", 90, 1, 100, slugs), routed("model-b", 80, 5, 60, ["b1"]), routed("model-c", 70, 10, 30, ["c1"])];
+  const dir = setupAgentDir("other: 1\n");
+  const counter = { n: 0 };
+  const deps = fakeDeps(models, onlyDefault({ fallbackChainDepth: 50, roles: { default: { preferOwnProvider: true } } }), {
+    probeRoute: async () => {
+      counter.n++;
+      return "ok";
+    },
+  });
+  const result = await runInTempDir(dir, () => runUpdater("manual", deps, { force: true }));
+  assert.equal(result.aborted, undefined);
+  // 1 auto-pin probe + 50 chain probes (49 model-a routes + model-b's route).
+  assert.equal(counter.n, 51);
+  assert.ok(counter.n > PROBE_BUDGET_CEILING);
+  const chain = readConfig(dir).retry.fallbackChains["openrouter/org/model-a@p0"];
+  assert.equal(chain.length, 50);
+});
+
+test("a session-start run with a deep chain still caps at the ceiling", async () => {
+  const slugs = Array.from({ length: 50 }, (_, i) => `p${i}`);
+  const models = [routed("model-a", 90, 1, 100, slugs), routed("model-b", 80, 5, 60, ["b1"]), routed("model-c", 70, 10, 30, ["c1"])];
+  const dir = setupAgentDir("other: 1\n");
+  const counter = { n: 0 };
+  const deps = fakeDeps(models, onlyDefault({ fallbackChainDepth: 50, roles: { default: { preferOwnProvider: true } } }), {
+    probeRoute: async () => {
+      counter.n++;
+      return "blocked";
+    },
+  });
+  const result = await runInTempDir(dir, () => runUpdater("session-start", deps, { budgetMs: 20_000 }));
+  assert.equal(result.aborted, undefined);
+  assert.equal(counter.n, PROBE_BUDGET_CEILING);
+});
+
+test("the model probe walk scales past the base cap at depth 50", async () => {
+  const models = Array.from({ length: 20 }, (_, i) => makeModel(`model-${String(i).padStart(2, "0")}`, 90 - i, 1 + i, 100));
+  const dir = setupAgentDir("other: 1\n");
+  let modelProbes = 0;
+  const deps = fakeDeps(models, onlyDefault({ fallbackChainDepth: 50 }), {
+    probeModel: async () => {
+      modelProbes++;
+      return "ok";
+    },
+  });
+  const result = await runInTempDir(dir, () => runUpdater("manual", deps, { force: true }));
+  assert.equal(result.aborted, undefined);
+  assert.ok(modelProbes > PROBE_BUDGET, `expected > ${PROBE_BUDGET} model probes, got ${modelProbes}`);
+});
+
+/** One route per model, so the model walk reaches the wall-clock budget before
+ * its `1 + fallbackChainDepth` target. */
+const WALL_MODELS = [routed("model-a", 90, 1, 100, ["a1"]), routed("model-b", 80, 5, 60, ["b1"]), routed("model-c", 70, 10, 30, ["c1"])];
+
+/** Run a session-start refresh whose model probes advance a fake clock past the
+ * 15s budget, and return the notification lines. */
+async function wallClockNote(depth: number): Promise<string[]> {
+  const dir = setupAgentDir("other: 1\n");
+  let clock = 0;
+  const lines: string[] = [];
+  const deps = fakeDeps(WALL_MODELS, onlyDefault({ fallbackChainDepth: depth }), {
+    now: () => clock,
+    notify: (out) => lines.push(...out),
+    probeModel: async () => {
+      clock += 10_000;
+      return "ok";
+    },
+  });
+  await runInTempDir(dir, () => runUpdater("session-start", deps, { budgetMs: 15_000 }));
+  return lines;
+}
+
+test("the wall-clock note advises /refresh-roles only when the manual budget is larger", async () => {
+  // depth 50: manual 51 > session-start 24 -> the advice is truthful.
+  const deep = await wallClockNote(50);
+  assert.ok(
+    deep.some((l) => l.includes("model probe walk stopped at the 15000ms budget") && l.includes("run /refresh-roles")),
+    deep.join("\n"),
+  );
+  // depth 2: manual 12 == session-start 12 -> the advice is omitted.
+  const shallow = await wallClockNote(2);
+  assert.ok(
+    shallow.some((l) => l.includes("model probe walk stopped at the 15000ms budget") && !l.includes("run /refresh-roles")),
+    shallow.join("\n"),
   );
 });
 

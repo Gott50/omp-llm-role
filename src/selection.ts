@@ -61,16 +61,20 @@ export type Decision = {
  * cannot drift from the run's. */
 export const PROBE_BUDGET = 12;
 
-/** Hard ceiling on the derived per-role probe budget. A pathological
+/** Hard ceiling on the derived per-role probe budget for a run with a
+ * wall-clock deadline (the session-start trigger). A pathological
  * `fallbackChainDepth` must not turn the session-start run into a long walk;
- * the wall-clock budget remains the only session-start bound. */
+ * the wall-clock budget remains the only session-start bound. A manual run
+ * passes `null` and is uncapped, so `/refresh-roles` can verify the full chain. */
 export const PROBE_BUDGET_CEILING = 24;
 
 /** The per-role probe budget: the probe window is `1 + fallbackChainDepth`, so
  * the walk must be able to reach the chain the user configured. Never below the
- * base cap, never above the ceiling. */
-export function probeBudget(fallbackChainDepth: number): number {
-  return Math.min(PROBE_BUDGET_CEILING, Math.max(PROBE_BUDGET, fallbackChainDepth + 1));
+ * base cap. `ceiling` bounds a run with a wall-clock deadline; `null` leaves a
+ * manual run uncapped. */
+export function probeBudget(fallbackChainDepth: number, ceiling: number | null = PROBE_BUDGET_CEILING): number {
+  const base = Math.max(PROBE_BUDGET, fallbackChainDepth + 1);
+  return ceiling === null ? base : Math.min(ceiling, base);
 }
 
 /** A ranked model resolved to a concrete catalog id. The unmerged view (issue
@@ -556,21 +560,25 @@ export function agentDisablePatch(
  * first, then rank order, and stops when `1 + fallbackChainDepth` clean
  * candidates exist AND — when the incumbent is clean — `fallbackChainDepth`
  * clean candidates lie beyond it. Every candidate is clean here, so the window
- * is a prefix of the walk order, capped at `probeBudget(fallbackChainDepth)`,
- * returned in rank
- * order (the walk sorts its pool by index). `currentIdx` is the incumbent's
+ * is a prefix of the walk order, capped at `budget` (default
+ * `probeBudget(fallbackChainDepth)`, the session-start-like bound), returned in
+ * rank order (the walk sorts its pool by index). `currentIdx` is the incumbent's
  * index in `candidates`, or -1 when there is none (or it is key-blocked, so it
  * is not in `candidates` at all).
  *
  * At `fallbackChainDepth: 0` the window is the incumbent alone, so a kept role
  * stays kept — the run's own behaviour, which the agreement test pins.
  */
-export function probeWindow<C extends { ranked: Ranked }>(candidates: readonly C[], currentIdx: number, fallbackChainDepth: number): C[] {
+export function probeWindow<C extends { ranked: Ranked }>(
+  candidates: readonly C[],
+  currentIdx: number,
+  fallbackChainDepth: number,
+  budget = probeBudget(fallbackChainDepth),
+): C[] {
   const order: number[] = [];
   if (currentIdx >= 0) order.push(currentIdx);
   for (let i = 0; i < candidates.length; i++) if (i !== currentIdx) order.push(i);
   const target = 1 + fallbackChainDepth;
-  const budget = probeBudget(fallbackChainDepth);
   const currentClean = currentIdx >= 0;
   const window: number[] = [];
   let cleanCount = 0;
