@@ -654,7 +654,9 @@ The plugin keeps only models the OpenRouter key can actually run:
   canary request that bills no tokens) and every model's route pool is narrowed to
   allowed providers before ranking, so a pin or a fallback hop is never written on a
   provider the account cannot use. The run notes `OpenRouter allowed-providers
-  whitelist active — N providers; M routes pruned` (or `… whitelist: no whitelist`).
+  whitelist active — N providers; M routes pruned` (or `… whitelist: no whitelist`);
+  the note is emitted only when the provider set or the pruned state changes, not on
+  every run.
   With no whitelist set — or when the harvest fails — nothing changes.
 - **Explorer key marking** — the explorer overlays every ranked model with a
   **usable** / **key-blocked** / **unknown** badge derived from the
