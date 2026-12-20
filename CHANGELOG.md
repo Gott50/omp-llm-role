@@ -8,6 +8,14 @@ Entry and version-bump policy: [`docs/dev/releasing.md`](docs/dev/releasing.md).
 
 ## [Unreleased]
 
+### Changed
+
+- **The static-catalog note's discovery suggestion is conditional.** It now
+  reads "if the endpoint serves a models list, add discovery: …", so a provider
+  without a models-list route is not told to add a block that would fail the
+  refresh. The provider name, model count, once-per-provider behavior and
+  reappear-after-removal behavior are unchanged. (issue #171)
+
 ## [3.2.0] - 2026-12-19
 
 ### Changed

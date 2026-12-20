@@ -297,7 +297,7 @@ async function providerMergedCatalog(
         notes.push(`@${provider}: no catalog rows — the provider is not used`);
       } else if (!notedStatic.has(provider)) {
         notes.push(
-          `@${provider}: catalog is static (${rows.length} models from models.yml) — add discovery: { type: openai-models-list } to its models.yml entry`,
+          `@${provider}: catalog is static (${rows.length} models from models.yml) — if the endpoint serves a models list, add discovery: { type: openai-models-list } to its models.yml entry`,
         );
         notedStatic.add(provider);
       }

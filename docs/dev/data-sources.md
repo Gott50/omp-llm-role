@@ -515,8 +515,11 @@ set-up provider's entry carries no `discovery` block (`providerDiscovery`,
 a line-oriented `models.yml` scan — no runtime YAML dependency), the provider is
 **static**: the run skips both subprocesses, uses the session catalog's rows
 (the same `models.yml` source), and notes the exact snippet once (issue #166):
-`@<provider>: catalog is static (<N> models from models.yml) — add discovery:
-{ type: openai-models-list } to its models.yml entry`. The provider is recorded
+`@<provider>: catalog is static (<N> models from models.yml) — if the endpoint
+serves a models list, add discovery: { type: openai-models-list } to its
+models.yml entry`. The suggestion is conditional: a provider whose endpoint has
+no models-list route would fail the refresh if the block were added blindly. The
+provider is recorded
 in `notedStaticProviders` so the note is not repeated; the set is pruned on load
 to the providers that are currently static, so removing a `discovery` block
 makes the note reappear. A static provider with no rows gets only the

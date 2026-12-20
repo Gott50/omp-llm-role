@@ -1106,7 +1106,7 @@ test("a static provider skips the refresh and is noted once with the model count
   assert.equal(refreshes, 0);
   assert.equal(reads, 0);
   assert.ok(
-    notified.some((l) => l.includes("@flocta: catalog is static (1 models from models.yml) — add discovery: { type: openai-models-list } to its models.yml entry")),
+    notified.some((l) => l.includes("@flocta: catalog is static (1 models from models.yml) — if the endpoint serves a models list, add discovery: { type: openai-models-list } to its models.yml entry")),
     notified.join("\n"),
   );
 });
