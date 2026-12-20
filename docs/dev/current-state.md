@@ -1,4 +1,4 @@
-# Current state (2026-12-19)
+# Current state (2026-12-20)
 
 Dated snapshot of the ranking and the landed work as of the date in the heading —
 matched/priced/eligible counts, per-role leaders, the open defects, and the

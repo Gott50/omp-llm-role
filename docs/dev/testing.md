@@ -99,12 +99,25 @@ passing.
    `ROUTE_PROBE_BUDGET` = 12, session-start ceiling 24, manual uncapped) leaves
    later candidates unverified and
    the run notes the cap and the unverified count
-   (`route-verification budget exhausted`). The
+   (`route-verification budget exhausted`). The fallback-chain walk counts only
+   the probes it actually issued (issue #170): a batch whose workers skip their
+   probe at the wall-clock deadline does not consume the per-role budget, so the
+   "budget exhausted" number reflects the work done and a deadline-skipped batch
+   emits no spurious count note. The count note names the binding cap (the
+   session-start ceiling when it is the smaller one, the configured budget
+   otherwise), the manual budget and the `/refresh-roles` advice only when a
+   manual run would verify more, and the persisted-verdict continuation (issue
+   #168). The wall-clock note names the role whose walk it stopped
+   (`(@<role>)`); the provider-catalog refresh has no role. The
    primary is never probed for a manual `providerPin` or a model with no route
    data, but the chain entries still are (`mutedPrimaryRun` helper).
 9. **Keyed catalog** (`keyed-catalog.test.ts`) — key-blocked candidates pruned
    from the walk; only candidates in neither catalog are probed; key-blocked
-   never in a chain; no-filter/unavailable degrade to the probe walk.
+   never in a chain; no-filter/unavailable degrade to the probe walk. The
+   keyed-catalog note is emitted only when its stable signature changes
+   (`active:<keyedCount>`, `no-filter`, `unavailable`; the drifting public count
+   is excluded), stored in `notedKeyedCatalog`; a dry run does not persist it,
+   and a state file without the field prints (issue #169).
 10. **Key availability** (`key-availability.test.ts`) — proper subset → active;
     equal sets → no-filter; empty → unavailable; a keyed id absent from public →
     no-filter; aliases collapse; two parallel GETs, one authenticated; never
@@ -118,7 +131,11 @@ passing.
     falls to the next-best allowed route as the auto-pin, the chain carries only
     allowed routes, a bare entry matches a tiered slug by prefix, the notify line
     reports the active whitelist and the pruned count (or "no whitelist"), and a
-    `null` whitelist reproduces today's output byte-for-byte.
+    `null` whitelist reproduces today's output byte-for-byte. The whitelist note
+    is emitted only when its stable signature changes (`none`, or
+    `providers:<sorted slugs>:pruned:<0|1>`; the drifting total route count is
+    excluded), stored in `notedWhitelist`; a dry run does not persist it (issue
+    #169).
 12. **Endpoint ceilings** (`endpoint-ceilings.test.ts`) — the narrower reads
     context/output/tools, a missing field is null; a failing route drops, a null
     field is kept; a model with no capable route is ineligible; a filtered role
@@ -332,8 +349,10 @@ passing.
     `ROUTE_PROBE_BUDGET`); a session-start depth-50 chain caps at the ceiling, a
     manual depth-50 chain is uncapped and verifies the full chain, and a depth-2
     chain keeps the base; the model probe walk issues >12 probes at depth 50;
-    the wall-clock note's `/refresh-roles` advice is present only when the
-    manual budget is larger; the persisted route-verdict cache
+    the count note names both caps and the persistence path, the wall-clock note
+    names the role; a deadline-skipped batch issues fewer probes than the batch
+    size and emits no spurious count note (issued-only accounting, issue #170);
+    the persisted route-verdict cache
     (`route-verdict-cache.test.ts`, issue #165) makes a second run probe entries
     the first left unverified, re-probes a 24h-stale verdict, never persists
     `unknown` (a stale verdict re-probed as `unknown` drops the old row), caps
@@ -607,6 +626,13 @@ passing.
   `--dry-run --no-margin` combines; the `config.yml` hash is unchanged in all
   four. The completion dropdown itself needs a TUI (typing `/refresh-roles `);
   the provider is unit-tested.
+- **Dry-run isolation (issue #169)** — a live
+  `omp -p "/refresh-roles --dry-run"` cannot isolate the dry-run path: the
+  `session_start` handler fires in the same process and writes state (one
+  `session-start` history row, no `manual` row), so the state file and the
+  interleaved notes come from the session-start run. Dry-run non-persistence is
+  proven by the direct `runUpdater(..., { dryRun: true })` call and the unit
+  test (`keyed-catalog.test.ts`), not by the live recipe.
 - **CLI exits after writing (issue #139)** — copy the installed plugin outside
   `node_modules`, `rm -rf cache`, then
   `perl -e 'alarm 900; exec @ARGV' node src/cli/llm-role-rank.ts --all --out /tmp/report.md`:
