@@ -10,6 +10,13 @@ Entry and version-bump policy: [`docs/dev/releasing.md`](docs/dev/releasing.md).
 
 ### Changed
 
+- **The budget notes are self-explanatory.** The per-role "route-verification
+  budget exhausted" note names the binding cap (the session-start ceiling when
+  it is the smaller one, the configured budget otherwise), the manual budget and
+  the `/refresh-roles` advice when a manual run would verify more, and the fact
+  that persisted route verdicts let later runs continue. The wall-clock note
+  names the role whose walk it stopped. No budget value changed. (issue #168)
+
 - **The fallback-chain walk counts only the route probes it actually issued.**
   A batch whose workers skip their probe at the wall-clock deadline no longer
   consumes the per-role budget, so the "budget exhausted" number reflects the

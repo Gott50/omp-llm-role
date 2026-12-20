@@ -230,8 +230,8 @@ The omp extension injects the production `Deps`; tests inject fakes.
    wall-clock run budget (issue #163) is an additional bound: before each newly
    issued probe in the model walk, the cheapest-mode loop, the auto-pin walk and
    the chain verification, the run checks its deadline. At the deadline it stops
-   issuing probes, notes the exhausted phase and the budget, and still writes
-   the decision. The route walks (auto-pin, chain) keep an unverified route as
+   issuing probes, notes the exhausted phase, the budget and (for a per-role
+   walk) the role, and still writes the decision. The route walks (auto-pin, chain) keep an unverified route as
    usable; the model probe walk simply stops, so its pool is the probed subset.
    Cached verdicts are free and are never blocked. With the capability off, the
    primary selector is bare (`openrouter/<id>[:level]`, no `@<slug>`) and no

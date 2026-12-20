@@ -66,6 +66,14 @@ Neither is re-derived on read.
   wall-clock note's `/refresh-roles` advice appears only when the manual budget
   is actually larger (depth > 23). No ranking change.
 
+- Self-explanatory budget notes (2026-12-20, issue #168): the per-role
+  "route-verification budget exhausted" note names the binding cap (the
+  session-start ceiling when it is the smaller one, the configured budget
+  otherwise), the manual budget and the `/refresh-roles` advice when a manual
+  run would verify more, and the fact that persisted route verdicts let later
+  runs continue. The wall-clock note names the role whose walk it stopped
+  (`(@<role>)`); the provider-catalog refresh has no role. No budget change.
+
 - Issued-only route-probe accounting (2026-12-20, issue #170): the fallback-chain
   walk adds only the probes it actually issued to the per-role budget, so a
   batch whose workers skip at the wall-clock deadline no longer overstates the

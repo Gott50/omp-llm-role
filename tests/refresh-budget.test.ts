@@ -45,7 +45,7 @@ test("a slow probe exhausts the budget, notes the phase, and the run still write
   // The third candidate's probe is never issued: the second probe pushed the
   // clock past the 15s deadline.
   assert.equal(probes.length, 2);
-  assert.ok(lines.some((line) => line.includes("model probe walk stopped at the 15000ms budget")));
+  assert.ok(lines.some((line) => line.includes("model probe walk (@default) stopped at the 15000ms budget")));
 
   // The day gate and the history row are still stamped.
   const state = JSON.parse(readFileSync(join(dir, "llm-role-state.json"), "utf8")) as { lastRunDay: string };
@@ -69,7 +69,7 @@ test("a session-start run still notifies the budget note", async () => {
   const result = await runInTempDir(dir, () => runUpdater("session-start", deps, { budgetMs: 15_000 }));
 
   assert.equal(result.wrote, true);
-  assert.ok(lines.some((line) => line.includes("model probe walk stopped at the 15000ms budget")));
+  assert.ok(lines.some((line) => line.includes("model probe walk (@default) stopped at the 15000ms budget")));
 });
 
 test("cached probe verdicts are free: a second role still decides after the budget is spent", async () => {
@@ -189,10 +189,93 @@ test("a deadline-skipped batch counts only the probes it issued", async () => {
   // wall-clock deadline instead of emitting a spurious "budget exhausted" count
   // note (the overcount would have pushed the spent count to the 24 cap).
   assert.ok(!lines.some((l) => l.includes("route-verification budget exhausted")), lines.join("\n"));
-  assert.ok(lines.some((l) => l.includes("fallback-chain route verification stopped at the 5000ms budget")), lines.join("\n"));
+  assert.ok(lines.some((l) => l.includes("fallback-chain route verification (@default) stopped at the 5000ms budget")), lines.join("\n"));
   // The run still writes and stamps the day gate.
   const state = JSON.parse(readFileSync(join(dir, "llm-role-state.json"), "utf8")) as { lastRunDay: string };
   assert.equal(state.lastRunDay, "2026-09-22");
+});
+
+/** A model with `n` routes, so the chain walk has more candidates than the
+ * per-role budget and the count note fires. */
+function deepModels(n: number): Model[] {
+  const slugs = Array.from({ length: n }, (_, i) => `p${i}`);
+  return [routed("model-a", 90, 1, 100, slugs), routed("model-b", 80, 5, 60, ["b1"]), routed("model-c", 70, 10, 30, ["c1"])];
+}
+
+test("a session-start count note names both caps and the persistence path", async () => {
+  // Issue #168: a depth-50 chain is capped at 24 at session start but 51 on a
+  // manual run. The count note must name both and say cached verdicts persist.
+  const dir = setupAgentDir("other: 1\n");
+  const lines: string[] = [];
+  const deps = fakeDeps(deepModels(40), onlyDefault({ fallbackChainDepth: 50, fallbackQualityFloor: 0 }), {
+    notify: (out) => lines.push(...out),
+    probeRoute: async () => "ok",
+  });
+  const result = await runInTempDir(dir, () => runUpdater("session-start", deps, { force: true, budgetMs: 20_000 }));
+
+  assert.equal(result.wrote, true);
+  const note = lines.find((l) => l.includes("route-verification budget exhausted"));
+  assert.ok(note, lines.join("\n"));
+  assert.ok(note.includes("24 at session start, the binding cap; 51 on /refresh-roles"), note);
+  assert.ok(note.includes("persisted route verdicts let later runs continue"), note);
+  assert.ok(note.includes("run /refresh-roles for full verification"), note);
+});
+
+test("a session-start count note omits the manual advice when the manual budget is not larger", async () => {
+  // Depth 5: the configured budget (12) is below the session-start ceiling, so a
+  // manual run would not verify more and the advice would be false. Every route
+  // is blocked, so the budget exhausts before the chain fills.
+  const dir = setupAgentDir("other: 1\n");
+  const lines: string[] = [];
+  const deps = fakeDeps(deepModels(40), onlyDefault({ fallbackChainDepth: 5, fallbackQualityFloor: 0 }), {
+    notify: (out) => lines.push(...out),
+    probeRoute: async () => "blocked",
+  });
+  const result = await runInTempDir(dir, () => runUpdater("session-start", deps, { force: true, budgetMs: 20_000 }));
+
+  assert.equal(result.wrote, true);
+  const note = lines.find((l) => l.includes("route-verification budget exhausted"));
+  assert.ok(note, lines.join("\n"));
+  assert.ok(note.includes("(12)"), note);
+  assert.ok(note.includes("persisted route verdicts let later runs continue"), note);
+  assert.ok(!note.includes("/refresh-roles"), note);
+});
+
+test("a manual run already has the larger budget, so its count note omits the advice", async () => {
+  const dir = setupAgentDir("other: 1\n");
+  const lines: string[] = [];
+  const deps = fakeDeps(deepModels(60), onlyDefault({ fallbackChainDepth: 50, fallbackQualityFloor: 0 }), {
+    notify: (out) => lines.push(...out),
+    probeRoute: async () => "blocked",
+  });
+  const result = await runInTempDir(dir, () => runUpdater("manual", deps, { force: true }));
+
+  assert.equal(result.wrote, true);
+  const note = lines.find((l) => l.includes("route-verification budget exhausted"));
+  assert.ok(note, lines.join("\n"));
+  assert.ok(note.includes("(51)"), note);
+  assert.ok(!note.includes("/refresh-roles"), note);
+});
+
+test("a wall-clock stop names the role whose walk it stopped", async () => {
+  const dir = setupAgentDir("other: 1\n");
+  let clock = 0;
+  const lines: string[] = [];
+  const deps = fakeDeps(deepModels(40), onlyDefault({ fallbackChainDepth: 50, fallbackQualityFloor: 0 }), {
+    now: () => clock,
+    notify: (out) => lines.push(...out),
+    probeRoute: async () => {
+      clock += 10_000;
+      return "ok";
+    },
+  });
+  const result = await runInTempDir(dir, () => runUpdater("session-start", deps, { force: true, budgetMs: 5_000 }));
+
+  assert.equal(result.wrote, true);
+  assert.ok(
+    lines.some((l) => l.includes("fallback-chain route verification (@default) stopped at the 5000ms budget")),
+    lines.join("\n"),
+  );
 });
 
 test("a lock older than 60s is broken after its token is re-read; a fresh lock is not", async () => {

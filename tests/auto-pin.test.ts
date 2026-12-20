@@ -839,7 +839,11 @@ test("the budget-exhausted note names the derived cap and the unverified count",
   // model-b's route clear the quality floor and are kept unverified. model-c is
   // below the floor, so it is never chained.
   assert.ok(
-    notified.some((l) => l.includes(`@default: route-verification budget exhausted (${PROBE_BUDGET_CEILING}); 17 unverified chain entries kept`)),
+    notified.some((l) =>
+      l.includes(
+        `@default: route-verification budget exhausted (${PROBE_BUDGET_CEILING} at session start, the binding cap; 51 on /refresh-roles); 17 unverified chain entries kept — persisted route verdicts let later runs continue; run /refresh-roles for full verification`,
+      ),
+    ),
     notified.join("\n"),
   );
 });
@@ -923,13 +927,13 @@ test("the wall-clock note advises /refresh-roles only when the manual budget is 
   // depth 50: manual 51 > session-start 24 -> the advice is truthful.
   const deep = await wallClockNote(50);
   assert.ok(
-    deep.some((l) => l.includes("model probe walk stopped at the 15000ms budget") && l.includes("run /refresh-roles")),
+    deep.some((l) => l.includes("model probe walk (@default) stopped at the 15000ms budget") && l.includes("run /refresh-roles")),
     deep.join("\n"),
   );
   // depth 2: manual 12 == session-start 12 -> the advice is omitted.
   const shallow = await wallClockNote(2);
   assert.ok(
-    shallow.some((l) => l.includes("model probe walk stopped at the 15000ms budget") && !l.includes("run /refresh-roles")),
+    shallow.some((l) => l.includes("model probe walk (@default) stopped at the 15000ms budget") && !l.includes("run /refresh-roles")),
     shallow.join("\n"),
   );
 });

@@ -397,12 +397,12 @@ export async function runUpdater(
     // deadline and no ceiling, so its budget is larger only when the chain
     // depth exceeds the session-start ceiling. The advice is truthful only then.
     let manualBudgetLarger = false;
-    const budgetStop = (phase: string): boolean => {
+    const budgetStop = (phase: string, role?: string): boolean => {
       if (deadline === null || now() < deadline) return false;
       if (!budgetNotes.has(phase)) {
         budgetNotes.add(phase);
         notes.push(
-          `omp-llm-role: ${phase} stopped at the ${budgetMs}ms budget — unverified entries kept${manualBudgetLarger ? "; run /refresh-roles for full verification" : ""}`,
+          `omp-llm-role: ${phase}${role !== undefined ? ` (@${role})` : ""} stopped at the ${budgetMs}ms budget — unverified entries kept${manualBudgetLarger ? "; run /refresh-roles for full verification" : ""}`,
         );
       }
       return true;
@@ -730,7 +730,7 @@ export async function runUpdater(
         const key = verdictKey(candidate);
         let verdict = probeVerdicts.get(key);
         if (verdict === undefined) {
-          if (budgetStop("model probe walk")) break;
+          if (budgetStop("model probe walk", role)) break;
           verdict = await probe(token, id);
           probeVerdicts.set(key, verdict);
         }
@@ -786,7 +786,7 @@ export async function runUpdater(
           let verdict = probeVerdicts.get(key);
           if (verdict === undefined) {
             if (probesSpent >= roleProbeBudget) break;
-            if (budgetStop("cheapest-mode probe")) break;
+            if (budgetStop("cheapest-mode probe", role)) break;
             verdict = await probe(token, c.catalogId);
             probeVerdicts.set(key, verdict);
             probesSpent++;
@@ -865,7 +865,7 @@ export async function runUpdater(
       if (kept && autoPinApplies(def) && chosenProvider === "openrouter" && chosenRouteSlug !== null) {
         const key = `${chosen.catalogId}@${chosenRouteSlug}`;
         let verdict = routeVerdicts.get(key);
-        if (verdict === undefined && routeProbesSpent < roleProbeBudget && !budgetStop("kept-route re-verify")) {
+        if (verdict === undefined && routeProbesSpent < roleProbeBudget && !budgetStop("kept-route re-verify", role)) {
           verdict = await probeRouteCached(chosen.catalogId, chosenRouteSlug);
           routeProbesSpent++;
         }
@@ -893,7 +893,7 @@ export async function runUpdater(
         let verdict = routeVerdicts.get(key);
         if (verdict === undefined) {
           if (routeProbesSpent >= roleProbeBudget) break;
-          if (budgetStop("auto-pin route walk")) {
+          if (budgetStop("auto-pin route walk", role)) {
             // Unverified is usable: pin the route rather than dropping the pin.
             autoSlug = r.providerSlug;
             break;
@@ -1012,7 +1012,7 @@ export async function runUpdater(
                 // unverified entry. Keep walking (without probing) so the note
                 // can name how many entries stayed unverified.
                 chainProbeBudgetExhausted = true;
-              } else if (budgetStop("fallback-chain route verification")) {
+              } else if (budgetStop("fallback-chain route verification", role)) {
                 // The wall-clock budget is an additional bound: stop issuing
                 // new route probes, keep the unverified entries, and let the
                 // run write. `budgetStop` already recorded the exhausted phase.
@@ -1041,7 +1041,7 @@ export async function runUpdater(
                   // The batch is issued in parallel, but each worker still checks
                   // the deadline before its own probe: a batch set up just before
                   // the deadline must not issue every probe.
-                  if (budgetStop("fallback-chain route verification")) return;
+                  if (budgetStop("fallback-chain route verification", role)) return;
                   issued++;
                   await probeRouteCached(b.catalogId, slug);
                 });
@@ -1060,7 +1060,18 @@ export async function runUpdater(
           }
         }
         if (chainProbeBudgetExhausted) {
-          notes.push(`@${role}: route-verification budget exhausted (${roleProbeBudget}); ${unverifiedKept} unverified chain entries kept`);
+          // Name the binding cap (issue #168): the session-start ceiling when it
+          // is the smaller one, the configured budget otherwise. The manual
+          // budget and the `/refresh-roles` advice appear only when a manual run
+          // would actually verify more. Persisted route verdicts (issue #165)
+          // let later runs continue, so the note is not a failure report.
+          const manualBudget = probeBudget(settings.fallbackChainDepth, null);
+          const cap = manualBudgetLarger
+            ? `${roleProbeBudget} at session start, the binding cap; ${manualBudget} on /refresh-roles`
+            : `${roleProbeBudget}`;
+          notes.push(
+            `@${role}: route-verification budget exhausted (${cap}); ${unverifiedKept} unverified chain entries kept — persisted route verdicts let later runs continue${manualBudgetLarger ? "; run /refresh-roles for full verification" : ""}`,
+          );
         }
         chainPlanByRole[role] = chainPlanFor({
           role,

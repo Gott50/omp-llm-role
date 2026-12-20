@@ -309,7 +309,13 @@ dropped from the chain; a chain with no usable entries is not written. The chain
 auto-pin therefore cannot disagree about a route. When the shared budget is
 exhausted with chain candidates still unprobed, the run keeps those entries
 unverified and notes it (`route-verification budget exhausted`), so the
-degradation is visible rather than silent. `after` is the per-path
+degradation is visible rather than silent. The note names the binding cap — the
+session-start ceiling when it is the smaller one, the configured budget
+otherwise — and, when a manual run would verify more, the manual budget and the
+`/refresh-roles` advice; it also says persisted route verdicts let later runs
+continue (issue #168). The wall-clock note names the role whose walk it stopped
+(`… (@<role>) stopped at the <N>ms budget …`); the provider-catalog refresh has
+no role and omits it. `after` is the per-path
 list **below the chosen path** — the value leader on a fresh pick in `value`
 mode, the bar-clearing pick on a fresh pick in `cheapest` mode, the kept current
 candidate on a kept role (`kept-eligible` / `kept-margin`) — so candidates
