@@ -172,7 +172,12 @@ The omp extension injects the production `Deps`; tests inject fakes.
    and the fallback chains all become whitelist-aware. A `null` whitelist (no
    whitelist set, harvest failed) leaves every pool untouched. The run notes
    `OpenRouter allowed-providers whitelist active — N providers; M/T routes pruned`
-   (M pruned of T total; or `… whitelist: no whitelist`).
+   (M pruned of T total; or `… whitelist: no whitelist`). The whitelist and
+   keyed-catalog notes are emitted only when their stable signature changes
+   (issue #169): the provider set and pruned/non-pruned state for the whitelist,
+   the filter state and keyed count for the keyed catalog. The drifting public
+   model count and total route count are deliberately excluded from the change
+   test.
    Per role, candidates are
    `resolveVariant`-resolved and then verified by a bounded `probeModel` walk
    (current selector first, then rank order; budget

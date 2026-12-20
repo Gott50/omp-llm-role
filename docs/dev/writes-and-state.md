@@ -612,6 +612,17 @@ settings entry the global behavior is unchanged.
   every day. It is pruned on load to the providers that are currently static, so
   removing a `discovery` block drops the provider from the set and the note
   reappears.
+- `notedKeyedCatalog` is the stable signature of the last-noted keyed-catalog
+  state (issue #169): `active:<keyedCount>`, `no-filter`, or `unavailable`.
+  `null` means never noted. The public model count is deliberately excluded from
+  the signature because it is re-fetched daily and drifts; the note is emitted
+  only when the signature changes, so an unchanged filter is not daily noise.
+- `notedWhitelist` is the stable signature of the last-noted allowed-providers
+  whitelist (issue #169): `none`, or
+  `providers:<sorted slugs>:pruned:<0|1>`. `null` means never noted. The total
+  route count is deliberately excluded from the signature (it drifts daily); the
+  note is emitted only when the provider set or the pruned/non-pruned state
+  changes. A dry run never persists either signature.
 - `routeVerdicts` persists the route-probe verdicts (`catalogId@slug` →
   `ok`/`blocked`, with the probe time) across runs (issue #165), so a deep
   fallback chain makes progress instead of re-probing the same prefix every day.

@@ -159,6 +159,36 @@ test("the notify line reports the active whitelist and the pruned route count", 
   );
 });
 
+test("the whitelist note is emitted only when its signature changes", async () => {
+  const dir = setupAgentDir("other: 1\n");
+  const run = async (models: Model[], providers: string[] | null) => {
+    const lines: string[] = [];
+    const deps = fakeDeps(models, onlyDefault({ roles: { default: { preferOwnProvider: true } } }), {
+      getAllowedProviders: async () => (providers === null ? null : new Set(providers)),
+      notify: (l) => lines.push(...l),
+    });
+    await runInTempDir(dir, () => runUpdater("manual", deps, { force: true }));
+    return lines;
+  };
+  const first = await run(MODELS, ["mid", "exp"]);
+  assert.ok(first.some((l) => l.includes("whitelist active — 2 providers; 5/9 routes pruned")), first.join("\n"));
+  const second = await run(MODELS, ["mid", "exp"]);
+  assert.ok(!second.some((l) => l.includes("whitelist active")), second.join("\n"));
+  // A changed provider set prints again.
+  const third = await run(MODELS, ["mid"]);
+  assert.ok(third.some((l) => l.includes("whitelist active — 1 providers")), third.join("\n"));
+  // A changed total route count alone does not: it is deliberately excluded
+  // from the change test because it is re-fetched daily and drifts.
+  const moreModels = [...MODELS, routed("model-d", 60, 20, 20, ["mid"])];
+  const fourth = await run(moreModels, ["mid"]);
+  assert.ok(!fourth.some((l) => l.includes("whitelist active")), fourth.join("\n"));
+  // A null whitelist is a transition too, not a per-run repeat.
+  const fifth = await run(MODELS, null);
+  assert.ok(fifth.some((l) => l.includes("whitelist: no whitelist")), fifth.join("\n"));
+  const sixth = await run(MODELS, null);
+  assert.ok(!sixth.some((l) => l.includes("whitelist: no whitelist")), sixth.join("\n"));
+});
+
 test("a null whitelist notifies 'no whitelist'", async () => {
   const dir = setupAgentDir("other: 1\n");
   const notified: string[] = [];

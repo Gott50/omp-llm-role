@@ -10,6 +10,14 @@ Entry and version-bump policy: [`docs/dev/releasing.md`](docs/dev/releasing.md).
 
 ### Changed
 
+- **The keyed-catalog and whitelist notes appear only when they change.** Their
+  stable signatures are stored in `llm-role-state.json`
+  (`notedKeyedCatalog`/`notedWhitelist`), so an unchanged account no longer
+  prints the same two lines every session. The drifting public model count and
+  total route count are deliberately excluded from the change test; a changed
+  filter, keyed count, provider set or pruned state still prints. A dry run does
+  not persist the signatures. (issue #169)
+
 - **The budget notes are self-explanatory.** The per-role "route-verification
   budget exhausted" note names the binding cap (the session-start ceiling when
   it is the smaller one, the configured budget otherwise), the manual budget and

@@ -66,6 +66,14 @@ Neither is re-derived on read.
   wall-clock note's `/refresh-roles` advice appears only when the manual budget
   is actually larger (depth > 23). No ranking change.
 
+- Note gating (2026-12-20, issue #169): the keyed-catalog and allowed-providers
+  whitelist notes are emitted only when their stable signature changes, stored
+  in `notedKeyedCatalog`/`notedWhitelist` in `llm-role-state.json`. The
+  signatures exclude the drifting public model count and total route count, so
+  an unchanged account is not daily noise; a changed filter, keyed count,
+  provider set or pruned state still prints. A dry run does not persist the
+  signatures. No ranking change.
+
 - Self-explanatory budget notes (2026-12-20, issue #168): the per-role
   "route-verification budget exhausted" note names the binding cap (the
   session-start ceiling when it is the smaller one, the configured budget

@@ -172,6 +172,8 @@ test("an old state file without the new fields loads with empty defaults", () =>
   const state = loadState(dir);
   assert.deepEqual(state.routeVerdicts, []);
   assert.deepEqual(state.notedStaticProviders, []);
+  assert.equal(state.notedKeyedCatalog, null);
+  assert.equal(state.notedWhitelist, null);
 });
 
 test("a verdict for a model no longer in the catalog is pruned", async () => {

@@ -37,6 +37,12 @@ export type PluginState = {
    *  so the discovery snippet is not repeated every day. Pruned to the current
    *  `providerIds()` on load. */
   notedStaticProviders: string[];
+  /** Stable signature of the last-noted keyed-catalog state (issue #169), so the
+   *  informational note is not repeated every session. `null` = never noted. */
+  notedKeyedCatalog: string | null;
+  /** Stable signature of the last-noted allowed-providers whitelist (issue
+   *  #169). `null` = never noted. */
+  notedWhitelist: string | null;
 };
 
 export function freshState(): PluginState {
@@ -49,6 +55,8 @@ export function freshState(): PluginState {
     previousModelRoles: null,
     routeVerdicts: [],
     notedStaticProviders: [],
+    notedKeyedCatalog: null,
+    notedWhitelist: null,
   };
 }
 
@@ -111,6 +119,8 @@ export function loadState(dir = agentDir()): PluginState {
     previousModelRoles: isRecord(parsed.previousModelRoles) ? stringRecord(parsed.previousModelRoles) : null,
     routeVerdicts: routeVerdictRows(parsed.routeVerdicts),
     notedStaticProviders: stringArray(parsed.notedStaticProviders),
+    notedKeyedCatalog: typeof parsed.notedKeyedCatalog === "string" ? parsed.notedKeyedCatalog : null,
+    notedWhitelist: typeof parsed.notedWhitelist === "string" ? parsed.notedWhitelist : null,
   };
 }
 

@@ -154,6 +154,89 @@ test("a rejecting getKeyAvailability never throws out of the run", async () => {
 });
 
 // ---------------------------------------------------------------------------
+// Note gating (issue #169)
+// ---------------------------------------------------------------------------
+
+test("the keyed-catalog note is emitted only when its signature changes", async () => {
+  const dir = setupAgentDir("other: 1\n");
+  const run = async (over: Partial<KeyAvailability>) => {
+    const lines: string[] = [];
+    const deps = fakeDeps(MODELS3, {}, {
+      getKeyAvailability: async () => availability(over),
+      notify: (l) => lines.push(...l),
+    });
+    await runInTempDir(dir, () => runUpdater("manual", deps, { force: true }));
+    return lines;
+  };
+  const first = await run({ allowed: new Set(["model-a"]), blocked: new Set(["model-b"]), keyedCount: 1, publicCount: 3 });
+  assert.ok(first.some((l) => l.includes("keyed catalog active — 1/3 models allowed")), first.join("\n"));
+  const second = await run({ allowed: new Set(["model-a"]), blocked: new Set(["model-b"]), keyedCount: 1, publicCount: 3 });
+  assert.ok(!second.some((l) => l.includes("keyed catalog active")), second.join("\n"));
+  // A changed keyed count prints again.
+  const third = await run({ allowed: new Set(["model-a", "model-c"]), blocked: new Set(["model-b"]), keyedCount: 2, publicCount: 3 });
+  assert.ok(third.some((l) => l.includes("keyed catalog active — 2/3 models allowed")), third.join("\n"));
+  // A changed public count alone does not: it is deliberately excluded from the
+  // change test because it is re-fetched daily and drifts.
+  const fourth = await run({ allowed: new Set(["model-a", "model-c"]), blocked: new Set(["model-b"]), keyedCount: 2, publicCount: 4 });
+  assert.ok(!fourth.some((l) => l.includes("keyed catalog active")), fourth.join("\n"));
+});
+
+test("the keyed-catalog no-filter note is a transition, not a per-run repeat", async () => {
+  const dir = setupAgentDir("other: 1\n");
+  const run = async (over: Partial<KeyAvailability>) => {
+    const lines: string[] = [];
+    const deps = fakeDeps(MODELS3, {}, {
+      getKeyAvailability: async () => availability(over),
+      notify: (l) => lines.push(...l),
+    });
+    await runInTempDir(dir, () => runUpdater("manual", deps, { force: true }));
+    return lines;
+  };
+  const first = await run({ active: false, reason: "no-filter" });
+  assert.ok(first.some((l) => l.includes("keyed catalog not filtering")), first.join("\n"));
+  const second = await run({ active: false, reason: "no-filter" });
+  assert.ok(!second.some((l) => l.includes("keyed catalog not filtering")), second.join("\n"));
+  const third = await run({ allowed: new Set(["model-a"]), blocked: new Set(), keyedCount: 1, publicCount: 3 });
+  assert.ok(third.some((l) => l.includes("keyed catalog active")), third.join("\n"));
+  const fourth = await run({ active: false, reason: "no-filter" });
+  assert.ok(fourth.some((l) => l.includes("keyed catalog not filtering")), fourth.join("\n"));
+});
+
+test("a dry run does not persist the keyed-catalog signature", async () => {
+  const dir = setupAgentDir("other: 1\n");
+  const over: Partial<KeyAvailability> = { allowed: new Set(["model-a"]), blocked: new Set(["model-b"]), keyedCount: 1, publicCount: 3 };
+  const dryLines: string[] = [];
+  const dryDeps = fakeDeps(MODELS3, {}, { getKeyAvailability: async () => availability(over), notify: (l) => dryLines.push(...l) });
+  await runInTempDir(dir, () => runUpdater("manual", dryDeps, { force: true, dryRun: true }));
+  assert.ok(dryLines.some((l) => l.includes("keyed catalog active")), dryLines.join("\n"));
+  // The real run still prints: the dry run persisted nothing.
+  const realLines: string[] = [];
+  const realDeps = fakeDeps(MODELS3, {}, { getKeyAvailability: async () => availability(over), notify: (l) => realLines.push(...l) });
+  await runInTempDir(dir, () => runUpdater("manual", realDeps, { force: true }));
+  assert.ok(realLines.some((l) => l.includes("keyed catalog active")), realLines.join("\n"));
+});
+
+test("a state file without the note signatures prints the notes", async () => {
+  const dir = setupAgentDir("other: 1\n", {
+    lastRunDay: "2026-09-21",
+    managedRoles: [],
+    roleLastSelector: {},
+    pluginWrittenChainKeys: [],
+    managedDisabledAgents: [],
+    previousModelRoles: null,
+    routeVerdicts: [],
+    notedStaticProviders: [],
+  });
+  const lines: string[] = [];
+  const deps = fakeDeps(MODELS3, {}, {
+    getKeyAvailability: async () => availability({ allowed: new Set(["model-a"]), blocked: new Set(["model-b"]), keyedCount: 1, publicCount: 3 }),
+    notify: (l) => lines.push(...l),
+  });
+  await runInTempDir(dir, () => runUpdater("manual", deps, { force: true }));
+  assert.ok(lines.some((l) => l.includes("keyed catalog active")), lines.join("\n"));
+});
+
+// ---------------------------------------------------------------------------
 // currentRankingId — provider-aware selector identity
 // ---------------------------------------------------------------------------
 

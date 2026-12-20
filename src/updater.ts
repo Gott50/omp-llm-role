@@ -562,14 +562,27 @@ export async function runUpdater(
     // `settings` keeps the configured value.
     const hysteresis = marginOverride !== undefined ? { ...settings, switchMargin: marginOverride } : settings;
     if (marginOverride !== undefined) notes.push("switchMargin ignored for this run (--no-margin)");
-    if (availability.active) {
-      notes.push(
-        `omp-llm-role: OpenRouter keyed catalog active — ${availability.keyedCount}/${availability.publicCount} models allowed; key-blocked candidates are pruned from the probe walk (probe walk capped at ${roleProbeBudget}/role)`,
-      );
-    } else {
-      notes.push(
-        `omp-llm-role: OpenRouter keyed catalog ${availability.reason === "no-filter" ? "not filtering" : "unavailable"} — enable OpenRouter → Settings → "Filter the model catalog for API keys" to skip probing key-blocked models; the probe walk is still in use`,
-      );
+    // Emit the informational note only when its stable signature changes (issue
+    // #169): the public model count is re-fetched daily and drifts, so it is
+    // deliberately excluded from the change test — only the filter state and the
+    // keyed count matter. The "not filtering"/"unavailable" states are
+    // transitions too, not a per-run repeat.
+    const keyedSignature = availability.active
+      ? `active:${availability.keyedCount}`
+      : availability.reason === "no-filter"
+        ? "no-filter"
+        : "unavailable";
+    if (state.notedKeyedCatalog !== keyedSignature) {
+      if (availability.active) {
+        notes.push(
+          `omp-llm-role: OpenRouter keyed catalog active — ${availability.keyedCount}/${availability.publicCount} models allowed; key-blocked candidates are pruned from the probe walk (probe walk capped at ${roleProbeBudget}/role)`,
+        );
+      } else {
+        notes.push(
+          `omp-llm-role: OpenRouter keyed catalog ${availability.reason === "no-filter" ? "not filtering" : "unavailable"} — enable OpenRouter → Settings → "Filter the model catalog for API keys" to skip probing key-blocked models; the probe walk is still in use`,
+        );
+      }
+      state.notedKeyedCatalog = keyedSignature;
     }
 
     // Allowed-providers privacy whitelist (spec #65): harvested once per run
@@ -590,11 +603,20 @@ export async function runUpdater(
       const totalRoutes = rank.models.reduce((n, m) => n + (m.routes?.length ?? 0), 0);
       const { models, pruned: prunedCount } = pruneRoutesToAllowed(rank.models, allowed);
       rank = { ...rank, models };
-      notes.push(
-        `omp-llm-role: OpenRouter allowed-providers whitelist active — ${allowed.size} providers; ${prunedCount}/${totalRoutes} routes pruned`,
-      );
-    } else {
+      // Emit only when the provider set or the pruned/non-pruned state changes
+      // (issue #169). The total route count is re-fetched daily and drifts, so
+      // it is deliberately excluded from the change test; the note still prints
+      // the current denominator when it does fire.
+      const whitelistSignature = `providers:${[...allowed].sort().join(",")}:pruned:${prunedCount > 0 ? 1 : 0}`;
+      if (state.notedWhitelist !== whitelistSignature) {
+        notes.push(
+          `omp-llm-role: OpenRouter allowed-providers whitelist active — ${allowed.size} providers; ${prunedCount}/${totalRoutes} routes pruned`,
+        );
+        state.notedWhitelist = whitelistSignature;
+      }
+    } else if (state.notedWhitelist !== "none") {
       notes.push(`omp-llm-role: OpenRouter allowed-providers whitelist: no whitelist`);
+      state.notedWhitelist = "none";
     }
     const chainPlanByRole: Record<string, ChainPlan> = {};
     /** Roles whose `providerPin` matched no route: left unchanged, their current chain preserved. */
