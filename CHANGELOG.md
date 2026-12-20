@@ -10,6 +10,12 @@ Entry and version-bump policy: [`docs/dev/releasing.md`](docs/dev/releasing.md).
 
 ### Changed
 
+- **The fallback-chain walk counts only the route probes it actually issued.**
+  A batch whose workers skip their probe at the wall-clock deadline no longer
+  consumes the per-role budget, so the "budget exhausted" number reflects the
+  work done and a deadline-skipped batch does not emit a spurious count note.
+  The walk still stops at the deadline and the run still writes. (issue #170)
+
 - **The static-catalog note's discovery suggestion is conditional.** It now
   reads "if the endpoint serves a models list, add discovery: …", so a provider
   without a models-list route is not told to add a block that would fail the

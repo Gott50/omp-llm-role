@@ -1034,6 +1034,7 @@ export async function runUpdater(
                   if (routeVerdicts.has(`${c2.catalogId}@${c2.routeSlug}`)) continue;
                   batch.push(c2);
                 }
+                let issued = 0;
                 await mapLimit(batch, ROUTE_PROBE_CONCURRENCY, async (b) => {
                   const slug = b.routeSlug;
                   if (slug === null) return;
@@ -1041,9 +1042,15 @@ export async function runUpdater(
                   // the deadline before its own probe: a batch set up just before
                   // the deadline must not issue every probe.
                   if (budgetStop("fallback-chain route verification")) return;
+                  issued++;
                   await probeRouteCached(b.catalogId, slug);
                 });
-                routeProbesSpent += batch.length;
+                // Count only the probes actually issued (issue #170): a worker
+                // that skipped its probe because the deadline passed must not
+                // consume the per-role budget, or the "budget exhausted" number
+                // overstates the work done and the chain is left with more
+                // unverified entries than the budget would allow.
+                routeProbesSpent += issued;
               }
             }
           }

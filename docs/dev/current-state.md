@@ -66,6 +66,12 @@ Neither is re-derived on read.
   wall-clock note's `/refresh-roles` advice appears only when the manual budget
   is actually larger (depth > 23). No ranking change.
 
+- Issued-only route-probe accounting (2026-12-20, issue #170): the fallback-chain
+  walk adds only the probes it actually issued to the per-role budget, so a
+  batch whose workers skip at the wall-clock deadline no longer overstates the
+  spent count or emits a spurious "budget exhausted" note. The walk still stops
+  at the deadline and the run still writes. No ranking change.
+
 - Public report discount isolation (2026-12-10): the report CLI no longer reads
   the plugin lock. It ranks the shipped defaults with no provider discounts, so
   a user's `providerDiscounts` (e.g. `{ flocta: 0.75 }`) cannot move the

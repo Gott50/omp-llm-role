@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import type { Model, OpenRouterEndpointRecord } from "../src/engine.ts";
 import { acquireLock, releaseLock } from "../src/state.ts";
 import { runUpdater, writePatch } from "../src/updater.ts";
 import { fakeDeps, makeModel, runInTempDir, setupAgentDir } from "./helpers.ts";
@@ -127,6 +128,71 @@ test("the provider-catalog refresh is skipped under the budget and the session c
   // The session catalog still produced a decision.
   assert.ok(result.decisions.length > 0);
   assert.ok(lines.some((line) => line.includes("provider-catalog refresh stopped at the 15000ms budget")));
+});
+
+function route(over: Partial<OpenRouterEndpointRecord> = {}): OpenRouterEndpointRecord {
+  return {
+    id: "r",
+    providerSlug: "prov",
+    serviceTier: null,
+    status: 0,
+    free: false,
+    variant: "org/m-1",
+    price: 1,
+    weightPrice: 1,
+    cacheReadPrice: null,
+    tput: 10,
+    latency: null,
+    contextLength: null,
+    maxCompletionTokens: null,
+    supportsTools: null,
+    ...over,
+  };
+}
+
+/** A model whose routes are `slugs`, each priced at the model's own price plus
+ * its position, so the first slug is the best route by value. */
+function routed(id: string, general: number, price: number, tput: number, slugs: string[]): Model {
+  const m = makeModel(id, general, price, tput);
+  m.routes = slugs.map((slug, i) => route({ id: `${id}-${slug}`, providerSlug: slug, price: price + i, tput }));
+  return m;
+}
+
+test("a deadline-skipped batch counts only the probes it issued", async () => {
+  // Issue #170: the chain walk issues a batch of route probes in parallel. When
+  // the wall-clock deadline trips mid-batch, the workers that skip their probe
+  // must not consume the per-role budget. The batch is set up with the full
+  // session-start budget (24), but the first probe pushes the clock past the 5s
+  // deadline, so the other workers skip.
+  const slugs = Array.from({ length: 40 }, (_, i) => `p${i}`);
+  const models = [routed("model-a", 90, 1, 100, slugs), routed("model-b", 80, 5, 60, ["b1"]), routed("model-c", 70, 10, 30, ["c1"])];
+  const dir = setupAgentDir("other: 1\n");
+  let clock = 0;
+  const probes: string[] = [];
+  const lines: string[] = [];
+  const deps = fakeDeps(models, onlyDefault({ fallbackChainDepth: 50, fallbackQualityFloor: 0 }), {
+    now: () => clock,
+    notify: (out) => lines.push(...out),
+    probeRoute: async (_token, id, slug) => {
+      probes.push(`${id}@${slug}`);
+      clock += 10_000;
+      return "ok";
+    },
+  });
+  const result = await runInTempDir(dir, () => runUpdater("session-start", deps, { force: true, budgetMs: 5_000 }));
+
+  assert.equal(result.aborted, undefined);
+  assert.equal(result.wrote, true);
+  // Only the first worker issued its probe; the rest skipped at the deadline.
+  assert.equal(probes.length, 1);
+  // The skipped probes did not consume the budget: the walk stops at the
+  // wall-clock deadline instead of emitting a spurious "budget exhausted" count
+  // note (the overcount would have pushed the spent count to the 24 cap).
+  assert.ok(!lines.some((l) => l.includes("route-verification budget exhausted")), lines.join("\n"));
+  assert.ok(lines.some((l) => l.includes("fallback-chain route verification stopped at the 5000ms budget")), lines.join("\n"));
+  // The run still writes and stamps the day gate.
+  const state = JSON.parse(readFileSync(join(dir, "llm-role-state.json"), "utf8")) as { lastRunDay: string };
+  assert.equal(state.lastRunDay, "2026-09-22");
 });
 
 test("a lock older than 60s is broken after its token is re-read; a fresh lock is not", async () => {

@@ -297,7 +297,12 @@ predicate and `fallbackQualityFloor`; a below-floor candidate can never be
 chained, so it is neither probed nor counted toward the stop. Probes are issued
 in batches of up to 4 in parallel (a sequential walk costs ~0.7s per route and
 the handler has a 30s budget); the loop still stops at the first
-`fallbackChainDepth` kept entries, so a batch can waste at most 3 probes. When
+`fallbackChainDepth` kept entries, so a batch can waste at most 3 probes. Only
+the probes actually issued count against the per-role budget: a worker that
+skips its probe because the wall-clock deadline passed does not consume it
+(issue #170), so the "budget exhausted" number reflects the work done and the
+walk stops at the deadline rather than reporting a spurious count exhaustion.
+When
 the count budget is exhausted the run keeps walking without probing, so the
 note can name the cap and the number of unverified entries. A blocked entry is
 dropped from the chain; a chain with no usable entries is not written. The chain and the
