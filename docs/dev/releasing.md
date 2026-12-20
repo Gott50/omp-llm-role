@@ -116,6 +116,14 @@ path, plus `marketplace update` + `upgrade` to a bumped catalog version), and
 
 ## Status
 
+- **3.3.0 published by CD 2026-12-20** (run 50610824859, tag push): the guard
+  and the npm floor passed, `npm publish` completed over OIDC trusted publishing,
+  and the GitHub Release was created. Verified: `dist-tags.latest` = `3.3.0`,
+  npm's `gitHead` = `2fcfc08` (the tag's commit), and the GitHub Release is
+  present (`https://github.com/Gott50/omp-llm-role/releases/tag/v3.3.0`). The
+  release carries the refresh-notification work: note gating (#169), the
+  self-explanatory budget notes (#168), issued-only route-probe accounting
+  (#170) and the conditional static-catalog suggestion (#171).
 - **3.2.0 published by CD 2026-12-19** (run 50493540172, tag push): the guard
   and the npm floor passed, `npm publish` completed over OIDC trusted publishing,
   and the GitHub Release was created. Verified: `dist-tags.latest` = `3.2.0`,
