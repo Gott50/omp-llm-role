@@ -170,7 +170,7 @@ test("a deadline-skipped batch counts only the probes it issued", async () => {
   let clock = 0;
   const probes: string[] = [];
   const lines: string[] = [];
-  const deps = fakeDeps(models, onlyDefault({ fallbackChainDepth: 50, fallbackQualityFloor: 0 }), {
+  const deps = fakeDeps(models, onlyDefault({ fallbackChainDepth: 20, fallbackQualityFloor: 0 }), {
     now: () => clock,
     notify: (out) => lines.push(...out),
     probeRoute: async (_token, id, slug) => {
@@ -203,26 +203,28 @@ function deepModels(n: number): Model[] {
 }
 
 test("a session-start count note names both caps and the persistence path", async () => {
-  // Issue #168: a depth-50 chain is capped at 24 at session start but 51 on a
+  // Issue #168: a depth-20 chain is capped at 24 at session start but 29 on a
   // manual run. The count note must name both and say cached verdicts persist.
+  // Every route is blocked, so the auto-pin walk spends the budget and the
+  // chain keeps its unverified entries.
   const dir = setupAgentDir("other: 1\n");
   const lines: string[] = [];
-  const deps = fakeDeps(deepModels(40), onlyDefault({ fallbackChainDepth: 50, fallbackQualityFloor: 0 }), {
+  const deps = fakeDeps(deepModels(40), onlyDefault({ fallbackChainDepth: 20, fallbackQualityFloor: 0 }), {
     notify: (out) => lines.push(...out),
-    probeRoute: async () => "ok",
+    probeRoute: async () => "blocked",
   });
   const result = await runInTempDir(dir, () => runUpdater("session-start", deps, { force: true, budgetMs: 20_000 }));
 
   assert.equal(result.wrote, true);
   const note = lines.find((l) => l.includes("route-verification budget exhausted"));
   assert.ok(note, lines.join("\n"));
-  assert.ok(note.includes("24 at session start, the binding cap; 51 on /refresh-roles"), note);
+  assert.ok(note.includes("24 at session start, the binding cap; 29 on /refresh-roles"), note);
   assert.ok(note.includes("persisted route verdicts let later runs continue"), note);
   assert.ok(note.includes("run /refresh-roles for full verification"), note);
 });
 
 test("a session-start count note omits the manual advice when the manual budget is not larger", async () => {
-  // Depth 5: the configured budget (12) is below the session-start ceiling, so a
+  // Depth 5: the configured budget (14) is below the session-start ceiling, so a
   // manual run would not verify more and the advice would be false. Every route
   // is blocked, so the budget exhausts before the chain fills.
   const dir = setupAgentDir("other: 1\n");
@@ -236,7 +238,7 @@ test("a session-start count note omits the manual advice when the manual budget 
   assert.equal(result.wrote, true);
   const note = lines.find((l) => l.includes("route-verification budget exhausted"));
   assert.ok(note, lines.join("\n"));
-  assert.ok(note.includes("(12)"), note);
+  assert.ok(note.includes("(14)"), note);
   assert.ok(note.includes("persisted route verdicts let later runs continue"), note);
   assert.ok(!note.includes("/refresh-roles"), note);
 });
@@ -244,7 +246,7 @@ test("a session-start count note omits the manual advice when the manual budget 
 test("a manual run already has the larger budget, so its count note omits the advice", async () => {
   const dir = setupAgentDir("other: 1\n");
   const lines: string[] = [];
-  const deps = fakeDeps(deepModels(60), onlyDefault({ fallbackChainDepth: 50, fallbackQualityFloor: 0 }), {
+  const deps = fakeDeps(deepModels(60), onlyDefault({ fallbackChainDepth: 20, fallbackQualityFloor: 0 }), {
     notify: (out) => lines.push(...out),
     probeRoute: async () => "blocked",
   });
@@ -253,7 +255,7 @@ test("a manual run already has the larger budget, so its count note omits the ad
   assert.equal(result.wrote, true);
   const note = lines.find((l) => l.includes("route-verification budget exhausted"));
   assert.ok(note, lines.join("\n"));
-  assert.ok(note.includes("(51)"), note);
+  assert.ok(note.includes("(29)"), note);
   assert.ok(!note.includes("/refresh-roles"), note);
 });
 
@@ -261,7 +263,7 @@ test("a wall-clock stop names the role whose walk it stopped", async () => {
   const dir = setupAgentDir("other: 1\n");
   let clock = 0;
   const lines: string[] = [];
-  const deps = fakeDeps(deepModels(40), onlyDefault({ fallbackChainDepth: 50, fallbackQualityFloor: 0 }), {
+  const deps = fakeDeps(deepModels(40), onlyDefault({ fallbackChainDepth: 20, fallbackQualityFloor: 0 }), {
     now: () => clock,
     notify: (out) => lines.push(...out),
     probeRoute: async () => {

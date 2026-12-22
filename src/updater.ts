@@ -140,8 +140,9 @@ const CONFLICT_RETRIES = 3;
 export const ROUTE_PROBE_BUDGET = 12;
 
 /** Route probes are ~0.7s each and the handler has a 30s budget; run a batch
- * with at most this many in flight. */
-const ROUTE_PROBE_CONCURRENCY = 4;
+ * with at most this many in flight. A depth-20 chain needs 20 probes, so 12 in
+ * flight keeps the chain walk inside the 20s session-start budget. */
+const ROUTE_PROBE_CONCURRENCY = 12;
 
 /** Persisted route verdicts live for 24h; a stale verdict is re-probed. */
 const ROUTE_VERDICT_TTL_MS = 24 * 60 * 60 * 1000;
@@ -1042,12 +1043,12 @@ export async function runUpdater(
               } else {
                 // Probe this candidate and the next few probe-needing ones in
                 // parallel: a sequential walk costs ~0.7s per route and the
-                // handler has a 30s budget. The batch is capped by the remaining
-                // need and the shared budget; the loop still stops at
-                // `fallbackChainDepth` kept entries, so a batch can waste at most
-                // `ROUTE_PROBE_CONCURRENCY - 1` probes.
+                // handler has a 30s budget. The batch is exactly the remaining
+                // need (capped by the shared budget), so a shallow chain does not
+                // over-probe; `ROUTE_PROBE_CONCURRENCY` only bounds how many of
+                // the batch are in flight at once.
                 const need = settings.fallbackChainDepth - keptCount;
-                const batchSize = Math.min(Math.max(need, ROUTE_PROBE_CONCURRENCY), roleProbeBudget - routeProbesSpent);
+                const batchSize = Math.min(need, roleProbeBudget - routeProbesSpent);
                 const batch: Candidate[] = [c];
                 for (let j = i + 1; j < window.length && batch.length < batchSize; j++) {
                   const c2 = window[j];

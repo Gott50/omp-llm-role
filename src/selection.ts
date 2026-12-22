@@ -61,6 +61,14 @@ export type Decision = {
  * cannot drift from the run's. */
 export const PROBE_BUDGET = 12;
 
+/** Headroom above the chain's own `fallbackChainDepth` probes. The per-role
+ * budget is shared by three walks — the kept-route re-verify, the auto-pin
+ * route walk, and the fallback-chain walk — so a budget of exactly
+ * `depth + 1` would leave the chain's tail unverified whenever the auto-pin
+ * walk spends anything. The headroom covers the auto-pin walk's typical cost
+ * (a handful of routes) plus the kept re-verify. */
+export const CHAIN_PROBE_HEADROOM = 8;
+
 /** Hard ceiling on the derived per-role probe budget for a run with a
  * wall-clock deadline (the session-start trigger). A pathological
  * `fallbackChainDepth` must not turn the session-start run into a long walk;
@@ -68,12 +76,13 @@ export const PROBE_BUDGET = 12;
  * passes `null` and is uncapped, so `/refresh-roles` can verify the full chain. */
 export const PROBE_BUDGET_CEILING = 24;
 
-/** The per-role probe budget: the probe window is `1 + fallbackChainDepth`, so
- * the walk must be able to reach the chain the user configured. Never below the
- * base cap. `ceiling` bounds a run with a wall-clock deadline; `null` leaves a
- * manual run uncapped. */
+/** The per-role probe budget: the chain walk needs one probe per entry, and the
+ * shared budget also pays for the kept-route re-verify and the auto-pin walk,
+ * so the base is `fallbackChainDepth + 1 + CHAIN_PROBE_HEADROOM`. Never below
+ * the base cap. `ceiling` bounds a run with a wall-clock deadline; `null` leaves
+ * a manual run uncapped. */
 export function probeBudget(fallbackChainDepth: number, ceiling: number | null = PROBE_BUDGET_CEILING): number {
-  const base = Math.max(PROBE_BUDGET, fallbackChainDepth + 1);
+  const base = Math.max(PROBE_BUDGET, fallbackChainDepth + 1 + CHAIN_PROBE_HEADROOM);
   return ceiling === null ? base : Math.min(ceiling, base);
 }
 

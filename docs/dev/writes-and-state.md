@@ -295,9 +295,9 @@ mirrors the chain builder: it starts where the chain's `after` set starts and
 stops at the first `fallbackChainDepth` candidates that pass both the keep
 predicate and `fallbackQualityFloor`; a below-floor candidate can never be
 chained, so it is neither probed nor counted toward the stop. Probes are issued
-in batches of up to 4 in parallel (a sequential walk costs ~0.7s per route and
-the handler has a 30s budget); the loop still stops at the first
-`fallbackChainDepth` kept entries, so a batch can waste at most 3 probes. Only
+in batches of up to 12 in parallel (a sequential walk costs ~0.7s per route and
+the handler has a 30s budget); the batch is the remaining need, so it does not
+over-probe. Only
 the probes actually issued count against the per-role budget: a worker that
 skips its probe because the wall-clock deadline passed does not consume it
 (issue #170), so the "budget exhausted" number reflects the work done and the

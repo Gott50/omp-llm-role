@@ -114,10 +114,10 @@ test("the capability off writes a bare selector and still verifies the chain", a
   // The soft `preferOwnProvider` policy is off, so the primary is bare: no
   // `@<slug>` and no primary route probe.
   assert.equal(doc.modelRoles.default, "openrouter/org/model-a:off");
-  // The per-path chain is still route-verified (spec #159) in a batch of 4;
-  // the loop stops after `fallbackChainDepth` (2) usable entries, so 2 of the
-  // batch are unused — not every remaining candidate.
-  assert.equal(counter.n, 4);
+  // The per-path chain is still route-verified (spec #159) in a batch of 2
+  // (the remaining need); the loop stops after `fallbackChainDepth` (2) usable
+  // entries, so it does not probe every remaining candidate.
+  assert.equal(counter.n, 2);
   // The per-path chain is the next `fallbackChainDepth` paths in rank order;
   // the chain values are the fallback paths' own selectors, not the auto-pin.
   assert.deepEqual(doc.retry.fallbackChains["openrouter/org/model-a"], ["openrouter/org/model-a@mid:off", "openrouter/org/model-a@exp:off"]);
@@ -621,9 +621,10 @@ test("every route clean writes today's config byte for byte", async () => {
   assert.deepEqual(d.routeBlockedSlugs, []);
   assert.equal(d.pinDropped, false);
   // The clean leader ends the auto-pin walk (1 probe); the chain verification
-  // then probes a batch of 4 and stops after `fallbackChainDepth` (2) usable
-  // entries, so 5 probes total — not every remaining candidate.
-  assert.equal(counter.n, 5);
+  // then probes a batch of 2 (the remaining need) and stops after
+  // `fallbackChainDepth` (2) usable entries, so 3 probes total — not every
+  // remaining candidate.
+  assert.equal(counter.n, 3);
   assert.equal(autoPinBlocks(readFileSync(join(dir, "config.yml"), "utf8")), TODAYS_AUTOPIN_BLOCKS);
 });
 
@@ -640,9 +641,9 @@ test("the chain probe stops at fallbackChainDepth usable entries", async () => {
   });
   const result = await runInTempDir(dir, () => runUpdater("manual", deps, { force: true }));
   assert.equal(result.aborted, undefined);
-  // 1 auto-pin probe + a batch of 4 chain probes (the loop stops after the
-  // first 2 clean entries, so 2 of the batch are unused), not 8.
-  assert.equal(counter.n, 5);
+  // 1 auto-pin probe + a batch of 2 chain probes (the loop stops after the
+  // first 2 clean entries), not 8.
+  assert.equal(counter.n, 3);
   assert.ok(counter.n < slugs.length, `expected the lazy stop to probe fewer than ${slugs.length} routes, got ${counter.n}`);
   const doc = readConfig(dir);
   assert.equal(doc.modelRoles.default, "openrouter/org/model-a@a1:off");
@@ -686,9 +687,9 @@ test("the route probe is not spent on the primary with the capability off", asyn
   const result = await runInTempDir(dir, () => runUpdater("manual", deps, { force: true }));
   assert.equal(result.aborted, undefined);
   // The primary is bare, so the auto-pin walk spends no probe. The chain is
-  // still verified (spec #159) in a batch of 4; the loop stops after the 2
-  // usable entries, so 2 of the batch are unused.
-  assert.equal(counter.n, 4);
+  // still verified (spec #159) in a batch of 2 (the remaining need); the loop
+  // stops after the 2 usable entries.
+  assert.equal(counter.n, 2);
   assert.equal(readConfig(dir).modelRoles.default, "openrouter/org/model-a:off");
 });
 
@@ -793,7 +794,7 @@ test("a deep fallback chain scales the per-role probe budget up to the ceiling",
   const models = [routed("model-a", 90, 1, 100, slugs), routed("model-b", 80, 5, 60, ["b1"]), routed("model-c", 70, 10, 30, ["c1"])];
   const dir = setupAgentDir("other: 1\n");
   const counter = { n: 0 };
-  const deps = fakeDeps(models, onlyDefault({ fallbackChainDepth: 50, roles: { default: { preferOwnProvider: true } } }), {
+  const deps = fakeDeps(models, onlyDefault({ fallbackChainDepth: 20, roles: { default: { preferOwnProvider: true } } }), {
     probeRoute: async () => {
       counter.n++;
       return "blocked";
@@ -828,7 +829,7 @@ test("the budget-exhausted note names the derived cap and the unverified count",
   const models = [routed("model-a", 90, 1, 100, slugs), routed("model-b", 80, 5, 60, ["b1"]), routed("model-c", 70, 10, 30, ["c1"])];
   const dir = setupAgentDir("other: 1\n");
   const notified: string[] = [];
-  const deps = fakeDeps(models, onlyDefault({ fallbackChainDepth: 50, roles: { default: { preferOwnProvider: true } } }), {
+  const deps = fakeDeps(models, onlyDefault({ fallbackChainDepth: 20, roles: { default: { preferOwnProvider: true } } }), {
     probeRoute: async () => "blocked",
     notify: (lines) => notified.push(...lines),
   });
@@ -841,7 +842,7 @@ test("the budget-exhausted note names the derived cap and the unverified count",
   assert.ok(
     notified.some((l) =>
       l.includes(
-        `@default: route-verification budget exhausted (${PROBE_BUDGET_CEILING} at session start, the binding cap; 51 on /refresh-roles); 17 unverified chain entries kept — persisted route verdicts let later runs continue; run /refresh-roles for full verification`,
+        `@default: route-verification budget exhausted (${PROBE_BUDGET_CEILING} at session start, the binding cap; 29 on /refresh-roles); 17 unverified chain entries kept — persisted route verdicts let later runs continue; run /refresh-roles for full verification`,
       ),
     ),
     notified.join("\n"),
@@ -855,7 +856,7 @@ test("a manual run with a deep chain is not ceiling-capped and verifies the full
   const models = [routed("model-a", 90, 1, 100, slugs), routed("model-b", 80, 5, 60, ["b1"]), routed("model-c", 70, 10, 30, ["c1"])];
   const dir = setupAgentDir("other: 1\n");
   const counter = { n: 0 };
-  const deps = fakeDeps(models, onlyDefault({ fallbackChainDepth: 50, roles: { default: { preferOwnProvider: true } } }), {
+  const deps = fakeDeps(models, onlyDefault({ fallbackChainDepth: 20, roles: { default: { preferOwnProvider: true } } }), {
     probeRoute: async () => {
       counter.n++;
       return "ok";
@@ -863,11 +864,10 @@ test("a manual run with a deep chain is not ceiling-capped and verifies the full
   });
   const result = await runInTempDir(dir, () => runUpdater("manual", deps, { force: true }));
   assert.equal(result.aborted, undefined);
-  // 1 auto-pin probe + 50 chain probes (49 model-a routes + model-b's route).
-  assert.equal(counter.n, 51);
-  assert.ok(counter.n > PROBE_BUDGET_CEILING);
+  // 1 auto-pin probe + 20 chain probes (19 model-a routes + model-b's route).
+  assert.equal(counter.n, 21);
   const chain = readConfig(dir).retry.fallbackChains["openrouter/org/model-a@p0"];
-  assert.equal(chain.length, 50);
+  assert.equal(chain.length, 20);
 });
 
 test("a session-start run with a deep chain still caps at the ceiling", async () => {
@@ -875,7 +875,7 @@ test("a session-start run with a deep chain still caps at the ceiling", async ()
   const models = [routed("model-a", 90, 1, 100, slugs), routed("model-b", 80, 5, 60, ["b1"]), routed("model-c", 70, 10, 30, ["c1"])];
   const dir = setupAgentDir("other: 1\n");
   const counter = { n: 0 };
-  const deps = fakeDeps(models, onlyDefault({ fallbackChainDepth: 50, roles: { default: { preferOwnProvider: true } } }), {
+  const deps = fakeDeps(models, onlyDefault({ fallbackChainDepth: 20, roles: { default: { preferOwnProvider: true } } }), {
     probeRoute: async () => {
       counter.n++;
       return "blocked";
@@ -886,11 +886,11 @@ test("a session-start run with a deep chain still caps at the ceiling", async ()
   assert.equal(counter.n, PROBE_BUDGET_CEILING);
 });
 
-test("the model probe walk scales past the base cap at depth 50", async () => {
+test("the model probe walk scales past the base cap at depth 20", async () => {
   const models = Array.from({ length: 20 }, (_, i) => makeModel(`model-${String(i).padStart(2, "0")}`, 90 - i, 1 + i, 100));
   const dir = setupAgentDir("other: 1\n");
   let modelProbes = 0;
-  const deps = fakeDeps(models, onlyDefault({ fallbackChainDepth: 50 }), {
+  const deps = fakeDeps(models, onlyDefault({ fallbackChainDepth: 20 }), {
     probeModel: async () => {
       modelProbes++;
       return "ok";
@@ -924,8 +924,8 @@ async function wallClockNote(depth: number): Promise<string[]> {
 }
 
 test("the wall-clock note advises /refresh-roles only when the manual budget is larger", async () => {
-  // depth 50: manual 51 > session-start 24 -> the advice is truthful.
-  const deep = await wallClockNote(50);
+  // depth 20: manual 29 > session-start 24 -> the advice is truthful.
+  const deep = await wallClockNote(20);
   assert.ok(
     deep.some((l) => l.includes("model probe walk (@default) stopped at the 15000ms budget") && l.includes("run /refresh-roles")),
     deep.join("\n"),
@@ -949,13 +949,13 @@ test("a route already probed for another role is not probed again", async () => 
   const doc = readConfig(dir);
   // Both roles land on model-a and walk the same route order — so the shared
   // verdicts collapse to one probe per distinct route. The first role spends
-  // `cheap` + `mid` (auto-pin walk) + a batch of 4 chain probes; the second
+  // `cheap` + `mid` (auto-pin walk) + a batch of 2 chain probes; the second
   // role reuses every verdict.
   assert.equal(doc.modelRoles.default, "openrouter/org/model-a@mid:off");
   // `slow` pins `:high`, which the fixture's catalog does not advertise, so the
   // clamp runs it at `off` (the empty list is authoritative).
   assert.equal(doc.modelRoles.slow, "openrouter/org/model-a@mid:off");
-  assert.equal(counter.n, 6);
+  assert.equal(counter.n, 3);
   // The bound that proves the cache is shared: 9 routes × 2 roles = 18.
   assert.ok(counter.n < 18, `expected the shared cache to keep the count under 18, got ${counter.n}`);
 });

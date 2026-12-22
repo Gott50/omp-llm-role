@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { Model, OpenRouterEndpointRecord } from "../src/engine.ts";
@@ -62,17 +62,21 @@ test("a second run probes entries the first run left unverified", async () => {
   const dir = setupAgentDir("other: 1\n");
   const first: string[] = [];
   const second: string[] = [];
-  const settings = onlyDefault({ fallbackChainDepth: 50, roles: { default: { preferOwnProvider: true } } });
+  const settings = onlyDefault({ fallbackChainDepth: 20, roles: { default: { preferOwnProvider: true } } });
+  let clock = 0;
   const deps1 = fakeDeps(deepModels(), settings, {
+    now: () => clock,
     probeRoute: async (_token, id, slug) => {
       first.push(`${id}@${slug}`);
+      clock += 10_000;
       return "ok";
     },
   });
-  // A session-start run is capped at the ceiling, so the first run leaves the
-  // deeper entries unverified; the second run reaches them.
-  await runInTempDir(dir, () => runUpdater("session-start", deps1, { budgetMs: 20_000, force: true }));
+  // The wall clock stops the first run after one probe, leaving the deeper
+  // entries unverified; the second run reaches them.
+  await runInTempDir(dir, () => runUpdater("session-start", deps1, { budgetMs: 5_000, force: true }));
   const deps2 = fakeDeps(deepModels(), settings, {
+    now: () => clock,
     probeRoute: async (_token, id, slug) => {
       second.push(`${id}@${slug}`);
       return "ok";
@@ -92,7 +96,7 @@ test("a second run probes entries the first run left unverified", async () => {
 
 test("a verdict older than 24h is re-probed", async () => {
   const dir = setupAgentDir("other: 1\n");
-  const settings = onlyDefault({ fallbackChainDepth: 50, roles: { default: { preferOwnProvider: true } } });
+  const settings = onlyDefault({ fallbackChainDepth: 20, roles: { default: { preferOwnProvider: true } } });
   const first: string[] = [];
   const deps1 = fakeDeps(deepModels(), settings, {
     now: () => 0,
@@ -119,7 +123,7 @@ test("a verdict older than 24h is re-probed", async () => {
 
 test("an unknown verdict is not persisted and is retried", async () => {
   const dir = setupAgentDir("other: 1\n");
-  const settings = onlyDefault({ fallbackChainDepth: 50, roles: { default: { preferOwnProvider: true } } });
+  const settings = onlyDefault({ fallbackChainDepth: 20, roles: { default: { preferOwnProvider: true } } });
   const deps1 = fakeDeps(deepModels(), settings, { probeRoute: async () => "unknown" });
   await runInTempDir(dir, () => runUpdater("manual", deps1, { force: true }));
   assert.deepEqual(readState(dir).routeVerdicts, []);
@@ -137,7 +141,7 @@ test("an unknown verdict is not persisted and is retried", async () => {
 
 test("a stale verdict re-probed as unknown is not persisted", async () => {
   const dir = setupAgentDir("other: 1\n");
-  const settings = onlyDefault({ fallbackChainDepth: 50, roles: { default: { preferOwnProvider: true } } });
+  const settings = onlyDefault({ fallbackChainDepth: 20, roles: { default: { preferOwnProvider: true } } });
   const deps1 = fakeDeps(deepModels(), settings, { now: () => 0, probeRoute: async () => "ok" });
   await runInTempDir(dir, () => runUpdater("manual", deps1, { force: true }));
   assert.ok(readState(dir).routeVerdicts.some((r) => r.key === "org/model-a@p0"));
@@ -153,7 +157,12 @@ test("the persisted route-verdict cache is capped at 500 rows", async () => {
   const slugs = Array.from({ length: 600 }, (_, i) => `p${i}`);
   const models = [routed("model-a", 90, 1, 100, slugs), routed("model-b", 80, 5, 60, ["b1"]), routed("model-c", 70, 10, 30, ["c1"])];
   const dir = setupAgentDir("other: 1\n");
-  const deps = fakeDeps(models, onlyDefault({ fallbackChainDepth: 600, roles: { default: { preferOwnProvider: true } } }), {
+  // Seed 600 fresh verdicts for the catalog's routes; the persisted slice is
+  // capped at 500.
+  const seeded = slugs.map((slug, i) => ({ key: `org/model-a@${slug}`, verdict: "ok", at: 1_000 + i }));
+  writeFileSync(join(dir, "llm-role-state.json"), JSON.stringify({ ...loadState(dir), routeVerdicts: seeded }));
+  const deps = fakeDeps(models, onlyDefault({ fallbackChainDepth: 20, roles: { default: { preferOwnProvider: true } } }), {
+    now: () => 1_000,
     probeRoute: async () => "ok",
   });
   await runInTempDir(dir, () => runUpdater("manual", deps, { force: true }));
@@ -178,7 +187,7 @@ test("an old state file without the new fields loads with empty defaults", () =>
 
 test("a verdict for a model no longer in the catalog is pruned", async () => {
   const dir = setupAgentDir("other: 1\n");
-  const settings = onlyDefault({ fallbackChainDepth: 50, roles: { default: { preferOwnProvider: true } } });
+  const settings = onlyDefault({ fallbackChainDepth: 20, roles: { default: { preferOwnProvider: true } } });
   const deps1 = fakeDeps(deepModels(), settings, { probeRoute: async () => "ok" });
   await runInTempDir(dir, () => runUpdater("manual", deps1, { force: true }));
   assert.ok(readState(dir).routeVerdicts.some((r) => r.key.startsWith("org/model-a@")));

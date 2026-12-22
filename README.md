@@ -148,7 +148,7 @@ Global knobs:
 | `switchMargin` | `0.02` | Value margin a challenger must beat the incumbent by before switching; `0` = always take the best. `/refresh-roles --no-margin` treats this as `0` for that one run without changing the setting |
 | `priceSwitchFraction` | `0.5` | Inside the margin, adopt a challenger at least this fraction cheaper (0.5 = half the $/M); `0` disables |
 | `writeFallbackChains` | `true` | Write per-role fallback chains into `config.yml` |
-| `fallbackChainDepth` | `2` | Fallback models per role chain |
+| `fallbackChainDepth` | `2` | Fallback models per role chain (max `20`) |
 | `fallbackQualityFloor` | `0.9` | A fallback path must retain at least this fraction of the chosen path's quality; `0` disables |
 | `activateDefaultOnEmptySession` | `true` | Reapply the new `default` selector to an empty session's active model |
 | `tokenProfile` | unset | `{ inputTokens, outputTokens }` per task for the explorer's `$/task` column, used when a role has no recorded usage. Display-only; the recorded usage takes precedence. Unset = the column reads `—` |

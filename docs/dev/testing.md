@@ -92,11 +92,13 @@ passing.
    stops once `fallbackChainDepth` entries that pass both the keep predicate and
    `fallbackQualityFloor` are kept, it does not probe every remaining candidate
    (3.0.1 regressed this; fixed in 3.0.2). Probes are issued in batches of up
-   to 4 in parallel, so the loop can waste at most 3 probes per role. Below-floor
+   to 12 in parallel; the batch is the remaining need, so it does not
+   over-probe. Below-floor
    candidates are never probed: they can never be chained, and counting them
    would end the window before the chain's real entries. Budget
    exhaustion (shared `probeBudget(fallbackChainDepth)`; base
-   `ROUTE_PROBE_BUDGET` = 12, session-start ceiling 24, manual uncapped) leaves
+   `ROUTE_PROBE_BUDGET` = 12, plus `CHAIN_PROBE_HEADROOM` = 8 above the chain
+   depth, session-start ceiling 24, manual uncapped) leaves
    later candidates unverified and
    the run notes the cap and the unverified count
    (`route-verification budget exhausted`). The fallback-chain walk counts only
@@ -346,9 +348,9 @@ passing.
     blocked writes a bare selector and sets `pinDropped`; the notify lines carry
     `; route-blocked: …` and `; pin dropped (no routable route)`; an all-blocked
     pool issues at most `probeBudget(fallbackChainDepth)` probes (base
-    `ROUTE_PROBE_BUDGET`); a session-start depth-50 chain caps at the ceiling, a
-    manual depth-50 chain is uncapped and verifies the full chain, and a depth-2
-    chain keeps the base; the model probe walk issues >12 probes at depth 50;
+    `ROUTE_PROBE_BUDGET`); a session-start depth-20 chain caps at the ceiling, a
+    manual depth-20 chain is uncapped and verifies the full chain, and a depth-2
+    chain keeps the base; the model probe walk issues >12 probes at depth 20;
     the count note names both caps and the persistence path, the wall-clock note
     names the role; a deadline-skipped batch issues fewer probes than the batch
     size and emits no spurious count note (issued-only accounting, issue #170);

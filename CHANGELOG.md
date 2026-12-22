@@ -8,6 +8,19 @@ Entry and version-bump policy: [`docs/dev/releasing.md`](docs/dev/releasing.md).
 
 ## [Unreleased]
 
+### Changed
+
+- **`fallbackChainDepth` is bounded at 20, and the probe budget leaves the
+  chain headroom.** The per-role budget is now `max(12, depth + 1 + 8)`: the
+  `+8` pays for the auto-pin walk and the kept-route re-verify, which share the
+  budget with the chain walk, so a depth-20 chain is verified at session start
+  instead of leaving its tail unverified. The setting's schema and validation
+  reject a depth above 20. A session-start run is still capped at 24; a manual
+  `/refresh-roles` run is uncapped. The chain walk now probes exactly the
+  remaining need per batch (up to 12 in flight) instead of at least the
+  concurrency, so a shallow chain no longer over-probes and a deep chain
+  finishes faster.
+
 ## [3.3.0] - 2026-12-20
 
 ### Changed

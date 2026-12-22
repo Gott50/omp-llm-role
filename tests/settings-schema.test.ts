@@ -63,6 +63,15 @@ test("schema rows carry the shipped defaults", () => {
   assert.equal(schema["roles.designer.enabled"].default, false);
 });
 
+test("fallbackChainDepth is bounded at 20 in the schema and validation", () => {
+  const schema = deriveSettingsSchema();
+  assert.equal(schema.fallbackChainDepth.max, 20);
+  assert.deepEqual(resolveSettings({ fallbackChainDepth: 20 }).errors, []);
+  assert.ok(
+    resolveSettings({ fallbackChainDepth: 21 }).errors.some((e) => e.includes("fallbackChainDepth")),
+  );
+});
+
 test("schema exposes the soft throughput floor with default 0 and min 0", () => {
   const schema = deriveSettingsSchema();
   for (const [name, def] of Object.entries(DEFAULT_ROLES)) {
