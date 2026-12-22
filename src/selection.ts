@@ -469,6 +469,16 @@ export function chainPlanFor(input: {
  * thinking support — so a fallback runs at the role's effort, not the
  * session default. Deduped, key excluded.
  *
+ * A pinned primary (the chain key carries a trailing `@<slug>`) appends the
+ * same model unpinned as the LAST entry (spec #172): the ranked fallbacks are
+ * tried first, and a dead route degrades to the same model on OpenRouter's own
+ * routing instead of a different model. The safety net is additional to
+ * `fallbackChainDepth` (the ranked fallbacks still truncate to it), so a pinned
+ * primary always writes at least one entry. It is level-free for a shared key
+ * and carries the chosen path's level otherwise. The pin is read from the key,
+ * not from `plan.pin`: the auto-pin path hand-builds `pin: ""` while the key
+ * carries `@<slug>`.
+ *
  * `plans` is in decision order. `keepKeys` are the chain keys that must survive
  * the prune because their role is left untouched (locked roles and roles whose
  * pin matched no route). `writtenKeys` is `state.pluginWrittenChainKeys`.
@@ -510,7 +520,23 @@ export function buildChains(input: {
       // Exclude the primary path itself: the written selector may be a
       // different route than the chosen path (an auto-pin that skipped a
       // blocked route), so compare the level-free base too.
-      chainUpserts[plan.key] = [...new Set(values)].filter((v) => v !== plan.key && splitThinkingSuffix(v).base !== plan.key);
+      const chain = [...new Set(values)].filter((v) => v !== plan.key && splitThinkingSuffix(v).base !== plan.key);
+      // The safety net (spec #172): a pinned primary appends the same model
+      // unpinned as the last entry, so a dead route degrades to the same model
+      // on another route. The base is the key minus its trailing `@<slug>`; the
+      // level is the chosen path's, and a shared key stays level-free. Deduped
+      // against the ranked fallbacks and always last.
+      const pin = providerPinOfSelector(plan.key);
+      if (pin !== null) {
+        const { base: keyBase } = splitThinkingSuffix(plan.key);
+        const at = keyBase.lastIndexOf("@");
+        const unpinnedBase = at === -1 ? keyBase : keyBase.slice(0, at);
+        const level = chosen?.selector === undefined ? null : splitThinkingSuffix(chosen.selector).level;
+        const safetyNet = shared || level === null ? unpinnedBase : `${unpinnedBase}:${level}`;
+        chainUpserts[plan.key] = [...chain.filter((v) => v !== safetyNet), safetyNet];
+      } else {
+        chainUpserts[plan.key] = chain;
+      }
       referenced.add(plan.key);
     }
     // Locked roles keep their current chain: the plugin neither rewrites nor

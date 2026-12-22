@@ -559,8 +559,9 @@ test("a pinned role emits the @<slug> selector; chain key and values carry the p
     retry: { fallbackChains: Record<string, string[]> };
   };
   assert.equal(doc.modelRoles.default, "openrouter/org/model-a@cerebras:off");
-  // The chain key is level-free and pinned; every value carries the same pin.
-  assert.deepEqual(doc.retry.fallbackChains["openrouter/org/model-a@cerebras"], ["openrouter/org/model-b@cerebras:off"]);
+  // The chain key is level-free and pinned; every ranked value carries the same
+  // pin, and the last entry is the unpinned safety net (spec #172).
+  assert.deepEqual(doc.retry.fallbackChains["openrouter/org/model-a@cerebras"], ["openrouter/org/model-b@cerebras:off", "openrouter/org/model-a:off"]);
 });
 
 test("a pinned current selector is visible to hysteresis", async () => {
