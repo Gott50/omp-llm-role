@@ -457,6 +457,19 @@ export function chainPlanFor(input: {
   return { role: input.role, plan: { key, suffix, pin, pinnedSlug, candidates, chosenIdx, def: input.def, autoPin } };
 }
 
+/** The unpinned same-model safety net for a pinned chain key (spec #172), or
+ * null when the key carries no pin. `chosenSelector` supplies the level; a
+ * shared key (or a missing chosen selector) is level-free. */
+export function safetyNetSelector(key: string, chosenSelector: string | undefined, shared: boolean): string | null {
+  const pin = providerPinOfSelector(key);
+  if (pin === null) return null;
+  const { base } = splitThinkingSuffix(key);
+  const unpinnedBase = base.slice(0, base.length - pin.length - 1);
+  if (shared || chosenSelector === undefined) return unpinnedBase;
+  const { level } = splitThinkingSuffix(chosenSelector);
+  return level === null ? unpinnedBase : `${unpinnedBase}:${level}`;
+}
+
 /**
  * The chain builder: shared-key claims, the quality floor, the auto-pin route
  * expansion (pinned slug excluded by slug), the manual/no-pin path, the thinking
@@ -526,13 +539,8 @@ export function buildChains(input: {
       // on another route. The base is the key minus its trailing `@<slug>`; the
       // level is the chosen path's, and a shared key stays level-free. Deduped
       // against the ranked fallbacks and always last.
-      const pin = providerPinOfSelector(plan.key);
-      if (pin !== null) {
-        const { base: keyBase } = splitThinkingSuffix(plan.key);
-        const at = keyBase.lastIndexOf("@");
-        const unpinnedBase = at === -1 ? keyBase : keyBase.slice(0, at);
-        const level = chosen?.selector === undefined ? null : splitThinkingSuffix(chosen.selector).level;
-        const safetyNet = shared || level === null ? unpinnedBase : `${unpinnedBase}:${level}`;
+      const safetyNet = safetyNetSelector(plan.key, chosen.selector, shared);
+      if (safetyNet !== null) {
         chainUpserts[plan.key] = [...chain.filter((v) => v !== safetyNet), safetyNet];
       } else {
         chainUpserts[plan.key] = chain;
