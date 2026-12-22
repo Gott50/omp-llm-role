@@ -288,7 +288,16 @@ chain is drawn from the role's whole per-path candidate list, **not** from the
 probe window, so it can reach a path ranked below the `1 + fallbackChainDepth`
 window the walk probes (key-blocked and probe-`blocked` candidates are excluded;
 unprobed ones stay eligible — writes-and-state.md, *The provider-pin
-auto-configuration*).
+auto-configuration*). A **pinned** primary appends the same model **unpinned** as
+the chain's last entry (spec #172): the ranked fallbacks are tried first, and a
+dead route degrades to the same model on OpenRouter's own routing instead of a
+different model. The safety net is additional to `fallbackChainDepth` (the ranked
+fallbacks still truncate to it), so a pinned primary always writes at least one
+entry — at `fallbackChainDepth: 0` the chain is the single safety-net entry. It
+carries the primary's effective thinking level (level-free for a shared key),
+applies to an auto-derived pin and a manual `providerPin` alike, and is not
+written for an unpinned or direct-provider primary. It has no route, so it is
+not route-probed and consumes no probe budget.
 
 - **Candidates.** A route is a candidate when it is non-degraded (`status === 0`),
   passes `routePassesEndpointFilters(route, def.filters)`, carries a usable billed

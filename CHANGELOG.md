@@ -8,6 +8,22 @@ Entry and version-bump policy: [`docs/dev/releasing.md`](docs/dev/releasing.md).
 
 ## [Unreleased]
 
+### Added
+
+- **A pinned primary's fallback chain ends with the same model unpinned.** When
+  a role's primary selector carries a provider pin (`openrouter/<id>@<slug>`),
+  the written chain now appends the same catalog model on OpenRouter's own
+  routing as its last entry, at the primary's thinking level. The ranked
+  fallbacks are tried first; a dead or disallowed route then degrades to the
+  same model instead of a different one. The safety net is additional to
+  `fallbackChainDepth` (the ranked fallbacks still truncate to it), so a pinned
+  primary always writes at least one entry — at `fallbackChainDepth: 0` the
+  chain is the single safety-net entry. It applies to an auto-derived pin and a
+  manual `providerPin`, is level-free for a shared key, is deduplicated against
+  the ranked fallbacks (moved to last, never duplicated), and is not written for
+  an unpinned or direct-provider primary. It has no route, so it costs no probe.
+  (issue #172)
+
 ### Changed
 
 - **`fallbackChainDepth` is bounded at 20, and the probe budget leaves the

@@ -94,6 +94,20 @@ Neither is re-derived on read.
   spent count or emits a spurious "budget exhausted" note. The walk still stops
   at the deadline and the run still writes. No ranking change.
 
+- Fallback-chain safety net (2026-12-22, issue #172): a pinned primary (the
+  chain key carries a trailing `@<slug>`) appends the same model **unpinned** as
+  the chain's last entry, so a dead or disallowed route degrades to the same
+  model on OpenRouter's own routing instead of a different model. The safety net
+  is additional to `fallbackChainDepth` (the ranked fallbacks still truncate to
+  it), so a pinned primary always writes at least one entry — at
+  `fallbackChainDepth: 0` the chain is the single safety-net entry. It carries
+  the primary's effective thinking level (level-free for a shared key), applies
+  to an auto-derived pin and a manual `providerPin`, is deduplicated against the
+  ranked fallbacks (moved to last, never duplicated), and is not written for an
+  unpinned or direct-provider primary. It has no route, so it is not
+  route-probed and consumes no probe budget. The chain key stays the pinned key,
+  so the config patch and prune logic are unchanged. No ranking change.
+
 - Public report discount isolation (2026-12-10): the report CLI no longer reads
   the plugin lock. It ranks the shipped defaults with no provider discounts, so
   a user's `providerDiscounts` (e.g. `{ flocta: 0.75 }`) cannot move the
