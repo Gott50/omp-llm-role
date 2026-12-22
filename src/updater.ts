@@ -140,8 +140,9 @@ const CONFLICT_RETRIES = 3;
 export const ROUTE_PROBE_BUDGET = 12;
 
 /** Route probes are ~0.7s each and the handler has a 30s budget; run a batch
- * with at most this many in flight. A depth-20 chain needs 20 probes, so 12 in
- * flight keeps the chain walk inside the 20s session-start budget. */
+ * with at most this many in flight. The batch is the remaining need (see the
+ * chain walk), so this only bounds how many probes are in flight at once: it
+ * reduces, but does not guarantee, fitting the 20s session-start window. */
 const ROUTE_PROBE_CONCURRENCY = 12;
 
 /** Persisted route verdicts live for 24h; a stale verdict is re-probed. */
