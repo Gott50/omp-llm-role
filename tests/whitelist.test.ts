@@ -108,7 +108,7 @@ test("the written fallback chain contains only allowed routes", async () => {
 
 // --- null whitelist is a no-op ----------------------------------------------
 
-test("a null whitelist reproduces today's output byte-for-byte", async () => {
+test("a null whitelist prunes nothing (the chain is the ranked paths plus the safety net)", async () => {
   const dir = setupAgentDir("other: 1\n");
   const deps = fakeDeps(MODELS, onlyDefault({ roles: { default: { preferOwnProvider: true } } }), {
     getAllowedProviders: async () => null,
