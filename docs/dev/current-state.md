@@ -6,10 +6,10 @@ per-issue work log below. It is refreshed by
 regenerating the report (`node src/cli/llm-role-rank.ts --all --out docs/llm-role-rankings.md`) and
 copying the new numbers here; release prose belongs in
 [`../../CHANGELOG.md`](../../CHANGELOG.md), not in this file. The model-level
-ranking numbers below are the 2026-12-19 measurement (regenerated at the 3.2.0
-cut; the counts moved with the daily caches, not the code). The pool is 474
-models; the OpenRouter join is 153 matched/priced, and the eligible count is 146
-for the eight non-vision roles. The image roles are vision 83 and designer 103:
+ranking numbers below are the 2026-12-22 measurement (regenerated at the 3.4.0
+cut; the counts moved with the daily caches, not the code). The pool is 485
+models; the OpenRouter join is 156 matched/priced, and the eligible count is 149
+for the eight non-vision roles. The image roles are vision 83 and designer 104:
 the capability gate drops models
 whose OpenRouter catalog row is text-only, whatever the llm-stats `multimodal`
 flag says. The public report ranks the shipped defaults with no provider
@@ -22,6 +22,20 @@ provider-priority numbers are the 2026-11-27 measurement (spec #116) and the
 provider-pin numbers the 2026-10-11 measurement (spec #71; see the top bullet).
 Neither is re-derived on read.
 
+- Release 3.4.0 (2026-12-22, cut `e2679b6`, tag `v3.4.0`): the fallback-chain
+  safety net ships (#172) — a pinned primary's chain ends with the same model
+  unpinned — alongside the `fallbackChainDepth` bound and probe headroom (#164).
+  The report was regenerated at the cut and moved with the daily caches —
+  474 → 485 models, matched 153/474 → 156/485, priced 153 → 156, eligible
+  146 → 149 (vision 83 → 83, designer 103 → 104) — and the ranking-table #1s
+  moved (`default`/`vision` wafer/us → kt/mxfp4, `slow` wafer/us →
+  fireworks/us/spot, `smol`/`commit`/`tiny` nebius/fp4 → primeintellect;
+  `plan`/`task`/`advisor`/`designer` held), so the numbers below are the
+  2026-12-22 measurement. Published by CD (tag push): the guard and the npm
+  floor passed, `npm publish` completed over OIDC trusted publishing, and the
+  GitHub Release was created. Verified: `dist-tags.latest` = `3.4.0`, npm's
+  `gitHead` = `e2679b6` (the tag's commit), and the GitHub Release is present.
+
 - Release 3.2.0 (2026-12-19, cut `5ec18ff`, tag `v3.2.0`): the refresh
   notification and probe work ships — probe-budget scaling (#164), route-verdict
   persistence (#165), the static-provider catalog skip (#166) and the readable
@@ -30,7 +44,7 @@ Neither is re-derived on read.
   eligible 142 → 146 (vision 80 → 83, designer 98 → 103) — and the ranking-table
   #1s moved (`default`/`slow` Gemini 4 Neon, `vision` Kimi K3.1 Pro, `plan` Muse
   Spark 1.3, `designer` Inkling 2 Small; `smol`/`commit`/`tiny`/`task`/`advisor`
-  DeepSeek-V4.1-Flash-1017), so the numbers below are the 2026-12-19 measurement.
+  DeepSeek-V4.1-Flash-1017), so the numbers at that cut were the 2026-12-19 measurement.
   Published by CD (run 50493540172, tag push): the guard and the npm floor
   passed, `npm publish` completed over OIDC trusted publishing, and the GitHub
   Release was created. Verified: `dist-tags.latest` = `3.2.0`, npm's `gitHead` =
@@ -1174,23 +1188,23 @@ Neither is re-derived on read.
   0.663, margin 0.039 > `switchMargin`), because the incumbent has no Design
   Arena data and takes the neutral fill while MiMo carries a measured 0.97.
   The other nine roles are untouched (only `designer` weights `website`).
-- 474 llm-stats models; OpenRouter matched 153/474 (throughput), 153 priced (the
-  2026-12-19 snapshot; the daily cache moved, not the code — the #34–#40 axes
+- 485 llm-stats models; OpenRouter matched 156/485 (throughput), 156 priced (the
+  2026-12-22 snapshot; the daily cache moved, not the code — the #34–#40 axes
   and flags, and the #135 provider gate with no provider priority set, leave
   every ranking byte-identical until a flag is turned on).
-- Eligible per role: 146 (vision 83, designer 103, image-input filter — the
+- Eligible per role: 149 (vision 83, designer 104, image-input filter — the
   OpenRouter row's own `input` gates the image roles as well as each
   provider offer).
-- Value-ranking leaders (2026-12-19, the regenerated report's suggested
+- Value-ranking leaders (2026-12-22, the regenerated report's suggested
   `modelRoles`: the first catalog-resolvable model per role at
   thinking-adjusted prices, carrying the best path's `@<slug>`): `default`
-  `openrouter/moonshotai/kimi-k3.1-pro@wafer/us:low`, `smol`
-  `openrouter/deepseek/deepseek-v4.1-flash-1017@nebius/fp4:off`, `slow`
-  `openrouter/moonshotai/kimi-k3.1-pro@wafer/us:high`, `vision`
-  `openrouter/moonshotai/kimi-k3.1-pro@wafer/us:low`, `plan`
+  `openrouter/moonshotai/kimi-k3.1-pro@kt/mxfp4:low`, `smol`
+  `openrouter/deepseek/deepseek-v4.1-flash-1017@primeintellect:off`, `slow`
+  `openrouter/moonshotai/kimi-k3.1-pro@fireworks/us/spot:high`, `vision`
+  `openrouter/moonshotai/kimi-k3.1-pro@kt/mxfp4:low`, `plan`
   `openrouter/deepseek/deepseek-v4.1-flash-1017@primeintellect:low`, `commit`
-  `openrouter/deepseek/deepseek-v4.1-flash-1017@nebius/fp4:off`, `tiny`
-  `openrouter/deepseek/deepseek-v4.1-flash-1017@nebius/fp4:off`, `task`
+  `openrouter/deepseek/deepseek-v4.1-flash-1017@primeintellect:off`, `tiny`
+  `openrouter/deepseek/deepseek-v4.1-flash-1017@primeintellect:off`, `task`
   `openrouter/deepseek/deepseek-v4.1-flash-1017@primeintellect:low`, `advisor`
   `openrouter/deepseek/deepseek-v4.1-flash-1017@primeintellect:low`, `designer`
   `openrouter/thinkingmachines/inkling-2-small@cerebras/fp16:medium`.
