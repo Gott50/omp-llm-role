@@ -202,15 +202,42 @@ const PINNED_MODELS = [
 test("scenario 7: the manual-pin path is unchanged", async () => {
   const { chains, modelRoles } = await runWrite(PINNED_MODELS, onlyDefault({ roles: { default: { providerPin: "mid" } } }));
   assert.equal(modelRoles.default, "openrouter/org/model-a@mid:off");
-  // The next path on the pinned route that clears the quality floor.
-  assert.deepEqual(chains["openrouter/org/model-a@mid"], ["openrouter/org/model-b@mid:off"]);
+  // The next path on the pinned route that clears the quality floor, then the
+  // unpinned safety net (spec #172).
+  assert.deepEqual(chains["openrouter/org/model-a@mid"], ["openrouter/org/model-b@mid:off", "openrouter/org/model-a:off"]);
 });
 
 test("scenario 8: the per-path chain shape is the rank order", async () => {
   const { chains, modelRoles } = await runWrite(PINNED_MODELS, onlyDefault({ roles: { default: { preferOwnProvider: true } } }));
   assert.equal(modelRoles.default, "openrouter/org/model-a@cheap:off");
-  // The next two paths in rank order: the primary's other routes.
-  assert.deepEqual(chains["openrouter/org/model-a@cheap"], ["openrouter/org/model-a@mid:off", "openrouter/org/model-a@exp:off"]);
+  // The next two paths in rank order: the primary's other routes, then the
+  // unpinned safety net (spec #172).
+  assert.deepEqual(chains["openrouter/org/model-a@cheap"], ["openrouter/org/model-a@mid:off", "openrouter/org/model-a@exp:off", "openrouter/org/model-a:off"]);
+});
+
+test("scenario 8b: a kept pinned role whose chain lacks the safety net is rewritten to end with it", async () => {
+  // The stable pinned role the spec targets: the primary is unchanged
+  // (`kept-eligible`) and its existing chain's levels are current, so the
+  // preservation rule would keep the pre-upgrade chain — leaving the pin with no
+  // unpinned fallback. A pinned key is preserved only when it already ends with
+  // the safety net, so this chain is rebuilt.
+  const configText = 'modelRoles:\n  default: "openrouter/org/model-a@mid:off"\nretry:\n  fallbackChains:\n    "openrouter/org/model-a@mid":\n      - "openrouter/org/model-b@mid:off"\n';
+  const { chains, modelRoles, result } = await runWrite(PINNED_MODELS, onlyDefault({ roles: { default: { providerPin: "mid" } } }), {}, configText);
+  const decision = result.decisions.find((d) => d.role === "default");
+  assert.equal(decision?.reason, "kept-eligible");
+  assert.equal(modelRoles.default, "openrouter/org/model-a@mid:off");
+  assert.deepEqual(chains["openrouter/org/model-a@mid"], ["openrouter/org/model-b@mid:off", "openrouter/org/model-a:off"]);
+});
+
+test("scenario 8c: a kept pinned role whose chain already ends with the safety net is preserved", async () => {
+  // The chain carries an entry `buildChains` would not produce (`flocta/...`),
+  // so an unchanged chain proves the preservation rule still applies once the
+  // safety net is present.
+  const configText = 'modelRoles:\n  default: "openrouter/org/model-a@mid:off"\nretry:\n  fallbackChains:\n    "openrouter/org/model-a@mid":\n      - "flocta/org/model-a"\n      - "openrouter/org/model-a:off"\n';
+  const { chains, result } = await runWrite(PINNED_MODELS, onlyDefault({ roles: { default: { providerPin: "mid" } } }), {}, configText);
+  const decision = result.decisions.find((d) => d.role === "default");
+  assert.equal(decision?.reason, "kept-eligible");
+  assert.deepEqual(chains["openrouter/org/model-a@mid"], ["flocta/org/model-a", "openrouter/org/model-a:off"]);
 });
 
 test("scenario 9: an out-of-range fallbackQualityFloor is a settings error and writes nothing", async () => {

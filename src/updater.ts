@@ -24,7 +24,7 @@ import { PLUGIN_SETTINGS_PATH, legacyProviderKeys, projectLockPath, readPluginSe
 import { discoverAgentPins } from "./agent-pins.ts";
 import { registerProject } from "./project-registry.ts";
 import { agentDir, acquireLock, appendHistory, loadState, releaseLock, saveState, type RouteVerdictRow } from "./state.ts";
-import { agentDisablePatch, buildChains, chainPlanFor, cheapestOrder, decide, incumbentCandidate, keptParts, ladderInputs, matchesCurrentPath, pathSelector, PROBE_BUDGET_CEILING, probeBudget, selectorFor, type Candidate, type ChainPlan, type Decision, type DecisionReason } from "./selection.ts";
+import { agentDisablePatch, buildChains, chainPlanFor, cheapestOrder, decide, incumbentCandidate, keptParts, ladderInputs, matchesCurrentPath, pathSelector, PROBE_BUDGET_CEILING, probeBudget, safetyNetSelector, selectorFor, type Candidate, type ChainPlan, type Decision, type DecisionReason } from "./selection.ts";
 import type { RefreshProgress } from "./progress.ts";
 
 // The decision core lives in `src/selection.ts` (spec #109) so the explorer's
@@ -140,8 +140,10 @@ const CONFLICT_RETRIES = 3;
 export const ROUTE_PROBE_BUDGET = 12;
 
 /** Route probes are ~0.7s each and the handler has a 30s budget; run a batch
- * with at most this many in flight. */
-const ROUTE_PROBE_CONCURRENCY = 4;
+ * with at most this many in flight. The batch is the remaining need (see the
+ * chain walk), so this only bounds how many probes are in flight at once: it
+ * reduces, but does not guarantee, fitting the 20s session-start window. */
+const ROUTE_PROBE_CONCURRENCY = 12;
 
 /** Persisted route verdicts live for 24h; a stale verdict is re-probed. */
 const ROUTE_VERDICT_TTL_MS = 24 * 60 * 60 * 1000;
@@ -1042,12 +1044,12 @@ export async function runUpdater(
               } else {
                 // Probe this candidate and the next few probe-needing ones in
                 // parallel: a sequential walk costs ~0.7s per route and the
-                // handler has a 30s budget. The batch is capped by the remaining
-                // need and the shared budget; the loop still stops at
-                // `fallbackChainDepth` kept entries, so a batch can waste at most
-                // `ROUTE_PROBE_CONCURRENCY - 1` probes.
+                // handler has a 30s budget. The batch is exactly the remaining
+                // need (capped by the shared budget), so a shallow chain does not
+                // over-probe; `ROUTE_PROBE_CONCURRENCY` only bounds how many of
+                // the batch are in flight at once.
                 const need = settings.fallbackChainDepth - keptCount;
-                const batchSize = Math.min(Math.max(need, ROUTE_PROBE_CONCURRENCY), roleProbeBudget - routeProbesSpent);
+                const batchSize = Math.min(need, roleProbeBudget - routeProbesSpent);
                 const batch: Candidate[] = [c];
                 for (let j = i + 1; j < window.length && batch.length < batchSize; j++) {
                   const c2 = window[j];
@@ -1150,6 +1152,12 @@ export async function runUpdater(
       if ((claims[d.chainKey] ?? 0) > 1) continue;
       const existing = current.chainValues[d.chainKey];
       if (existing === undefined || existing.length === 0) continue;
+      // A pinned primary always writes at least the safety net (spec #172): a
+      // preserved chain that predates it would leave the pin with no unpinned
+      // fallback, so let `buildChains`'s chain win instead. The loop already
+      // skipped shared keys, so the safety net is level-bearing.
+      const safetyNet = safetyNetSelector(d.chainKey, d.to, false);
+      if (safetyNet !== null && existing[existing.length - 1] !== safetyNet) continue;
       const def = settings.roles[d.role];
       if (def === undefined || !chainLevelsCurrent(existing, def, rank.models, providers)) continue;
       delete chainUpserts[d.chainKey];

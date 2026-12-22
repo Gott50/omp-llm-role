@@ -295,9 +295,9 @@ mirrors the chain builder: it starts where the chain's `after` set starts and
 stops at the first `fallbackChainDepth` candidates that pass both the keep
 predicate and `fallbackQualityFloor`; a below-floor candidate can never be
 chained, so it is neither probed nor counted toward the stop. Probes are issued
-in batches of up to 4 in parallel (a sequential walk costs ~0.7s per route and
-the handler has a 30s budget); the loop still stops at the first
-`fallbackChainDepth` kept entries, so a batch can waste at most 3 probes. Only
+in batches of up to 12 in parallel (a sequential walk costs ~0.7s per route and
+the handler has a 30s budget); the batch is the remaining need, so it does not
+over-probe. Only
 the probes actually issued count against the per-role budget: a worker that
 skips its probe because the wall-clock deadline passed does not consume it
 (issue #170), so the "budget exhausted" number reflects the work done and the
@@ -305,8 +305,24 @@ walk stops at the deadline rather than reporting a spurious count exhaustion.
 When
 the count budget is exhausted the run keeps walking without probing, so the
 note can name the cap and the number of unverified entries. A blocked entry is
-dropped from the chain; a chain with no usable entries is not written. The chain and the
-auto-pin therefore cannot disagree about a route. When the shared budget is
+dropped from the chain; a chain with no usable entries is not written (a pinned
+primary still writes at least the safety net). The chain and the
+auto-pin therefore cannot disagree about a route. A **pinned** primary (the key
+carries a trailing `@<slug>`) appends the same model **unpinned** as the chain's
+last entry (spec #172): the ranked fallbacks are tried first, and a dead route
+degrades to the same model on OpenRouter's own routing instead of a different
+model. The safety net is additional to `fallbackChainDepth` (the ranked
+fallbacks still truncate to it), so a pinned primary always writes at least one
+entry — at `fallbackChainDepth: 0` the chain is the single safety-net entry. It
+carries the primary's effective thinking level (level-free for a shared key),
+applies to an auto-derived pin and a manual `providerPin` alike, and is not
+written for an unpinned or direct-provider primary. It has no route, so it is
+not route-probed and consumes no probe budget. The pin is read from the chain
+key, not from the plan's `pin` field (the auto-pin path hand-builds `pin: ""`
+while the key carries `@<slug>`). If the exact unpinned selector already appears
+among the ranked fallbacks it is moved to last, never duplicated. The chain key
+stays the pinned key, so the config patch and prune logic are unchanged, and
+`writeFallbackChains: false` still writes no chain. When the shared budget is
 exhausted with chain candidates still unprobed, the run keeps those entries
 unverified and notes it (`route-verification budget exhausted`), so the
 degradation is visible rather than silent. The note names the binding cap — the
@@ -461,11 +477,14 @@ selector base, not `from === to`: `from` is the raw config selector, a bare
 and the config already carries a non-empty chain under its chain key, the
 updater leaves that chain alone — it does not
 rewrite a chain it did not choose, so per-path chains written from the
-explorer's unmerged view survive a daily run. Two guards keep the rule honest:
+explorer's unmerged view survive a daily run. Three guards keep the rule honest:
 every existing entry's level must equal the level the current def assigns to
 that entry's model (a thinking-pin change rewrites a stale chain; an unknown
-model rewrites), and the key must not be claimed by another role's plan (a
-shared key belongs to the other role's chain). A role with no existing chain (or
+model rewrites), the key must not be claimed by another role's plan (a
+shared key belongs to the other role's chain), and a **pinned** key is preserved
+only when its chain already ends with the safety net (spec #172) — a chain that
+predates the safety net is rebuilt, so a stable pinned role cannot keep a chain
+with no unpinned fallback. A role with no existing chain (or
 a changed selector) is written as today, so a fresh kept role still gets its
 chain. The check reads the existing chain values via
 `parseConfig(...).chainValues`.

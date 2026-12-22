@@ -8,6 +8,35 @@ Entry and version-bump policy: [`docs/dev/releasing.md`](docs/dev/releasing.md).
 
 ## [Unreleased]
 
+### Added
+
+- **A pinned primary's fallback chain ends with the same model unpinned.** When
+  a role's primary selector carries a provider pin (`openrouter/<id>@<slug>`),
+  the written chain now appends the same catalog model on OpenRouter's own
+  routing as its last entry, at the primary's thinking level. The ranked
+  fallbacks are tried first; a dead or disallowed route then degrades to the
+  same model instead of a different one. The safety net is additional to
+  `fallbackChainDepth` (the ranked fallbacks still truncate to it), so a pinned
+  primary always writes at least one entry — at `fallbackChainDepth: 0` the
+  chain is the single safety-net entry. It applies to an auto-derived pin and a
+  manual `providerPin`, is level-free for a shared key, is deduplicated against
+  the ranked fallbacks (moved to last, never duplicated), and is not written for
+  an unpinned or direct-provider primary. It has no route, so it costs no probe.
+  (issue #172)
+
+### Changed
+
+- **`fallbackChainDepth` is bounded at 20, and the probe budget leaves the
+  chain headroom.** The per-role budget is now `max(12, depth + 1 + 8)`: the
+  `+8` pays for the auto-pin walk and the kept-route re-verify, which share the
+  budget with the chain walk, so a depth-20 chain is verified at session start
+  instead of leaving its tail unverified. The setting's schema and validation
+  reject a depth above 20. A session-start run is still capped at 24; a manual
+  `/refresh-roles` run is uncapped. The chain walk now probes exactly the
+  remaining need per batch (up to 12 in flight) instead of at least the
+  concurrency, so a shallow chain no longer over-probes and a deep chain
+  finishes faster.
+
 ## [3.3.0] - 2026-12-20
 
 ### Changed

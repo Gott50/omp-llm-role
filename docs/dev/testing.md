@@ -70,7 +70,13 @@ passing.
    level-free; the primary path is excluded from its own chain; an out-of-range
    floor is a settings error that writes nothing; and a `kept-margin` role's
    chain is built from the kept path's `q` and the paths below it, with the
-   selector and the decision reason unaffected.
+   selector and the decision reason unaffected. The fallback-chain safety net
+   (spec #172): a pinned primary appends the same model unpinned as the last
+   entry, beyond `fallbackChainDepth` (depth 0 → the single safety-net entry,
+   depth 2 → two ranked + safety); it keeps the primary's level (level-free for
+   a shared key); an unpinned or direct-provider primary gets none; an unpinned
+   original already among the ranked fallbacks is moved to last, not duplicated;
+   and `writeFallbackChains: false` still writes no chain.
 7. **Chain suffixes** (`chain-suffix.test.ts`) — chain values carry the target's
    own effective level, the key stays bare; an entry without thinking support
    runs `off`; two roles on one model share a level-free chain.
@@ -88,15 +94,19 @@ passing.
    Spec #159 (chain route verification): the fallback chain's OpenRouter entries
    are route-verified with the same `probeRoute` verdicts (seam 36), cached per
    `catalogId@slug` across roles and the auto-pin; a `blocked` entry is dropped;
-   a chain with no usable entries is not written. Probing is LAZY — the loop
-   stops once `fallbackChainDepth` entries that pass both the keep predicate and
-   `fallbackQualityFloor` are kept, it does not probe every remaining candidate
-   (3.0.1 regressed this; fixed in 3.0.2). Probes are issued in batches of up
-   to 4 in parallel, so the loop can waste at most 3 probes per role. Below-floor
+   a chain with no usable entries is not written (a pinned primary still writes
+   at least the safety net). The safety-net entry (spec
+   #172) has no route, so it is not route-probed and consumes no probe budget.
+   Probing is LAZY — the loop stops once `fallbackChainDepth` entries that pass
+   both the keep predicate and `fallbackQualityFloor` are kept, it does not probe
+   every remaining candidate (3.0.1 regressed this; fixed in 3.0.2). Probes are
+   issued in batches of up to 12 in parallel; the batch is the remaining need, so
+   it does not over-probe. Below-floor
    candidates are never probed: they can never be chained, and counting them
    would end the window before the chain's real entries. Budget
    exhaustion (shared `probeBudget(fallbackChainDepth)`; base
-   `ROUTE_PROBE_BUDGET` = 12, session-start ceiling 24, manual uncapped) leaves
+   `ROUTE_PROBE_BUDGET` = 12, plus `CHAIN_PROBE_HEADROOM` = 8 above the chain
+   depth, session-start ceiling 24, manual uncapped) leaves
    later candidates unverified and
    the run notes the cap and the unverified count
    (`route-verification budget exhausted`). The fallback-chain walk counts only
@@ -346,9 +356,9 @@ passing.
     blocked writes a bare selector and sets `pinDropped`; the notify lines carry
     `; route-blocked: …` and `; pin dropped (no routable route)`; an all-blocked
     pool issues at most `probeBudget(fallbackChainDepth)` probes (base
-    `ROUTE_PROBE_BUDGET`); a session-start depth-50 chain caps at the ceiling, a
-    manual depth-50 chain is uncapped and verifies the full chain, and a depth-2
-    chain keeps the base; the model probe walk issues >12 probes at depth 50;
+    `ROUTE_PROBE_BUDGET`); a session-start depth-20 chain caps at the ceiling, a
+    manual depth-20 chain is uncapped and verifies the full chain, and a depth-2
+    chain keeps the base; the model probe walk issues >12 probes at depth 20;
     the count note names both caps and the persistence path, the wall-clock note
     names the role; a deadline-skipped batch issues fewer probes than the batch
     size and emits no spurious count note (issued-only accounting, issue #170);
@@ -372,7 +382,8 @@ passing.
     preserved). The chain-entry route
     verification (spec #159): a chain entry whose route is `blocked` (the `400`
     verdict) is dropped from the written chain and the chain's next entry is the
-    next usable route; a chain with no usable entries is not written; the chain
+    next usable route; a chain with no usable entries is not written (a pinned
+    primary still writes at least the safety net); the chain
     reuses the auto-pin's `catalogId@slug` verdict cache, so a route shared by
     the pin and a chain entry is probed once and the run stays within
     `probeBudget(fallbackChainDepth)`. The chain carries every
@@ -489,9 +500,10 @@ passing.
     and a real `runUpdater("manual", deps, { dryRun: true })` with
     `probeModel`/`probeRoute` stubbed to `"ok"` produce the same decisions and
     chains on the same fixture — including the auto-pin chain, a shared chain
-    key, and the `fallbackChainDepth: 0` window (the incumbent alone, so a kept
-    role reads `kept-eligible` in both). Without it the preview would be a second
-    implementation. The preview's
+    key, a kept pinned role whose existing chain lacks the safety net (both
+    rebuild it), and the `fallbackChainDepth: 0` window (the incumbent alone, so
+    a kept role reads `kept-eligible` in both). Without it the preview would be a
+    second implementation. The preview's
     HTTP surface (the spec's second seam) is covered in the Explorer seam (23).
 
 39. **Provider paths** (`provider-priority.test.ts`, `provider-catalog.test.ts`,

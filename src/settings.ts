@@ -280,6 +280,11 @@ export type ResolvedSettings = {
   tokenProfile: TokenProfile | null;
 };
 
+/** The largest `fallbackChainDepth` the settings accept. The chain walk needs
+ * one route probe per entry plus the shared budget's headroom, so a deeper
+ * chain cannot be verified within the session-start budget. */
+export const MAX_FALLBACK_CHAIN_DEPTH = 20;
+
 export const DEFAULT_SETTINGS: ResolvedSettings = {
   switchMargin: 0.02,
   priceSwitchFraction: 0.5,
@@ -379,6 +384,7 @@ export function deriveSettingsSchema(): Record<string, PluginSettingSchema> {
       description: "Number of fallback models per role chain",
       default: DEFAULT_SETTINGS.fallbackChainDepth,
       min: 0,
+      max: MAX_FALLBACK_CHAIN_DEPTH,
       step: 1,
     },
     fallbackQualityFloor: {
@@ -768,8 +774,8 @@ export function resolveSettings(raw: Record<string, unknown>): { settings: Resol
   if (typeof merged.writeFallbackChains !== "boolean") {
     errors.push(`writeFallbackChains: must be a boolean, got ${JSON.stringify(merged.writeFallbackChains)}`);
   }
-  if (!Number.isInteger(merged.fallbackChainDepth) || merged.fallbackChainDepth < 0) {
-    errors.push(`fallbackChainDepth: must be an integer >= 0, got ${JSON.stringify(merged.fallbackChainDepth)}`);
+  if (!Number.isInteger(merged.fallbackChainDepth) || merged.fallbackChainDepth < 0 || merged.fallbackChainDepth > MAX_FALLBACK_CHAIN_DEPTH) {
+    errors.push(`fallbackChainDepth: must be an integer in [0, ${MAX_FALLBACK_CHAIN_DEPTH}], got ${JSON.stringify(merged.fallbackChainDepth)}`);
   }
   if (typeof merged.fallbackQualityFloor !== "number" || !Number.isFinite(merged.fallbackQualityFloor) || merged.fallbackQualityFloor < 0 || merged.fallbackQualityFloor > 1) {
     errors.push(`fallbackQualityFloor: must be a number in [0, 1], got ${JSON.stringify(merged.fallbackQualityFloor)}`);

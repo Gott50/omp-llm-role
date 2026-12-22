@@ -1,4 +1,4 @@
-# Current state (2026-12-20)
+# Current state (2026-12-22)
 
 Dated snapshot of the ranking and the landed work as of the date in the heading —
 matched/priced/eligible counts, per-role leaders, the open defects, and the
@@ -56,15 +56,21 @@ Neither is re-derived on read.
   re-probing the same prefix. `unknown` is never persisted; the cache is pruned
   to the current catalog's keys and capped at 500 rows. No ranking change.
 
-- Probe-budget scaling (2026-12-19, issue #164): the per-role probe budget now
-  derives from `fallbackChainDepth` — `max(12, depth + 1)` — and bounds both the
-  model probe walk and the route walks (auto-pin, kept-route re-verify, chain
-  verification), so one phase cannot starve the other silently. A session-start
-  run (a wall-clock deadline) is capped at 24; a manual `/refresh-roles` run has
-  no deadline and is uncapped, so it verifies the full chain. The budget-exhausted
-  note names the binding cap and the number of unverified chain entries; the
+- Probe-budget scaling (2026-12-19, issue #164; headroom 2026-12-22): the
+  per-role probe budget derives from `fallbackChainDepth` —
+  `max(12, depth + 1 + 8)` — and bounds both the model probe walk and the route
+  walks (auto-pin, kept-route re-verify, chain verification), so one phase
+  cannot starve the other silently. The `+8` headroom pays for the auto-pin walk
+  and the kept-route re-verify, which share the budget with the chain walk; a
+  budget of exactly `depth + 1` left the chain's tail unverified. A
+  session-start run (a wall-clock deadline) is capped at 24; a manual
+  `/refresh-roles` run has no deadline and is uncapped, so it verifies the full
+  chain. `fallbackChainDepth` is bounded at 20 (schema and validation): the
+  chain walk needs one probe per entry plus the headroom, so a deeper chain
+  cannot be verified within the session-start budget. The budget-exhausted note
+  names the binding cap and the number of unverified chain entries; the
   wall-clock note's `/refresh-roles` advice appears only when the manual budget
-  is actually larger (depth > 23). No ranking change.
+  is actually larger (depth > 15). No ranking change.
 
 - Note gating (2026-12-20, issue #169): the keyed-catalog and allowed-providers
   whitelist notes are emitted only when their stable signature changes, stored
@@ -87,6 +93,20 @@ Neither is re-derived on read.
   batch whose workers skip at the wall-clock deadline no longer overstates the
   spent count or emits a spurious "budget exhausted" note. The walk still stops
   at the deadline and the run still writes. No ranking change.
+
+- Fallback-chain safety net (2026-12-22, issue #172): a pinned primary (the
+  chain key carries a trailing `@<slug>`) appends the same model **unpinned** as
+  the chain's last entry, so a dead or disallowed route degrades to the same
+  model on OpenRouter's own routing instead of a different model. The safety net
+  is additional to `fallbackChainDepth` (the ranked fallbacks still truncate to
+  it), so a pinned primary always writes at least one entry — at
+  `fallbackChainDepth: 0` the chain is the single safety-net entry. It carries
+  the primary's effective thinking level (level-free for a shared key), applies
+  to an auto-derived pin and a manual `providerPin`, is deduplicated against the
+  ranked fallbacks (moved to last, never duplicated), and is not written for an
+  unpinned or direct-provider primary. It has no route, so it is not
+  route-probed and consumes no probe budget. The chain key stays the pinned key,
+  so the config patch and prune logic are unchanged. No ranking change.
 
 - Public report discount isolation (2026-12-10): the report CLI no longer reads
   the plugin lock. It ranks the shipped defaults with no provider discounts, so

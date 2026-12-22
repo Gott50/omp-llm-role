@@ -61,6 +61,7 @@
         "description": "Number of fallback models per role chain",
         "default": 2,
         "min": 0,
+        "max": 20,
         "step": 1
       },
       "fallbackQualityFloor": {

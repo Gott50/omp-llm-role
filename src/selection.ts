@@ -61,6 +61,14 @@ export type Decision = {
  * cannot drift from the run's. */
 export const PROBE_BUDGET = 12;
 
+/** Headroom above the chain's own `fallbackChainDepth` probes. The per-role
+ * budget is shared by three walks — the kept-route re-verify, the auto-pin
+ * route walk, and the fallback-chain walk — so a budget of exactly
+ * `depth + 1` would leave the chain's tail unverified whenever the auto-pin
+ * walk spends anything. The headroom covers the auto-pin walk's typical cost
+ * (a handful of routes) plus the kept re-verify. */
+export const CHAIN_PROBE_HEADROOM = 8;
+
 /** Hard ceiling on the derived per-role probe budget for a run with a
  * wall-clock deadline (the session-start trigger). A pathological
  * `fallbackChainDepth` must not turn the session-start run into a long walk;
@@ -68,12 +76,13 @@ export const PROBE_BUDGET = 12;
  * passes `null` and is uncapped, so `/refresh-roles` can verify the full chain. */
 export const PROBE_BUDGET_CEILING = 24;
 
-/** The per-role probe budget: the probe window is `1 + fallbackChainDepth`, so
- * the walk must be able to reach the chain the user configured. Never below the
- * base cap. `ceiling` bounds a run with a wall-clock deadline; `null` leaves a
- * manual run uncapped. */
+/** The per-role probe budget: the chain walk needs one probe per entry, and the
+ * shared budget also pays for the kept-route re-verify and the auto-pin walk,
+ * so the base is `fallbackChainDepth + 1 + CHAIN_PROBE_HEADROOM`. Never below
+ * the base cap. `ceiling` bounds a run with a wall-clock deadline; `null` leaves
+ * a manual run uncapped. */
 export function probeBudget(fallbackChainDepth: number, ceiling: number | null = PROBE_BUDGET_CEILING): number {
-  const base = Math.max(PROBE_BUDGET, fallbackChainDepth + 1);
+  const base = Math.max(PROBE_BUDGET, fallbackChainDepth + 1 + CHAIN_PROBE_HEADROOM);
   return ceiling === null ? base : Math.min(ceiling, base);
 }
 
@@ -448,6 +457,19 @@ export function chainPlanFor(input: {
   return { role: input.role, plan: { key, suffix, pin, pinnedSlug, candidates, chosenIdx, def: input.def, autoPin } };
 }
 
+/** The unpinned same-model safety net for a pinned chain key (spec #172), or
+ * null when the key carries no pin. `chosenSelector` supplies the level; a
+ * shared key (or a missing chosen selector) is level-free. */
+export function safetyNetSelector(key: string, chosenSelector: string | undefined, shared: boolean): string | null {
+  const pin = providerPinOfSelector(key);
+  if (pin === null) return null;
+  const { base } = splitThinkingSuffix(key);
+  const unpinnedBase = base.slice(0, base.length - pin.length - 1);
+  if (shared || chosenSelector === undefined) return unpinnedBase;
+  const { level } = splitThinkingSuffix(chosenSelector);
+  return level === null ? unpinnedBase : `${unpinnedBase}:${level}`;
+}
+
 /**
  * The chain builder: shared-key claims, the quality floor, the auto-pin route
  * expansion (pinned slug excluded by slug), the manual/no-pin path, the thinking
@@ -459,6 +481,16 @@ export function chainPlanFor(input: {
  * carries that role's thinking suffix on every entry whose target advertises
  * thinking support — so a fallback runs at the role's effort, not the
  * session default. Deduped, key excluded.
+ *
+ * A pinned primary (the chain key carries a trailing `@<slug>`) appends the
+ * same model unpinned as the LAST entry (spec #172): the ranked fallbacks are
+ * tried first, and a dead route degrades to the same model on OpenRouter's own
+ * routing instead of a different model. The safety net is additional to
+ * `fallbackChainDepth` (the ranked fallbacks still truncate to it), so a pinned
+ * primary always writes at least one entry. It is level-free for a shared key
+ * and carries the chosen path's level otherwise. The pin is read from the key,
+ * not from `plan.pin`: the auto-pin path hand-builds `pin: ""` while the key
+ * carries `@<slug>`.
  *
  * `plans` is in decision order. `keepKeys` are the chain keys that must survive
  * the prune because their role is left untouched (locked roles and roles whose
@@ -501,7 +533,18 @@ export function buildChains(input: {
       // Exclude the primary path itself: the written selector may be a
       // different route than the chosen path (an auto-pin that skipped a
       // blocked route), so compare the level-free base too.
-      chainUpserts[plan.key] = [...new Set(values)].filter((v) => v !== plan.key && splitThinkingSuffix(v).base !== plan.key);
+      const chain = [...new Set(values)].filter((v) => v !== plan.key && splitThinkingSuffix(v).base !== plan.key);
+      // The safety net (spec #172): a pinned primary appends the same model
+      // unpinned as the last entry, so a dead route degrades to the same model
+      // on another route. The base is the key minus its trailing `@<slug>`; the
+      // level is the chosen path's, and a shared key stays level-free. Deduped
+      // against the ranked fallbacks and always last.
+      const safetyNet = safetyNetSelector(plan.key, chosen.selector, shared);
+      if (safetyNet !== null) {
+        chainUpserts[plan.key] = [...chain.filter((v) => v !== safetyNet), safetyNet];
+      } else {
+        chainUpserts[plan.key] = chain;
+      }
       referenced.add(plan.key);
     }
     // Locked roles keep their current chain: the plugin neither rewrites nor

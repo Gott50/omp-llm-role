@@ -273,7 +273,8 @@ test("the per-path chain is the next paths' selectors", () => {
   const next = chainCandidate("model-a", "openrouter", "openrouter/org/model-a@mid:off");
   const plan = planOf("openrouter/org/model-a@cheap", [chosen, next], {});
   const { chainUpserts } = buildChains({ plans: [{ role: "default", plan }], settings: DEFAULT_SETTINGS, rowById: new Map(), keepKeys: [], writtenKeys: [], tier: "billed" });
-  assert.deepEqual(chainUpserts["openrouter/org/model-a@cheap"], ["openrouter/org/model-a@mid:off"]);
+  // The ranked fallback, then the safety net (spec #172).
+  assert.deepEqual(chainUpserts["openrouter/org/model-a@cheap"], ["openrouter/org/model-a@mid:off", "openrouter/org/model-a:off"]);
 });
 
 test("the chain is truncated to fallbackChainDepth", () => {
@@ -285,7 +286,9 @@ test("the chain is truncated to fallbackChainDepth", () => {
   ];
   const plan = planOf("openrouter/org/model-a@a1", [chosen, ...next], {});
   const { chainUpserts } = buildChains({ plans: [{ role: "default", plan }], settings: { ...DEFAULT_SETTINGS, fallbackChainDepth: 2 }, rowById: new Map(), keepKeys: [], writtenKeys: [], tier: "billed" });
-  assert.deepEqual(chainUpserts["openrouter/org/model-a@a1"], ["openrouter/org/model-a@a2:off", "openrouter/org/model-a@a3:off"]);
+  // The ranked fallbacks still truncate to the depth; the safety net is
+  // additional (spec #172).
+  assert.deepEqual(chainUpserts["openrouter/org/model-a@a1"], ["openrouter/org/model-a@a2:off", "openrouter/org/model-a@a3:off", "openrouter/org/model-a:off"]);
 });
 
 test("the quality floor filters a weaker fallback", () => {
@@ -293,7 +296,8 @@ test("the quality floor filters a weaker fallback", () => {
   const weak = chainCandidate("model-b", "openrouter", "openrouter/org/model-b@b1:off", 0.5);
   const plan = planOf("openrouter/org/model-a@cheap", [chosen, weak], {});
   const { chainUpserts } = buildChains({ plans: [{ role: "default", plan }], settings: DEFAULT_SETTINGS, rowById: new Map(), keepKeys: [], writtenKeys: [], tier: "billed" });
-  assert.deepEqual(chainUpserts["openrouter/org/model-a@cheap"], []);
+  // The weak fallback is dropped; the safety net is not subject to the floor.
+  assert.deepEqual(chainUpserts["openrouter/org/model-a@cheap"], ["openrouter/org/model-a:off"]);
 });
 
 test("a shared chain key stays level-free", () => {
@@ -301,7 +305,8 @@ test("a shared chain key stays level-free", () => {
   const next = chainCandidate("model-a", "openrouter", "openrouter/org/model-a@mid:high");
   const plan = planOf("openrouter/org/model-a@cheap", [chosen, next], { thinking: "high" }, "high");
   const { chainUpserts } = buildChains({ plans: [{ role: "default", plan }, { role: "slow", plan }], settings: DEFAULT_SETTINGS, rowById: new Map(), keepKeys: [], writtenKeys: [], tier: "billed" });
-  assert.deepEqual(chainUpserts["openrouter/org/model-a@cheap"], ["openrouter/org/model-a@mid"]);
+  // The shared key stays level-free, including the safety net (spec #172).
+  assert.deepEqual(chainUpserts["openrouter/org/model-a@cheap"], ["openrouter/org/model-a@mid", "openrouter/org/model-a"]);
 });
 
 test("the primary path is excluded from its own chain", () => {
@@ -309,5 +314,99 @@ test("the primary path is excluded from its own chain", () => {
   const same = chainCandidate("model-a", "openrouter", "openrouter/org/model-a@cheap:off");
   const plan = planOf("openrouter/org/model-a@cheap", [chosen, same], {});
   const { chainUpserts } = buildChains({ plans: [{ role: "default", plan }], settings: DEFAULT_SETTINGS, rowById: new Map(), keepKeys: [], writtenKeys: [], tier: "billed" });
-  assert.deepEqual(chainUpserts["openrouter/org/model-a@cheap"], []);
+  // The primary path itself is excluded; only the unpinned safety net remains.
+  assert.deepEqual(chainUpserts["openrouter/org/model-a@cheap"], ["openrouter/org/model-a:off"]);
+});
+
+// ---------------------------------------------------------------------------
+// The fallback-chain safety net (spec #172): a pinned primary appends the same
+// model unpinned as the LAST entry, beyond `fallbackChainDepth`, so a dead
+// route degrades to the same model on another route.
+// ---------------------------------------------------------------------------
+
+test("a pinned primary appends the unpinned original last (spec #172)", () => {
+  const chosen = chainCandidate("model-a", "openrouter", "openrouter/org/model-a@cheap:off");
+  const next = chainCandidate("model-b", "openrouter", "openrouter/org/model-b@mid:off");
+  const plan = planOf("openrouter/org/model-a@cheap", [chosen, next], {});
+  const { chainUpserts } = buildChains({ plans: [{ role: "default", plan }], settings: DEFAULT_SETTINGS, rowById: new Map(), keepKeys: [], writtenKeys: [], tier: "billed" });
+  assert.deepEqual(chainUpserts["openrouter/org/model-a@cheap"], ["openrouter/org/model-b@mid:off", "openrouter/org/model-a:off"]);
+});
+
+test("the safety net is written even at fallbackChainDepth 0 (spec #172)", () => {
+  const chosen = chainCandidate("model-a", "openrouter", "openrouter/org/model-a@cheap:off");
+  const next = chainCandidate("model-b", "openrouter", "openrouter/org/model-b@mid:off");
+  const plan = planOf("openrouter/org/model-a@cheap", [chosen, next], {});
+  const { chainUpserts } = buildChains({ plans: [{ role: "default", plan }], settings: { ...DEFAULT_SETTINGS, fallbackChainDepth: 0 }, rowById: new Map(), keepKeys: [], writtenKeys: [], tier: "billed" });
+  assert.deepEqual(chainUpserts["openrouter/org/model-a@cheap"], ["openrouter/org/model-a:off"]);
+});
+
+test("the safety net is appended beyond fallbackChainDepth (spec #172)", () => {
+  const chosen = chainCandidate("model-a", "openrouter", "openrouter/org/model-a@a1:off");
+  const next = [
+    chainCandidate("model-b", "openrouter", "openrouter/org/model-b@b1:off"),
+    chainCandidate("model-c", "openrouter", "openrouter/org/model-c@c1:off"),
+    chainCandidate("model-d", "openrouter", "openrouter/org/model-d@d1:off"),
+  ];
+  const plan = planOf("openrouter/org/model-a@a1", [chosen, ...next], {});
+  const { chainUpserts } = buildChains({ plans: [{ role: "default", plan }], settings: { ...DEFAULT_SETTINGS, fallbackChainDepth: 2 }, rowById: new Map(), keepKeys: [], writtenKeys: [], tier: "billed" });
+  assert.deepEqual(chainUpserts["openrouter/org/model-a@a1"], ["openrouter/org/model-b@b1:off", "openrouter/org/model-c@c1:off", "openrouter/org/model-a:off"]);
+});
+
+test("an unpinned primary gets no safety net (spec #172)", () => {
+  const chosen = chainCandidate("model-a", "openrouter", "openrouter/org/model-a:off");
+  const next = chainCandidate("model-b", "openrouter", "openrouter/org/model-b:off");
+  const plan = planOf("openrouter/org/model-a", [chosen, next], {});
+  const { chainUpserts } = buildChains({ plans: [{ role: "default", plan }], settings: DEFAULT_SETTINGS, rowById: new Map(), keepKeys: [], writtenKeys: [], tier: "billed" });
+  assert.deepEqual(chainUpserts["openrouter/org/model-a"], ["openrouter/org/model-b:off"]);
+});
+
+test("a direct-provider primary gets no safety net (spec #172)", () => {
+  const chosen = chainCandidate("model-a", "flocta", "flocta/org/model-a:off");
+  const next = chainCandidate("model-b", "flocta", "flocta/org/model-b:off");
+  const plan = planOf("flocta/org/model-a", [chosen, next], {});
+  const { chainUpserts } = buildChains({ plans: [{ role: "default", plan }], settings: DEFAULT_SETTINGS, rowById: new Map(), keepKeys: [], writtenKeys: [], tier: "billed" });
+  assert.deepEqual(chainUpserts["flocta/org/model-a"], ["flocta/org/model-b:off"]);
+});
+
+test("a shared key's safety net is level-free (spec #172)", () => {
+  const chosen = chainCandidate("model-a", "openrouter", "openrouter/org/model-a@cheap:high");
+  const next = chainCandidate("model-b", "openrouter", "openrouter/org/model-b@mid:high");
+  const plan = planOf("openrouter/org/model-a@cheap", [chosen, next], { thinking: "high" }, "high");
+  const { chainUpserts } = buildChains({ plans: [{ role: "default", plan }, { role: "slow", plan }], settings: DEFAULT_SETTINGS, rowById: new Map(), keepKeys: [], writtenKeys: [], tier: "billed" });
+  assert.deepEqual(chainUpserts["openrouter/org/model-a@cheap"], ["openrouter/org/model-b@mid", "openrouter/org/model-a"]);
+});
+
+test("an unpinned original among the ranked fallbacks is moved last, not duplicated (spec #172)", () => {
+  const chosen = chainCandidate("model-a", "openrouter", "openrouter/org/model-a@cheap:off");
+  const unpinned = chainCandidate("model-a", "openrouter", "openrouter/org/model-a:off");
+  const next = chainCandidate("model-b", "openrouter", "openrouter/org/model-b@mid:off");
+  const plan = planOf("openrouter/org/model-a@cheap", [chosen, unpinned, next], {});
+  const { chainUpserts } = buildChains({ plans: [{ role: "default", plan }], settings: DEFAULT_SETTINGS, rowById: new Map(), keepKeys: [], writtenKeys: [], tier: "billed" });
+  assert.deepEqual(chainUpserts["openrouter/org/model-a@cheap"], ["openrouter/org/model-b@mid:off", "openrouter/org/model-a:off"]);
+});
+
+test("the safety net keeps the primary's effective thinking level (spec #172)", () => {
+  const chosen = chainCandidate("model-a", "openrouter", "openrouter/org/model-a@cheap:high");
+  const next = chainCandidate("model-b", "openrouter", "openrouter/org/model-b@mid:high");
+  const plan = planOf("openrouter/org/model-a@cheap", [chosen, next], { thinking: "high" }, "high");
+  const { chainUpserts } = buildChains({ plans: [{ role: "default", plan }], settings: DEFAULT_SETTINGS, rowById: new Map(), keepKeys: [], writtenKeys: [], tier: "billed" });
+  assert.deepEqual(chainUpserts["openrouter/org/model-a@cheap"], ["openrouter/org/model-b@mid:high", "openrouter/org/model-a:high"]);
+});
+
+test("the safety net takes the chosen path's clamped level, not the role's pin (spec #172)", () => {
+  // The role pins `high`, but the model clamps to `medium`, so the chosen path's
+  // selector carries `:medium`. A `plan.suffix`/`def.thinking` implementation
+  // would wrongly emit `:high`; the safety net must follow the selector.
+  const chosen = chainCandidate("model-a", "openrouter", "openrouter/org/model-a@cheap:medium");
+  const next = chainCandidate("model-b", "openrouter", "openrouter/org/model-b@mid:medium");
+  const plan = planOf("openrouter/org/model-a@cheap", [chosen, next], { thinking: "high" }, "high");
+  const { chainUpserts } = buildChains({ plans: [{ role: "default", plan }], settings: DEFAULT_SETTINGS, rowById: new Map(), keepKeys: [], writtenKeys: [], tier: "billed" });
+  assert.deepEqual(chainUpserts["openrouter/org/model-a@cheap"], ["openrouter/org/model-b@mid:medium", "openrouter/org/model-a:medium"]);
+});
+
+test("writeFallbackChains: false writes no safety net (spec #172)", () => {
+  const chosen = chainCandidate("model-a", "openrouter", "openrouter/org/model-a@cheap:off");
+  const plan = planOf("openrouter/org/model-a@cheap", [chosen], {});
+  const { chainUpserts } = buildChains({ plans: [{ role: "default", plan }], settings: { ...DEFAULT_SETTINGS, writeFallbackChains: false }, rowById: new Map(), keepKeys: [], writtenKeys: [], tier: "billed" });
+  assert.deepEqual(chainUpserts, {});
 });

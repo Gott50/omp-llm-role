@@ -542,7 +542,7 @@ test("the updater records provider-pin drops on the decision", async () => {
 
 // --- emission ----------------------------------------------------------------
 
-test("a pinned role emits the @<slug> selector; chain key and values carry the pin", async () => {
+test("a pinned role emits the @<slug> selector; the chain key and ranked values carry the pin, the last value is the unpinned safety net", async () => {
   const a = makeModel("model-a", 90, 1, 100);
   a.routes = [route({ providerSlug: "cerebras" })];
   const b = makeModel("model-b", 80, 1, 100);
@@ -559,8 +559,9 @@ test("a pinned role emits the @<slug> selector; chain key and values carry the p
     retry: { fallbackChains: Record<string, string[]> };
   };
   assert.equal(doc.modelRoles.default, "openrouter/org/model-a@cerebras:off");
-  // The chain key is level-free and pinned; every value carries the same pin.
-  assert.deepEqual(doc.retry.fallbackChains["openrouter/org/model-a@cerebras"], ["openrouter/org/model-b@cerebras:off"]);
+  // The chain key is level-free and pinned; every ranked value carries the same
+  // pin, and the last entry is the unpinned safety net (spec #172).
+  assert.deepEqual(doc.retry.fallbackChains["openrouter/org/model-a@cerebras"], ["openrouter/org/model-b@cerebras:off", "openrouter/org/model-a:off"]);
 });
 
 test("a pinned current selector is visible to hysteresis", async () => {

@@ -93,19 +93,22 @@ test("the written fallback chain contains only allowed routes", async () => {
   const result = await runInTempDir(dir, () => runUpdater("manual", deps, { force: true }));
   assert.equal(result.aborted, undefined);
   const chain = readConfig(dir).retry.fallbackChains["openrouter/org/model-a@mid"];
-  // The next three paths in rank order — every entry on `mid`/`exp`, never
-  // `cheap`/`b1`/`b3`/`c1`/`c3`.
+  // The next three paths in rank order — every ranked entry on `mid`/`exp`,
+  // never `cheap`/`b1`/`b3`/`c1`/`c3` — then the unpinned safety net (spec
+  // #172), which OpenRouter routes itself.
   assert.deepEqual(chain, [
     "openrouter/org/model-a@exp:off",
     "openrouter/org/model-b@mid:off",
     "openrouter/org/model-c@mid:off",
+    "openrouter/org/model-a:off",
   ]);
-  for (const v of chain) assert.ok(v.includes("@mid") || v.includes("@exp"), `unexpected chain entry ${v}`);
+  for (const v of chain.slice(0, -1)) assert.ok(v.includes("@mid") || v.includes("@exp"), `unexpected chain entry ${v}`);
+  assert.equal(chain.at(-1), "openrouter/org/model-a:off");
 });
 
 // --- null whitelist is a no-op ----------------------------------------------
 
-test("a null whitelist reproduces today's output byte-for-byte", async () => {
+test("a null whitelist prunes nothing (the chain is the ranked paths plus the safety net)", async () => {
   const dir = setupAgentDir("other: 1\n");
   const deps = fakeDeps(MODELS, onlyDefault({ roles: { default: { preferOwnProvider: true } } }), {
     getAllowedProviders: async () => null,
@@ -114,11 +117,13 @@ test("a null whitelist reproduces today's output byte-for-byte", async () => {
   assert.equal(result.aborted, undefined);
   const doc = readConfig(dir);
   // The raw best route (`cheap`) is the pin, and the chain is the next two
-  // paths in rank order — exactly the pre-whitelist output.
+  // paths in rank order, then the unpinned safety net (spec #172) — the
+  // pre-whitelist output plus the safety net.
   assert.equal(doc.modelRoles.default, "openrouter/org/model-a@cheap:off");
   assert.deepEqual(doc.retry.fallbackChains["openrouter/org/model-a@cheap"], [
     "openrouter/org/model-a@mid:off",
     "openrouter/org/model-a@exp:off",
+    "openrouter/org/model-a:off",
   ]);
 });
 
