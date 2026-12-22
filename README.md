@@ -239,7 +239,7 @@ the ranked fallbacks (which still truncate to `fallbackChainDepth`), so a pinned
 primary always writes at least one entry, even at `fallbackChainDepth: 0`. A
 non-OpenRouter pick is
 **not probe-verified** (the probe walk is OpenRouter-only); the chain's
-OpenRouter entries are the runtime safety net. The legacy
+OpenRouter entries are the runtime fallback. The legacy
 `providerPriority`/`providerBonus` keys are stripped on the next settings write;
 `providerDiscounts` is the replacement.
 

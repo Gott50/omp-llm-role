@@ -393,6 +393,17 @@ test("the safety net keeps the primary's effective thinking level (spec #172)", 
   assert.deepEqual(chainUpserts["openrouter/org/model-a@cheap"], ["openrouter/org/model-b@mid:high", "openrouter/org/model-a:high"]);
 });
 
+test("the safety net takes the chosen path's clamped level, not the role's pin (spec #172)", () => {
+  // The role pins `high`, but the model clamps to `medium`, so the chosen path's
+  // selector carries `:medium`. A `plan.suffix`/`def.thinking` implementation
+  // would wrongly emit `:high`; the safety net must follow the selector.
+  const chosen = chainCandidate("model-a", "openrouter", "openrouter/org/model-a@cheap:medium");
+  const next = chainCandidate("model-b", "openrouter", "openrouter/org/model-b@mid:medium");
+  const plan = planOf("openrouter/org/model-a@cheap", [chosen, next], { thinking: "high" }, "high");
+  const { chainUpserts } = buildChains({ plans: [{ role: "default", plan }], settings: DEFAULT_SETTINGS, rowById: new Map(), keepKeys: [], writtenKeys: [], tier: "billed" });
+  assert.deepEqual(chainUpserts["openrouter/org/model-a@cheap"], ["openrouter/org/model-b@mid:medium", "openrouter/org/model-a:medium"]);
+});
+
 test("writeFallbackChains: false writes no safety net (spec #172)", () => {
   const chosen = chainCandidate("model-a", "openrouter", "openrouter/org/model-a@cheap:off");
   const plan = planOf("openrouter/org/model-a@cheap", [chosen], {});
