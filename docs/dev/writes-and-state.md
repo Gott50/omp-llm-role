@@ -306,7 +306,22 @@ When
 the count budget is exhausted the run keeps walking without probing, so the
 note can name the cap and the number of unverified entries. A blocked entry is
 dropped from the chain; a chain with no usable entries is not written. The chain and the
-auto-pin therefore cannot disagree about a route. When the shared budget is
+auto-pin therefore cannot disagree about a route. A **pinned** primary (the key
+carries a trailing `@<slug>`) appends the same model **unpinned** as the chain's
+last entry (spec #172): the ranked fallbacks are tried first, and a dead route
+degrades to the same model on OpenRouter's own routing instead of a different
+model. The safety net is additional to `fallbackChainDepth` (the ranked
+fallbacks still truncate to it), so a pinned primary always writes at least one
+entry — at `fallbackChainDepth: 0` the chain is the single safety-net entry. It
+carries the primary's effective thinking level (level-free for a shared key),
+applies to an auto-derived pin and a manual `providerPin` alike, and is not
+written for an unpinned or direct-provider primary. It has no route, so it is
+not route-probed and consumes no probe budget. The pin is read from the chain
+key, not from the plan's `pin` field (the auto-pin path hand-builds `pin: ""`
+while the key carries `@<slug>`). If the exact unpinned selector already appears
+among the ranked fallbacks it is moved to last, never duplicated. The chain key
+stays the pinned key, so the config patch and prune logic are unchanged, and
+`writeFallbackChains: false` still writes no chain. When the shared budget is
 exhausted with chain candidates still unprobed, the run keeps those entries
 unverified and notes it (`route-verification budget exhausted`), so the
 degradation is visible rather than silent. The note names the binding cap — the

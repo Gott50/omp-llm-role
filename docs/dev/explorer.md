@@ -159,7 +159,8 @@ Endpoints:
   **Preview and Export are always per-path (issue #153):** `POST /api/preview`
   always builds per-path primaries (the first path's own selector, its `@<slug>`
   being the path) and per-path chains (the next `fallbackChainDepth` paths as
-  failovers, in the per-path rank order). `POST /api/export` writes the lock
+  failovers, in the per-path rank order, plus the unpinned same-model safety net
+  when the primary is pinned — spec #172). `POST /api/export` writes the lock
   file as today and always writes the per-path **role selectors and chains**
   into the active scope's `config.yml` through the updater's own
   `writePatch`/`patchConfig` path (`ExplorerOpts.getConfigPath`; the lock dir is

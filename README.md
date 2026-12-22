@@ -231,6 +231,12 @@ the provider is the route) and `openrouter/<model-id>[@<slug>]` for the gateway.
 The fallback chain is the next paths in the per-path rank order (gated by
 `fallbackQualityFloor`), so the same model on another provider can precede a
 different model and a provider outage fails over without changing the model. A
+**pinned** primary (an `openrouter/<id>@<slug>` selector) additionally ends its
+chain with the same model **unpinned** — the same catalog model on OpenRouter's
+own routing, at the primary's thinking level — so a dead route degrades to the
+same model instead of a different one. That safety-net entry is appended after
+the ranked fallbacks (which still truncate to `fallbackChainDepth`), so a pinned
+primary always writes at least one entry, even at `fallbackChainDepth: 0`. A
 non-OpenRouter pick is
 **not probe-verified** (the probe walk is OpenRouter-only); the chain's
 OpenRouter entries are the runtime safety net. The legacy

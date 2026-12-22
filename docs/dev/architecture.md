@@ -261,7 +261,10 @@ The omp extension injects the production `Deps`; tests inject fakes.
    probe-`blocked` candidates; an unprobed candidate stays eligible, so the chain
    can reach a path below the probe window (writes-and-state.md, *Chain shape*).
    A key claimed by more than one role stays level-free. The same model on
-   another provider can precede a different model.
+   another provider can precede a different model. A pinned primary (the key
+   carries a trailing `@<slug>`) appends the same model unpinned as the last
+   entry (spec #172), beyond `fallbackChainDepth`, so a dead route degrades to
+   the same model; it has no route and costs no probe.
 
 11. **Config patch.** `writePatch` acquires the refresh lock (an owner token:
     pid + per-run nonce), reads `config.yml`, `patchConfig` (surgical,

@@ -70,7 +70,13 @@ passing.
    level-free; the primary path is excluded from its own chain; an out-of-range
    floor is a settings error that writes nothing; and a `kept-margin` role's
    chain is built from the kept path's `q` and the paths below it, with the
-   selector and the decision reason unaffected.
+   selector and the decision reason unaffected. The fallback-chain safety net
+   (spec #172): a pinned primary appends the same model unpinned as the last
+   entry, beyond `fallbackChainDepth` (depth 0 → the single safety-net entry,
+   depth 2 → two ranked + safety); it keeps the primary's level (level-free for
+   a shared key); an unpinned or direct-provider primary gets none; an unpinned
+   original already among the ranked fallbacks is moved to last, not duplicated;
+   and `writeFallbackChains: false` still writes no chain.
 7. **Chain suffixes** (`chain-suffix.test.ts`) — chain values carry the target's
    own effective level, the key stays bare; an entry without thinking support
    runs `off`; two roles on one model share a level-free chain.
@@ -88,7 +94,8 @@ passing.
    Spec #159 (chain route verification): the fallback chain's OpenRouter entries
    are route-verified with the same `probeRoute` verdicts (seam 36), cached per
    `catalogId@slug` across roles and the auto-pin; a `blocked` entry is dropped;
-   a chain with no usable entries is not written. Probing is LAZY — the loop
+   a chain with no usable entries is not written. The safety-net entry (spec
+   #172) has no route, so it is not route-probed and consumes no probe budget. Probing is LAZY — the loop
    stops once `fallbackChainDepth` entries that pass both the keep predicate and
    `fallbackQualityFloor` are kept, it does not probe every remaining candidate
    (3.0.1 regressed this; fixed in 3.0.2). Probes are issued in batches of up
