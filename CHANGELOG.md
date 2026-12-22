@@ -8,6 +8,8 @@ Entry and version-bump policy: [`docs/dev/releasing.md`](docs/dev/releasing.md).
 
 ## [Unreleased]
 
+## [3.4.0] - 2026-12-22
+
 ### Added
 
 - **A pinned primary's fallback chain ends with the same model unpinned.** When
@@ -1289,7 +1291,8 @@ install routes verified end-to-end).
   showed it disabled again until the server restarted. Every request now
   re-reads the lock file (`getState()`), so a reload reflects the Export.
 
-[Unreleased]: https://github.com/Gott50/omp-llm-role/compare/v3.3.0...HEAD
+[Unreleased]: https://github.com/Gott50/omp-llm-role/compare/v3.4.0...HEAD
+[3.4.0]: https://github.com/Gott50/omp-llm-role/releases/tag/v3.4.0
 [3.3.0]: https://github.com/Gott50/omp-llm-role/releases/tag/v3.3.0
 [3.2.0]: https://github.com/Gott50/omp-llm-role/releases/tag/v3.2.0
 [3.1.3]: https://github.com/Gott50/omp-llm-role/releases/tag/v3.1.3
