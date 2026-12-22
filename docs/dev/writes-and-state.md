@@ -305,7 +305,8 @@ walk stops at the deadline rather than reporting a spurious count exhaustion.
 When
 the count budget is exhausted the run keeps walking without probing, so the
 note can name the cap and the number of unverified entries. A blocked entry is
-dropped from the chain; a chain with no usable entries is not written. The chain and the
+dropped from the chain; a chain with no usable entries is not written (a pinned
+primary still writes at least the safety net). The chain and the
 auto-pin therefore cannot disagree about a route. A **pinned** primary (the key
 carries a trailing `@<slug>`) appends the same model **unpinned** as the chain's
 last entry (spec #172): the ranked fallbacks are tried first, and a dead route
@@ -476,11 +477,14 @@ selector base, not `from === to`: `from` is the raw config selector, a bare
 and the config already carries a non-empty chain under its chain key, the
 updater leaves that chain alone — it does not
 rewrite a chain it did not choose, so per-path chains written from the
-explorer's unmerged view survive a daily run. Two guards keep the rule honest:
+explorer's unmerged view survive a daily run. Three guards keep the rule honest:
 every existing entry's level must equal the level the current def assigns to
 that entry's model (a thinking-pin change rewrites a stale chain; an unknown
-model rewrites), and the key must not be claimed by another role's plan (a
-shared key belongs to the other role's chain). A role with no existing chain (or
+model rewrites), the key must not be claimed by another role's plan (a
+shared key belongs to the other role's chain), and a **pinned** key is preserved
+only when its chain already ends with the safety net (spec #172) — a chain that
+predates the safety net is rebuilt, so a stable pinned role cannot keep a chain
+with no unpinned fallback. A role with no existing chain (or
 a changed selector) is written as today, so a fresh kept role still gets its
 chain. The check reads the existing chain values via
 `parseConfig(...).chainValues`.

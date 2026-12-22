@@ -542,7 +542,7 @@ test("the updater records provider-pin drops on the decision", async () => {
 
 // --- emission ----------------------------------------------------------------
 
-test("a pinned role emits the @<slug> selector; chain key and values carry the pin", async () => {
+test("a pinned role emits the @<slug> selector; the chain key and ranked values carry the pin, the last value is the unpinned safety net", async () => {
   const a = makeModel("model-a", 90, 1, 100);
   a.routes = [route({ providerSlug: "cerebras" })];
   const b = makeModel("model-b", 80, 1, 100);

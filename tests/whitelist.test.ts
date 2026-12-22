@@ -117,7 +117,8 @@ test("a null whitelist reproduces today's output byte-for-byte", async () => {
   assert.equal(result.aborted, undefined);
   const doc = readConfig(dir);
   // The raw best route (`cheap`) is the pin, and the chain is the next two
-  // paths in rank order — exactly the pre-whitelist output.
+  // paths in rank order, then the unpinned safety net (spec #172) — the
+  // pre-whitelist output plus the safety net.
   assert.equal(doc.modelRoles.default, "openrouter/org/model-a@cheap:off");
   assert.deepEqual(doc.retry.fallbackChains["openrouter/org/model-a@cheap"], [
     "openrouter/org/model-a@mid:off",

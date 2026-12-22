@@ -407,6 +407,19 @@ test("the preview shows the safety net for a manually pinned primary (spec #172)
   assert.deepEqual(preview.chains["openrouter/org/model-a@mid"], ["openrouter/org/model-b@mid:off", "openrouter/org/model-a:off"]);
 });
 
+test("agreement: a kept pinned role with an existing chain gains the safety net in both", async () => {
+  // The stable pinned role the spec targets: the primary is unchanged and its
+  // existing chain lacks the safety net, so the run rebuilds the chain. The
+  // preview must write the same chain, not the preserved one.
+  const models = [routed("model-a", 90, 1, 100, ["cheap", "mid", "exp"]), routed("model-b", 80, 5, 60, ["b1", "mid", "b3"])];
+  const raw = onlyDefault({ roles: { default: { providerPin: "mid" } } });
+  const configText = 'modelRoles:\n  default: "openrouter/org/model-a@mid:off"\nretry:\n  fallbackChains:\n    "openrouter/org/model-a@mid":\n      - "openrouter/org/model-b@mid:off"\n';
+  const { result, preview } = await agreement(raw, models, configText);
+  assertAgrees(result, preview);
+  assert.deepEqual(preview.decisions.map((d) => d.reason), ["kept-eligible"]);
+  assert.deepEqual(preview.chains["openrouter/org/model-a@mid"], ["openrouter/org/model-b@mid:off", "openrouter/org/model-a:off"]);
+});
+
 test("agreement: at fallbackChainDepth 0 the walk window is the incumbent alone", async () => {
   // The walk probes the incumbent first and stops as soon as `1 + depth` clean
   // candidates exist, so at depth 0 the window is the incumbent alone: the
