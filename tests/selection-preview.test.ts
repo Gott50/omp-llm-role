@@ -389,10 +389,22 @@ test("agreement: the preview matches a real dry run with the auto-pin chain", as
   const raw = onlyDefault({ roles: { default: { preferOwnProvider: true } } });
   const { result, preview } = await agreement(raw, models, "other: 1\n");
   assertAgrees(result, preview);
-  // The auto-pin chain: the primary's other route, then the fallback's route.
-  // The chain key carries the pin (a chain key is the selector minus its level).
+  // The auto-pin chain: the primary's other route, then the fallback's route,
+  // then the unpinned safety net (spec #172). The chain key carries the pin (a
+  // chain key is the selector minus its level).
   assert.equal(preview.decisions[0].to, "openrouter/org/model-a@alpha:off");
-  assert.deepEqual(preview.chains["openrouter/org/model-a@alpha"], ["openrouter/org/model-a@beta:off", "openrouter/org/model-b@gamma:off"]);
+  assert.deepEqual(preview.chains["openrouter/org/model-a@alpha"], ["openrouter/org/model-a@beta:off", "openrouter/org/model-b@gamma:off", "openrouter/org/model-a:off"]);
+});
+
+test("the preview shows the safety net for a manually pinned primary (spec #172)", async () => {
+  // A manual `providerPin` is a pinned primary too: the preview must end the
+  // chain with the same model unpinned, exactly as the run writes it.
+  const models = [routed("model-a", 90, 1, 100, ["cheap", "mid", "exp"]), routed("model-b", 80, 5, 60, ["b1", "mid", "b3"])];
+  const raw = onlyDefault({ roles: { default: { providerPin: "mid" } } });
+  const { result, preview } = await agreement(raw, models, "other: 1\n");
+  assertAgrees(result, preview);
+  assert.equal(preview.decisions[0].to, "openrouter/org/model-a@mid:off");
+  assert.deepEqual(preview.chains["openrouter/org/model-a@mid"], ["openrouter/org/model-b@mid:off", "openrouter/org/model-a:off"]);
 });
 
 test("agreement: at fallbackChainDepth 0 the walk window is the incumbent alone", async () => {

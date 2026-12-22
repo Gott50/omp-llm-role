@@ -202,15 +202,17 @@ const PINNED_MODELS = [
 test("scenario 7: the manual-pin path is unchanged", async () => {
   const { chains, modelRoles } = await runWrite(PINNED_MODELS, onlyDefault({ roles: { default: { providerPin: "mid" } } }));
   assert.equal(modelRoles.default, "openrouter/org/model-a@mid:off");
-  // The next path on the pinned route that clears the quality floor.
-  assert.deepEqual(chains["openrouter/org/model-a@mid"], ["openrouter/org/model-b@mid:off"]);
+  // The next path on the pinned route that clears the quality floor, then the
+  // unpinned safety net (spec #172).
+  assert.deepEqual(chains["openrouter/org/model-a@mid"], ["openrouter/org/model-b@mid:off", "openrouter/org/model-a:off"]);
 });
 
 test("scenario 8: the per-path chain shape is the rank order", async () => {
   const { chains, modelRoles } = await runWrite(PINNED_MODELS, onlyDefault({ roles: { default: { preferOwnProvider: true } } }));
   assert.equal(modelRoles.default, "openrouter/org/model-a@cheap:off");
-  // The next two paths in rank order: the primary's other routes.
-  assert.deepEqual(chains["openrouter/org/model-a@cheap"], ["openrouter/org/model-a@mid:off", "openrouter/org/model-a@exp:off"]);
+  // The next two paths in rank order: the primary's other routes, then the
+  // unpinned safety net (spec #172).
+  assert.deepEqual(chains["openrouter/org/model-a@cheap"], ["openrouter/org/model-a@mid:off", "openrouter/org/model-a@exp:off", "openrouter/org/model-a:off"]);
 });
 
 test("scenario 9: an out-of-range fallbackQualityFloor is a settings error and writes nothing", async () => {
