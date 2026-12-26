@@ -110,15 +110,21 @@ function errorMessage(body: unknown): string {
   return isRecord(body) && isRecord(body.error) && typeof body.error.message === "string" ? body.error.message : "";
 }
 
-/** 404 body OpenRouter returns when the account's allowed-providers privacy
- * whitelist, guardrail restrictions or data policy (e.g. a ZDR requirement)
- * leaves a model without a runnable endpoint. */
-const BLOCKED_RE = /no allowed providers|guardrail restrictions and data policy|ZDR violation/i;
+/** 404 bodies OpenRouter returns when a model has no runnable endpoint for this
+ * account: the legacy "no allowed providers" body (the pinned provider is not a
+ * candidate at all, or the whitelist excludes it), the guardrail/ZDR body, and
+ * the newer routing body ("No endpoints found … Every candidate endpoint was
+ * removed during routing") that names the deterministic filters — tier rows the
+ * request did not opt into, the allowed-providers whitelist, and BYOK-only
+ * endpoints with no key. All are account/request-shape facts, not transient
+ * health, so they block a route. */
+const BLOCKED_RE = /no allowed providers|guardrail restrictions and data policy|ZDR violation|every candidate endpoint was removed during routing/i;
 
 /**
  * The verdict a probe response carries, shared by `probeModel` and `probeRoute`
- * so the model probe and the route probe cannot drift apart: a 2xx is `ok`, the
- * narrow no-allowed-providers 404 is `blocked`, and everything else is
+ * so the model probe and the route probe cannot drift apart: a 2xx is `ok`, an
+ * account-level 404 (no-allowed-providers, guardrail/ZDR, routing-filter
+ * removal) is `blocked`, and everything else is
  * `unknown` (usable) — any other status (a 429, a 5xx), a 404 with any other
  * body, an unparseable body. Never throws.
  *
@@ -182,8 +188,9 @@ const ROUTE_PROBE_TOOLS = [
  * same request skeleton as `probeModel` plus the route pin and omp's real tool
  * definition. The endpoints API and OpenRouter's routing table disagree — an
  * endpoint can list `status: 0` with 100% uptime and still 404 — so a real
- * request is the only reliable signal for whether a route is routable. The
- * narrow no-allowed-providers 404 blocks a route, and so does a 400: the route
+ * request is the only reliable signal for whether a route is routable. An
+ * account-level 404 (no-allowed-providers, guardrail/ZDR, routing-filter
+ * removal) blocks a route, and so does a 400: the route
  * rejected the strict tool shape the real session sends. Every other status
  * (a 5xx, a 429), a 404 with any other body and a transport throw are
  * "unknown" and count as usable, exactly as `probeModel` does. Never throws.

@@ -8,6 +8,16 @@ Entry and version-bump policy: [`docs/dev/releasing.md`](docs/dev/releasing.md).
 
 ## [Unreleased]
 
+### Fixed
+
+- **A routing-filtered provider no longer keeps a dead pin.** OpenRouter's newer
+  404 body ("No endpoints found … Every candidate endpoint was removed during
+  routing") was not matched by the probe's blocked pattern, so the
+  kept-eligible re-verify treated a route the routing table had removed — a
+  BYOK-only endpoint with no key, a tier row the request did not opt into, a
+  whitelist exclusion — as usable and kept the pin. The pattern now matches that
+  body, so the route is `blocked` and the walk moves to the next candidate.
+
 ## [3.4.0] - 2026-12-22
 
 ### Added

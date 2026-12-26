@@ -33,6 +33,17 @@ test("probeModel: 404 no-allowed-providers -> blocked", async () => {
   assert.equal(await probeModel("tok", "org/m", fetchResponding(404, ALLOWED_404)), "blocked");
 });
 
+test("probeModel: 404 routing-filter removal -> blocked", async () => {
+  const routing = {
+    error: {
+      message:
+        "No endpoints found for org/m. Every candidate endpoint was removed during routing: Filter by Allowed Providers removed a, b (not in your account's allowed-providers setting, your request's provider.only preference, or both); Add BYOK Endpoints removed c (the C endpoint is BYOK-only and you have no C key that can serve org/m).",
+      code: 404,
+    },
+  };
+  assert.equal(await probeModel("tok", "org/m", fetchResponding(404, routing)), "blocked");
+});
+
 test("probeModel: 404 unknown model -> unknown (usable)", async () => {
   assert.equal(await probeModel("tok", "org/m", fetchResponding(404, { error: { message: "No such model org/m" } })), "unknown");
 });

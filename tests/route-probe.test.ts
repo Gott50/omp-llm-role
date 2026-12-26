@@ -40,6 +40,18 @@ test("probeRoute: 404 guardrail/ZDR restriction -> blocked", async () => {
   assert.equal(await probeRoute("tok", "deepseek/deepseek-v4.1-flash-1017", "novita/fp8", fetchResponding(404, zdr)), "blocked");
 });
 
+const ROUTING_404 = {
+  error: {
+    message:
+      "No endpoints found for deepseek/deepseek-v4.1-flash-1017. Every candidate endpoint was removed during routing: Filter by Tier Endpoint Rows removed fireworks/ultrafast (Excluded tier endpoint rows the request did not opt into); Filter by Allowed Providers removed wafer/us, ambient/fp4 (not in your account's allowed-providers setting, your request's provider.only preference, or both); Add BYOK Endpoints removed nebius/fp4 (the Nebius endpoint is BYOK-only and you have no Nebius key that can serve deepseek/deepseek-v4.1-flash-20261017).",
+    code: 404,
+  },
+};
+
+test("probeRoute: 404 routing-filter removal (BYOK-only / tier / whitelist) -> blocked", async () => {
+  assert.equal(await probeRoute("tok", "deepseek/deepseek-v4.1-flash-1017", "nebius", fetchResponding(404, ROUTING_404)), "blocked");
+});
+
 test("probeRoute: 404 with another body -> unknown (usable)", async () => {
   assert.equal(
     await probeRoute("tok", "deepseek/deepseek-v4.1-flash", "relace", fetchResponding(404, { error: { message: "No such model deepseek/deepseek-v4.1-flash" } })),

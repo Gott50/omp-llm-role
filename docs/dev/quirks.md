@@ -32,10 +32,18 @@ things that only bite someone changing or debugging the code.
 
 ## Availability
 
-- **The probe's disqualifying 404 is narrow.** `probeModel` blocks a model only
-  on the exact "No allowed providers are available for the selected model …" 404;
-  every other failure (5xx, timeout, unknown model) counts as usable and stays in
-  omp's runtime-fallback domain. The account's allowed-providers whitelist is
+- **The probe's disqualifying 404 is account-level, not transient.** `probeModel`
+  and `probeRoute` block on the three 404 bodies that name a deterministic
+  account/request-shape restriction: the legacy "No allowed providers are
+  available for the selected model …" body, the guardrail/ZDR data-policy body,
+  and the newer "No endpoints found … Every candidate endpoint was removed
+  during routing" body (tier rows the request did not opt into, the
+  allowed-providers whitelist, a BYOK-only endpoint with no key). Every other
+  failure (5xx, timeout, unknown model, a 404 with any other body) counts as
+  usable and stays in omp's runtime-fallback domain. The giant "Filter by
+  Allowed Providers removed …" list in the routing body is the complement of
+  `provider.only`, not the whitelist — never parse it as one. The account's
+  allowed-providers whitelist is
   enforced per serving endpoint, so the **org prefix is not a valid filter**:
   aggregator-org models (`deepseek/*`, `z-ai/*`, `inclusionai/*`) run via
   whitelisted third-party endpoints while `openai/*` and `anthropic/*` fail on

@@ -81,7 +81,8 @@ passing.
    own effective level, the key stays bare; an entry without thinking support
    runs `off`; two roles on one model share a level-free chain.
 8. **Probe gate** (`probe-gate.test.ts`) — 200 → ok; the no-allowed-providers /
-   guardrail / ZDR 404 → blocked; any other failure → usable; a `400` from the
+   guardrail / ZDR / routing-filter-removal 404 → blocked; any other failure →
+   usable; a `400` from the
    tool-less `probeModel`
    → `unknown` (the `400 -> blocked` arm is scoped to the tool-bearing route
    probe, so a tool-less model probe cannot block the whole model); blocked best
@@ -451,8 +452,9 @@ passing.
     one-token completion shape (POST, bearer, `max_tokens: 1`, `provider: { only:
     [slug] }`) plus the real tool-definition payload (a minimal function tool
     whose `parameters` carry `strict: true` and an `anyOf`-null property, spec
-    #159): 200 → `ok`; the no-allowed-providers / guardrail / ZDR 404 →
-    `blocked`; a `400` from the tool-bearing probe → `blocked` (the provider
+    #159): 200 → `ok`; the no-allowed-providers / guardrail / ZDR /
+    routing-filter-removal 404 → `blocked`; a `400` from the tool-bearing probe
+    → `blocked` (the provider
     rejects the real request shape);
     a 404 with any other body, a 5xx, a 429 and a transport throw → `unknown`
     (usable). The walk that consumes it (skip a `blocked` route, accept

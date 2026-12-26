@@ -217,9 +217,13 @@ tool-definition shape the real session sends (a minimal function tool whose
 `parameters` carry `strict: true` and an `anyOf`-null property, spec #159). The
 verdict vocabulary is `probeModel`'s, with one extra arm:
 
-- `blocked` — a no-allowed-providers, guardrail-restriction or ZDR/data-policy
-  404 **or a `400` from the tool-bearing probe** — skips the route and the walk
-  continues to the next candidate. A `400` is the provider rejecting the real
+- `blocked` — a no-allowed-providers, guardrail-restriction, ZDR/data-policy or
+  routing-filter-removal 404 **or a `400` from the tool-bearing probe** — skips
+  the route and the walk continues to the next candidate. The routing-filter
+  body ("No endpoints found … Every candidate endpoint was removed during
+  routing") names the deterministic filters that removed every candidate: tier
+  rows the request did not opt into, the allowed-providers whitelist, and a
+  BYOK-only endpoint with no key. A `400` is the provider rejecting the real
   request shape (the strict-mode tool schema), so it is a route failure, not a
   transient error;
 - `ok` and **`unknown` are both usable**. A non-404 status (a 429, a 5xx), a 404
