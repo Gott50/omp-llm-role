@@ -116,6 +116,20 @@ path, plus `marketplace update` + `upgrade` to a bumped catalog version), and
 
 ## Status
 
+- **3.5.0 published by CD 2026-12-26** (run 51918327741, tag push): the guard
+  and the npm floor passed, `npm publish` completed over OIDC trusted publishing,
+  and the GitHub Release was created. Verified: `dist-tags.latest` = `3.5.0`,
+  npm's `gitHead` = `ffacf7b` (the tag's commit), and the GitHub Release is
+  present (`https://github.com/Gott50/omp-llm-role/releases/tag/v3.5.0`). The
+  release carries the routing-filter-removal 404 in the probe's blocked pattern,
+  so a BYOK-only or otherwise filtered provider no longer keeps a dead pin.
+- **3.4.0 published by CD 2026-12-22** (run 51093247010, tag push): the guard
+  and the npm floor passed, `npm publish` completed over OIDC trusted publishing,
+  and the GitHub Release was created. Verified: `dist-tags.latest` = `3.4.0`,
+  npm's `gitHead` = `e2679b6` (the tag's commit), and the GitHub Release is
+  present (`https://github.com/Gott50/omp-llm-role/releases/tag/v3.4.0`). The
+  release carries the fallback-chain safety net (#172) and the
+  `fallbackChainDepth` bound with probe headroom (#164).
 - **3.3.0 published by CD 2026-12-20** (run 50610824859, tag push): the guard
   and the npm floor passed, `npm publish` completed over OIDC trusted publishing,
   and the GitHub Release was created. Verified: `dist-tags.latest` = `3.3.0`,
